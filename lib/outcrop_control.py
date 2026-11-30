@@ -459,7 +459,8 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
     except (KeyError, ValueError) as e:
         raise SwitchError(str(e.args[0] if e.args else e)) from None
     pack = cfg["presets"][name]["pack"]
-    need = SP.FULL_ARENA_GIB.get(pack, 60)
+    # a dense model lives on the cards: only its picture encoder and llama.cpp's buffers in RAM (a few GiB)
+    need = 4 if pack in PF.DENSE_PACKS else SP.FULL_ARENA_GIB.get(pack, 60)
     freed = 0.0
     for n, _ in running():
         pid = engine_pid(UNIT.format(n))
