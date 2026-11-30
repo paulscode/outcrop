@@ -108,6 +108,7 @@ export function Hero() {
   const now = useNow(1000)
   const prefill = usePrefill()
   const dense = useDense()
+  const drafting = useStore(engineStore, (e) => (e?.engine?.draft_max ?? 0) > 0)
   const switching = !!sw && (sw.status === 'running' || sw.status === 'waiting')
   const words = engineWords(sample?.engine, switching)
   // matched by name, so the quant always belongs to the preset named beside it (the two come from different queries)
@@ -276,7 +277,7 @@ export function Hero() {
         </div>
 
         {/* a dense model with drafts: each verify step of the answer, the token written and the drafts kept */}
-        {dense ? (
+        {dense && drafting ? (
           <div className="mt-4 border-t border-line pt-4">
             <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-faint">Draft lane</div>
             <LiveDraftLane />

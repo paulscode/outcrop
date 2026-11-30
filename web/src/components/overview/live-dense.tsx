@@ -162,13 +162,14 @@ export function LiveContextDepth() {
   const depth = preset?.depth
   if (!preset || !depth) return <Panel className="h-full"><Empty title="No measurements for this preset" /></Panel>
   const v = depth.vram_per_card
+  const slots = Math.max(1, preset.slots ?? 1)
   const strips = (cards ?? []).slice(0, 2).map((c, i) => {
     const total = (c.mem_total ?? 24576) / 1024
     const usedGib = (c.mem_used ?? 0) / 1024
     const layers: StripLayer[] = v
       ? [
           { key: 'w', label: 'Weights', gib: v.weights, color: 'var(--layer-1)', note: 'Half of every layer: both cards work on each token.' },
-          { key: 'kv', label: 'Attention cache', gib: (v.cache_per_mtoken * preset.context) / 1_048_576, color: 'var(--layer-5)', note: `This card’s half of the cache for ${int(preset.context)} tokens, set aside when the model loads.` },
+          { key: 'kv', label: 'Attention cache', gib: (v.cache_per_mtoken * preset.context * slots) / 1_048_576, color: 'var(--layer-5)', note: `This card’s half of the cache for ${slots > 1 ? `${slots} conversations of ` : ''}${int(preset.context)} tokens, set aside when the model loads.` },
           { key: 'mtp', label: 'Draft layer', gib: drafts ? v.drafts : 0, color: 'var(--layer-4)', note: 'The MTP layer that guesses the next tokens.' },
         ]
       : []
