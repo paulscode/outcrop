@@ -42,7 +42,8 @@ def req(port, method, path, body=None, key=KEY, timeout=10):
 def adapter(tmp_path):
     port, up = free_port(), free_port()
     cfg = {"kind": "llama", "exe": sys.executable, "args": [str(FAKE)], "env": {"NCCL_P2P_DISABLE": "1"},
-           "lib_dirs": [], "host": "127.0.0.1", "port": port, "upstream_port": up, "api_key": KEY,
+           # a list, as lib/strata_presets.py api_key() writes it behind the gateway
+           "lib_dirs": [], "host": "127.0.0.1", "port": port, "upstream_port": up, "api_key": [KEY],
            "model_name": "qwen3.8-flash-next", "aliases": ["qwen3.8-flash-next:dense"], "preset": "dense",
            "log": str(tmp_path / "engine.log"), "model_file": "/x/Qwen3.8-27B-Q8_0.gguf", "gpu": [0, 1], "slots": 1,
            "context": 262144, "drafts": 3}

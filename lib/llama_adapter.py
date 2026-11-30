@@ -233,7 +233,7 @@ def observe_line(st: State, a: Answer, line: bytes) -> None:
         a.usage = (d.get("response") or {}).get("usage") or a.usage
 
 
-def make_handler(st: State, up: Upstream, key: str | None):
+def make_handler(st: State, up: Upstream, key: str | list | None):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "outcrop-llama-adapter"
@@ -250,11 +250,13 @@ def make_handler(st: State, up: Upstream, key: str | None):
             self.wfile.write(b)
 
         def _authorized(self) -> bool:
-            if not key or key == "none":
+            # as Strata reads its config's api_key: one key, a list (the internal key; a bypass's emergency keys), or "none"
+            keys = [str(k) for k in (key if isinstance(key, list) else [key]) if k]
+            if not keys or "none" in keys:
                 return True
             auth = self.headers.get("Authorization", "")
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
-            return given == key
+            return given in keys
 
         def do_GET(self):
             self._handle("GET")
