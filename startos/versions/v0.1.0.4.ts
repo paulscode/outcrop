@@ -8,7 +8,8 @@ export const v_0_1_0_4 = VersionInfo.of({
       'with drafts that about double its speed (18 to 28 tokens a second) and its full 262K context, using almost no ' +
       'system RAM. It downloads with the other packs (about 32 GB more). The Overview shows it as it works: both ' +
       'cards together, each step of the drafts, and how deep the conversation is.\n\n' +
-      'Configure has Dense model: conversations at once (one with drafts, or four without).',
+      'Configure has Dense model: conversations at once (one with drafts, or four without).\n\n' +
+      'A two-card server set up before this version gets the dense preset with the action Update hardware settings.',
   },
   migrations: {
     // Nothing to migrate: the dense preset arrives with the two-card profiles' newest settings (Update hardware

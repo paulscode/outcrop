@@ -75,7 +75,10 @@ all lives on the cards; but long prompts read at 62 to 121 tok/s, 3 to 5 times s
 setting **Dense model: conversations at once** (`dense_slots`) chooses one conversation with drafts (the default) or four
 at once without them (about 33 tok/s together, 32,768 tokens each). `lib/llama_adapter.py` sits in front of llama.cpp
 and gives the gateway and the console what Strata gives them, and the Overview then shows the draft lane, the two
-cards and the context depth instead of the memory strata.
+cards and the context depth instead of the memory strata. It was measured on StartOS, whose image carries NCCL; on
+Ubuntu, `./setup.sh` builds llama.cpp's server against the CUDA toolkit installed there, and a toolkit without NCCL (the
+runfile's) gives a server whose tensor split was not tested: install NCCL (`libnccl2`, `libnccl-dev`) before setup to
+match what was measured.
 
 ## When the hardware changes
 
