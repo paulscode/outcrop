@@ -74,11 +74,12 @@ interface Pulse {
 }
 
 /** The link: a pulse for each step, travelling between the cards; its size is the tokens the step wrote. */
-function Link({ steps, now, draftMax }: { steps: Step[]; now: number; draftMax: number }) {
+function Link({ steps, now, draftMax }: { steps: Step[] | null; now: number; draftMax: number }) {
   const reduced = useReducedMotion()
   const [pulses, setPulses] = useState<Pulse[]>([])
   const seen = useRef(0)
   useEffect(() => {
+    if (!steps) return
     // new steps since the last render become pulses; old ones fade out after 0.6 s
     const fresh = steps.filter((s) => s.t > seen.current && s.t <= now)
     if (fresh.length) seen.current = fresh[fresh.length - 1].t
@@ -87,7 +88,7 @@ function Link({ steps, now, draftMax }: { steps: Step[]; now: number; draftMax: 
       ...fresh.map((s) => ({ id: s.t, born: s.t, n: s.n })),
     ])
   }, [steps, now])
-  const recent = steps.filter((s) => now - s.t < 2 && s.t <= now)
+  const recent = (steps ?? []).filter((s) => now - s.t < 2 && s.t <= now)
   const rate = recent.length / 2
   return (
     <div className="flex w-16 shrink-0 flex-col items-center justify-center" aria-hidden>
@@ -108,10 +109,12 @@ function Link({ steps, now, draftMax }: { steps: Step[]; now: number; draftMax: 
               )
             })}
       </svg>
-      <div className="num -mt-3 text-center text-[11px] leading-tight text-muted">
-        {rate ? fixed(rate, 1) : '0'}
-        <div className="text-[10px] text-faint">steps/s</div>
-      </div>
+      {steps ? (
+        <div className="num -mt-3 text-center text-[11px] leading-tight text-muted">
+          {rate ? fixed(rate, 1) : '0'}
+          <div className="text-[10px] text-faint">steps/s</div>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -122,12 +125,15 @@ export function TwinCards({
   now,
   draftMax,
   model,
+  footer = 'every token goes through every layer on both cards',
 }: {
   cards: [CardNow, CardNow]
-  steps: Step[]
+  /** the verify steps to pulse on the link (a dense model's); null: no steps to show (a layer split) */
+  steps: Step[] | null
   now: number
   draftMax: number
   model: string
+  footer?: string
 }) {
   const [a, b] = cards
   const total = (isNum(a.power) ? a.power : 0) + (isNum(b.power) ? b.power : 0)
@@ -140,7 +146,7 @@ export function TwinCards({
         <OneCard c={b} label="GPU B" align="right" />
       </div>
       <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-[11px] text-muted">
-        <span>every token goes through every layer on both cards</span>
+        <span>{footer}</span>
         <span className="num shrink-0">{total ? `${Math.round(total)} W together` : ''}</span>
       </div>
     </Panel>

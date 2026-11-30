@@ -275,3 +275,9 @@ export function median(xs: Array<number | null | undefined>): number | null {
   const m = Math.floor(v.length / 2)
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2
 }
+
+/** A preset's pack as people know it: Flash-Next's by its quantization (IQ3_S), a dense model by name (Qwen3.8-27B Q8_0). */
+export function packLabel(p: { pack: string; shape?: string | null }): string {
+  if (p.shape === 'dense' || p.pack.startsWith('dense-')) return `Qwen3.8-27B ${p.pack.replace(/^dense-/, '').toUpperCase().replace(/^Q8$/, 'Q8_0')}`
+  return p.pack.toUpperCase()
+}

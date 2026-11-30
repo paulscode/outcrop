@@ -1,7 +1,7 @@
 import { Clock, Loader2, Play, RotateCcw, Star, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { setDefaultPreset, switchPreset } from '@/lib/actions'
-import { ago, ctx, dur, fixed, int, isNum, pct, tps } from '@/lib/format'
+import { ago, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
 import type { PresetCard as Card } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
@@ -110,7 +110,7 @@ export function PresetCard({ p, switching }: { p: Card; switching: string | null
             ) : null}
           </div>
           <p className="num mt-1 text-xs text-faint">
-            {p.pack.toUpperCase()} · {isNum(p.bits) ? `${p.bits} bits/weight` : '—'} · {ctx(p.context)} context
+            {packLabel(p)} · {isNum(p.bits) ? `${p.bits} bits/weight` : '—'} · {ctx(p.context)} context
             {p.rope ? ` (${p.rope.scaling} ×${p.rope.scale})` : ''}
           </p>
         </div>

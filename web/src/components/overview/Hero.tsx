@@ -3,7 +3,7 @@ import { ArrowUpRight, Layers, ShieldOff } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { switchPreset } from '@/lib/actions'
 import { engineWords, toneText, toneVar, type Meaning } from '@/lib/engine'
-import { compact, ctx, dur, fixed, int, isNum, pct, tps } from '@/lib/format'
+import { compact, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
 import { engineStore, metricsStore, riverStore, switchStore, useConnStatus } from '@/lib/live'
 import { usePrefill } from '@/lib/progress'
 import { phaseRates } from '@/lib/rates'
@@ -17,6 +17,7 @@ import { Dialog, DialogDescription, DialogTitle, SheetContent } from '../ui/dial
 import { Badge, LiveRegion } from '../ui/misc'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/menu'
 import { Bar, Sparkline, Ticker } from '../viz/basic'
+import { LiveDraftLane, useDense } from './live-dense'
 import { OpenChoices } from '../shell/AuthPill'
 import { useAuthMode } from '../shell/Banners'
 import { closeApi } from '@/lib/actions'
@@ -81,7 +82,7 @@ function QuickActions() {
                 >
                   <span className="text-[14px] font-semibold">{p.name}</span>
                   <span className="text-xs text-faint">
-                    {p.pack.toUpperCase()} · {ctx(p.context)}
+                    {packLabel(p)} · {ctx(p.context)}
                   </span>
                   <span className="num ml-auto text-xs text-muted">{p.running ? 'running' : p.measured.chat ? tps(p.measured.chat.decode) : ''}</span>
                 </button>
@@ -106,10 +107,13 @@ export function Hero() {
   const { data: presets } = usePresets()
   const now = useNow(1000)
   const prefill = usePrefill()
+  const dense = useDense()
   const switching = !!sw && (sw.status === 'running' || sw.status === 'waiting')
   const words = engineWords(sample?.engine, switching)
   // matched by name, so the quant always belongs to the preset named beside it (the two come from different queries)
-  const preset = presets?.presets.find((p) => (st?.server.preset ? p.name === st.server.preset : p.running))
+  // a dense model's adapter names its preset itself (the console's record can lag a switch)
+  const ownPreset = useStore(engineStore, (e) => e?.engine?.preset ?? null)
+  const preset = presets?.presets.find((p) => (ownPreset ? p.name === ownPreset : st?.server.preset ? p.name === st.server.preset : p.running))
   const rid = activeRid(river)
   const active = rid ? river.inflight[rid] : null
   const waiting = inflightList(river).filter((f) => isGenerating(f) && f.rid !== rid)
@@ -208,16 +212,16 @@ export function Hero() {
           </h2>
           {words.term ? <span className="text-xs text-muted">({words.term})</span> : null}
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            {st?.server.preset ? (
+            {ownPreset ?? st?.server.preset ? (
               <Link to="/presets" className="inline-flex items-center gap-1 text-[13px] font-medium hover:underline">
-                {st.server.preset}
+                {ownPreset ?? st?.server.preset}
               </Link>
             ) : (
               <Badge tone="warn">no preset running</Badge>
             )}
             {preset ? (
               <span className="num text-xs text-muted">
-                {preset.pack.toUpperCase()} · {ctx(preset.context)}
+                {packLabel(preset)} · {ctx(preset.context)}
               </span>
             ) : null}
           </div>
@@ -270,6 +274,14 @@ export function Hero() {
             <Bar value={sp.fraction} color="var(--warn)" height={6} label="switch progress" />
           ) : null}
         </div>
+
+        {/* a dense model with drafts: each verify step of the answer, the token written and the drafts kept */}
+        {dense ? (
+          <div className="mt-4 border-t border-line pt-4">
+            <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-faint">Draft lane</div>
+            <LiveDraftLane />
+          </div>
+        ) : null}
 
         <div className="mt-5 grid gap-3 border-t border-line pt-4 text-[13px] sm:grid-cols-[1fr_auto]">
           {active ? (

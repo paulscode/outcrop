@@ -29,6 +29,8 @@ PORTS = {"strata": 18090, "bridge": 11445, "gw": 18088, "gw_ollama": 11444, "con
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--fresh", action="store_true", help="start from an empty state")
+ap.add_argument("--dense", action="store_true", help="a two-card profile's dense preset: lib/llama_adapter.py in front of a "
+                "stand-in llama-server (tests/fixtures/fake_llama.py), this machine's first two GPUs as the two cards")
 ap.add_argument("--no-traffic", action="store_true")
 ap.add_argument("--rate", type=float, default=0.25, help="requests a second from the traffic generator")
 a = ap.parse_args()
@@ -41,7 +43,17 @@ if a.fresh and STATE.exists():
 if not (STATE / "home" / "presets.json").exists():         # as ./setup.sh makes it on the reference system
     sys.path.insert(0, str(HERE.parent / "lib"))
     import profiles  # noqa: E402
-    (STATE / "home" / "presets.json").write_text(json.dumps(profiles.render("m6000-256g"), indent=2) + "\n")
+    if a.dense:
+        # the two-card profile, with this machine's first two GPUs standing in for the two M6000s (their UUIDs, so the
+        # console's twin cards show them), and the dense preset as the boot preset
+        real = profiles.facts().get("gpus", [])[:2]
+        m6000 = [{**g, "name": "Quadro M6000 24GB", "vram_mib": 24576, "memory": "discrete"} for g in real]
+        fake = {"gpus": m6000, "ram_gib": 126, "cpus": 36, "os": {}, "driver": "580", "arch": "x86_64"}
+        cfg = profiles.render("m6000x2-128g", None, fake)
+        (STATE / "home" / "presets.json").write_text(json.dumps(cfg, indent=2) + "\n")
+        (STATE / "state" / "default_preset").write_text("dense\n")
+    else:
+        (STATE / "home" / "presets.json").write_text(json.dumps(profiles.render("m6000-256g"), indent=2) + "\n")
 env = {**os.environ, "OUTCROP_STATE": str(STATE / "state"), "OUTCROP_RUN": str(STATE / "run"), "OUTCROP_HOME": str(STATE / "home"),
        "PYTHONPATH": str(HERE), "PYTHONUNBUFFERED": "1"}
 os.environ.update({k: env[k] for k in ("OUTCROP_STATE", "OUTCROP_RUN", "OUTCROP_HOME")})
@@ -80,7 +92,17 @@ def start(name, argv):
     return p
 
 
-start("strata", [py, "-m", "fakestrata.server", "--port", str(PORTS["strata"]), "--api-key", key, "--slow"])
+if a.dense:
+    up = PORTS["strata"] + 10
+    dcfg = {"kind": "llama", "exe": py, "args": [str(HERE / "tests" / "fixtures" / "fake_llama.py"), "--long"], "env": {},
+            "lib_dirs": [], "host": "127.0.0.1", "port": PORTS["strata"], "upstream_port": up, "api_key": key,
+            "model_name": "qwen3.8-flash-next", "aliases": ["qwen3.8-flash-next:dense"], "preset": "dense",
+            "log": str(STATE / "engine-dense.log"), "model_file": "Qwen3.8-27B-Q8_0.gguf", "gpu": [0, 1], "slots": 1,
+            "context": 262144, "drafts": 3}
+    (STATE / "dense.json").write_text(json.dumps(dcfg))
+    start("strata", [py, str(HERE.parent / "lib" / "llama_adapter.py"), "--config", str(STATE / "dense.json")])
+else:
+    start("strata", [py, "-m", "fakestrata.server", "--port", str(PORTS["strata"]), "--api-key", key, "--slow"])
 start("web", [py, "-m", "fakestrata.fakeweb", "--searx-port", str(PORTS["searx"]), "--fetch-sock",
               str(STATE / "run" / "fetch.sock")])
 start("bridge", [py, str(ROOT / "bin" / "outcrop-ollama-bridge"), "--listen", "127.0.0.1", "--port", str(PORTS["bridge"]),

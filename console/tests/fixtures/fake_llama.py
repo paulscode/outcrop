@@ -3,11 +3,13 @@
 /v1/chat/completions, whose streamed tokens arrive in bursts (verify steps of 3, 1 and 4 tokens) with llama.cpp's
 timings at the end, as the real server sends them with MTP drafts."""
 import json
+import random
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[sys.argv.index("--port") + 1])
+LONG = "--long" in sys.argv          # console/dev.py --dense: longer answers, steps of 1 to 4 tokens like a real one
 T0 = time.time()
 STEPS = [3, 1, 4]
 TIMINGS = {"prompt_n": 20, "cache_n": 100, "prompt_ms": 400.0, "predicted_n": 8, "predicted_per_second": 24.5,
@@ -52,12 +54,17 @@ class H(BaseHTTPRequestHandler):
             line = b"data: " + json.dumps(obj).encode() + b"\n\n"
             self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
             self.wfile.flush()
-        time.sleep(0.05)                                  # reading the prompt
-        for size in STEPS:
+        steps = [random.choice([1, 2, 3, 4, 4, 4]) for _ in range(random.randint(40, 90))] if LONG else STEPS
+        time.sleep(0.8 if LONG else 0.05)                 # reading the prompt
+        for size in steps:
             for _ in range(size):
-                send({"choices": [{"delta": {"content": "x"}, "index": 0}]})
-            time.sleep(0.06)                              # the next verify step
-        send({"choices": [{"delta": {}, "finish_reason": "stop", "index": 0}], "timings": TIMINGS})
+                send({"choices": [{"delta": {"content": "x " if LONG else "x"}, "index": 0}]})
+            time.sleep(0.114 if LONG else 0.06)           # the next verify step
+        n = sum(steps)
+        t = TIMINGS if not LONG else {**TIMINGS, "predicted_n": n, "predicted_per_second": round(n / (len(steps) * 0.114), 1),
+                                      "draft_n": 3 * len(steps), "draft_n_accepted": n - len(steps),
+                                      "prompt_n": random.randint(20, 400), "cache_n": random.randint(2000, 30000)}
+        send({"choices": [{"delta": {}, "finish_reason": "stop", "index": 0}], "timings": t})
         line = b"data: [DONE]\n\n"
         self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
         self.wfile.write(b"0\r\n\r\n")

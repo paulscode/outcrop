@@ -87,7 +87,7 @@ export function ContextDepth({
   prompt: Curve
   drafts: boolean
   cards: Array<{ title: string; total: number; layers: StripLayer[] }>
-  ram: { total: number; engine: number }
+  ram: { total: number; used: number; label: string; note: string }
 }) {
   // drawn at the width it is shown at, so its labels stay readable on a phone
   const box = useRef<HTMLDivElement>(null)
@@ -182,7 +182,7 @@ export function ContextDepth({
           <Strip
             title="RAM"
             total={ram.total}
-            layers={[{ key: 'engine', label: 'The engine', gib: ram.engine, color: 'var(--layer-7)', note: 'Everything else the model needs is on the cards: the RAM is free for other services.' }]}
+            layers={[{ key: 'ram', label: ram.label, gib: ram.used, color: 'var(--layer-7)', note: ram.note }]}
           />
         </div>
       </div>

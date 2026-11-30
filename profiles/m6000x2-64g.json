@@ -100,7 +100,12 @@
             190060,
             61.5
           ]
-        ]
+        ],
+        "vram_per_card": {
+          "weights": 13.3,
+          "cache_per_mtoken": 19.8,
+          "drafts": 1.5
+        }
       }
     }
   }

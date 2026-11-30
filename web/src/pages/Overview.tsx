@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { AlertItem, levelIcon } from '@/components/shell/AlertBell'
 import { ConvCacheCard, GpuCard, Insights, MemoryCard, QueueCard, TodayCard } from '@/components/overview/cards'
 import { Hero } from '@/components/overview/Hero'
+import { LiveContextDepth, LiveTwinCards, PromptReuseCard, useDense } from '@/components/overview/live-dense'
 import { Empty, Panel, PanelHeader } from '@/components/ui/misc'
 import { eventTone } from '@/lib/events'
 import { ago } from '@/lib/format'
@@ -106,13 +107,16 @@ function ChatToday() {
 }
 
 export default function Overview() {
+  // a dense model (llama.cpp): context depth instead of the memory strata, prompt reuse instead of Strata's conversation
+  // cache; two cards (either engine): the twin cards instead of the one GPU card
+  const dense = useDense()
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       <div className="lg:col-span-8">
         <Hero />
       </div>
       <div className="lg:col-span-4">
-        <GpuCard />
+        <LiveTwinCards fallback={<GpuCard />} />
       </div>
       <div className="lg:col-span-12">
         <ChatToday />
@@ -125,11 +129,11 @@ export default function Overview() {
           <QueueCard />
         </div>
         <div className="sm:col-span-2 lg:col-span-5">
-          <ConvCacheCard />
+          {dense ? <PromptReuseCard /> : <ConvCacheCard />}
         </div>
       </div>
       <div className="lg:col-span-8">
-        <MemoryCard />
+        {dense ? <LiveContextDepth /> : <MemoryCard />}
       </div>
       <div className="lg:col-span-4">
         <Activity />

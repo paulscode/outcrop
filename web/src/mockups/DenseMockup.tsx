@@ -214,7 +214,7 @@ export default function DenseMockup() {
           prompt={rec.depth.prompt as Array<[number, number]>}
           drafts
           cards={[strip('GPU A'), strip('GPU B')]}
-          ram={{ total: rec.ram.total_gib, engine: rec.ram.engine_gib }}
+          ram={{ total: rec.ram.total_gib, used: rec.ram.engine_gib, label: 'The engine', note: 'Everything else the model needs is on the cards: the RAM is free for other services.' }}
         />
       </div>
       <div className="lg:col-span-4">

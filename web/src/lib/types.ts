@@ -98,6 +98,8 @@ export interface MetricsSample {
     pcie_tx?: number | null
     procs?: GpuProc[]
     energy_j?: number | null
+    /** with a two-card profile: one entry per card (the figures above are both cards together) */
+    cards?: Array<{ card: number; temp?: number | null; power?: number | null; util?: number | null; mem_used?: number | null; mem_total?: number | null; throttle?: string[] | null }>
   }
   host: {
     cpu?: number
@@ -124,6 +126,8 @@ export interface MetricsSample {
     generated?: number | null
     tok_s?: number | null
     loaded?: boolean | null
+    /** a dense model's verify steps since the last sample: [unix seconds, tokens] (lib/llama_adapter.py) */
+    steps?: Array<[number, number]>
   }
   gw: { inflight?: number; held?: number }
 }
@@ -165,6 +169,15 @@ export interface EngineSnapshot {
     conversation_cache_mib?: number
     conversation_cache_slots?: number
     prefill_cap?: number
+    /** a dense model (llama.cpp behind lib/llama_adapter.py) */
+    shape?: 'dense' | 'moe'
+    engine_kind?: string
+    draft_max?: number
+    slots?: number
+    gpus?: number[]
+    context_used?: number
+    model_file?: string
+    preset?: string
   }
   live: {
     state?: string
@@ -425,6 +438,17 @@ export interface PresetCard {
   expert_vram_gib?: number
   arena_gib?: number
   load_rate?: number
+  engine?: string
+  shape?: 'dense' | 'moe'
+  drafts?: number | null
+  slots?: number | null
+  /** a dense preset's measured speed against the context already used: [tokens, tokens a second] */
+  depth?: {
+    decode: Array<[number, number]>
+    decode_drafts?: Array<[number, number]>
+    prompt: Array<[number, number]>
+    vram_per_card?: { weights: number; cache_per_mtoken: number; drafts: number }
+  } | null
 }
 
 export interface PresetsResponse {
