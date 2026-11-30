@@ -90,6 +90,12 @@ if [ ! -x "$ENGINE" ] || [ "$(cat "$ENGINE.tree" 2> /dev/null)" != "$(src_tree)"
   "$PROJECT/setup/build-engine.sh" "$OUTCROP_HOME/src/Strata" 0211
 fi
 [ -x "$OUTCROP_HOME/bin/strata-vision" ] || "$PROJECT/setup/build-vision.sh" "$OUTCROP_HOME/src/Strata"
+# a profile with a dense model (the two-card profiles' dense preset): llama.cpp's server too.  Built with NCCL only when
+# the toolkit has it (the CUDA runfile does not); without it llama.cpp's tensor split was not measured
+case " $PACKS " in *" dense-"*)
+  echo "== the dense model's engine: llama.cpp's server (a few minutes)"
+  "$PROJECT/setup/build-llama-server.sh" ;;
+esac
 
 echo "== 6/8 models for profile $PROFILE: packs $PACKS, the shared n-gram table and the picture encoder's weights"
 # shellcheck disable=SC2086
