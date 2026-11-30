@@ -258,7 +258,10 @@ def preset_cards(ctl: Controller, con) -> list[dict]:
                       "running": name == cur, "default": name == dflt, "warm": warm,
                       "estimate_s": ctl.estimate(name, warm), "expert_slots": info.get("expert_slots")
                       or FALLBACK_SLOTS.get(name), "measured": measured(base) if name == base else measured(base),
-                      "measured_from": base, **{k: v for k, v in info.items() if k != "expert_slots"}})
+                      "measured_from": base, "engine": p.get("engine", "strata"),
+                      "shape": "dense" if p.get("engine") == SP.LLAMA else "moe", "drafts": p.get("drafts"),
+                      "slots": p.get("parallel"), "depth": p.get("depth"),
+                      **{k: v for k, v in info.items() if k != "expert_slots"}})
     return cards
 
 

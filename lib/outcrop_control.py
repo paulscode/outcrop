@@ -299,6 +299,9 @@ def rss_anon_gib(pid: int) -> float | None:
 
 def pack_files(name: str) -> list[Path]:
     p = SP.load()["presets"][name]
+    if p["pack"] in PF.DENSE_PACKS:                       # a dense model: its own files (lib/profiles.py)
+        d = PF.DENSE_PACKS[p["pack"]]
+        return [f for f in (SP.OUTCROP_HOME / "models" / d["dir"] / n for n in d["files"]) if f.exists()]
     q = p["pack"].upper()
     mdir = SP.OUTCROP_HOME / "models" / (f"{q}-q8dense" if p.get("q8_dense", True) else q)
     files = [mdir / SP.SHARD.format(Q=q, n=1)]

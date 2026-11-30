@@ -210,6 +210,18 @@ class Live:
                        "active": w.get("active"), "prompt_read": live.get("prompt_read"),
                        "prompt_total": live.get("prompt_total"), "generated": live.get("generated"),
                        "tok_s": live.get("tok_s"), "loaded": ((self.telemetry or {}).get("model") or {}).get("loaded")}
+        # a dense model's verify steps since the last sample ([unix time, tokens]): the draft lane and the twin cards' link
+        steps = (self.telemetry or {}).get("steps")
+        if isinstance(steps, list):
+            last = getattr(self, "_last_step_t", 0.0)
+            new = [x for x in steps if isinstance(x, list) and len(x) == 2 and x[0] > last]
+            if new:
+                self._last_step_t = new[-1][0]
+            s["engine"]["steps"] = new
+            dl = (self.telemetry or {}).get("work", {}).get("live") or {}
+            for k in ("state", "tok_s", "generated"):              # the adapter's live state is a second fresher
+                if dl.get(k) is not None or k == "state":
+                    s["engine"][k] = dl.get(k)
         s["gw"] = {"inflight": len(self.inflight), "held": (self.gateway or {}).get("hold", {}).get("waiting", 0)}
         return s
 
@@ -583,7 +595,9 @@ def summarize_metrics(m: dict) -> dict:
     e = m.get("engine") or {}
     keep = ("model", "version", "context", "kv", "kv_resident", "expert_slots", "expert_cache_mib", "vram_free_mib",
             "arena_mib", "pool_workers", "spec", "mtp_max", "drafting", "conversation_cache_mib", "conversation_cache_slots",
-            "prefill_cap")
+            "prefill_cap",
+            # a dense model (lib/llama_adapter.py): its shape, the drafts a step, its slots, its cards, the context in use
+            "shape", "engine_kind", "draft_max", "slots", "gpus", "context_used", "model_file", "preset")
     return {"engine": {k: e.get(k) for k in keep}, "live": m.get("live") or {},
             "conversation_cache": m.get("conversation_cache") or {}, "totals": m.get("totals") or {},
             "requests": (m.get("requests") or [])[-12:], "hardware_static": m.get("hardware_static") or {},
