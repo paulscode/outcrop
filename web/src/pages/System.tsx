@@ -1,3 +1,4 @@
+import { ourEngine } from '@/lib/engine'
 import { Link } from '@tanstack/react-router'
 import {
   AlertTriangle,
@@ -141,7 +142,7 @@ function Watch() {
   const hist = useStore(metricsStore, (m) => m.history)
   const g = s?.gpu
   const procs = g?.procs ?? []
-  const others = procs.filter((p) => !/strata/i.test(p.name))
+  const others = procs.filter((p) => !ourEngine(p.name))
   const thr = (g?.throttle ?? []).filter((t) => t !== 'idle')
   const points = useMemo(
     () =>
@@ -187,7 +188,7 @@ function Watch() {
                   <span
                     className={cn(
                       'size-1.5 rounded-full',
-                      /strata/i.test(p.name) ? 'bg-answer' : 'bg-warn',
+                      ourEngine(p.name) ? 'bg-answer' : 'bg-warn',
                     )}
                     aria-hidden
                   />
@@ -216,7 +217,7 @@ function Watch() {
               now are marked.
             </p>
           ) : procs.length ? (
-            <p className="mt-2 text-xs text-ok">The GPU is Strata’s alone.</p>
+            <p className="mt-2 text-xs text-ok">The GPU is Outcrop’s engine’s alone.</p>
           ) : null}
         </div>
         <div className="grid grid-cols-3 gap-3 text-[13px]">

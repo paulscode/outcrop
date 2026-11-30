@@ -525,14 +525,20 @@ def _proc_name(pid: int) -> str | None:
         return None
 
 
+def ours(name: str | None) -> bool:
+    """One of our engines: Strata's (strata-*) or a dense model's llama.cpp server (llama-server)."""
+    return bool(name) and ("strata" in name.lower() or name.startswith("llama-server"))
+
+
 def _gpu_holders(proc: Path = Path("/proc")) -> list[str]:
-    """The names of our engines (strata-*) that have the GPU open (/dev/nvidia-uvm).  Only the engines put work on the
-    GPU: the console and Strata's server open the device too, to read NVML, but never show up in NVML's process list."""
+    """The names of our engines (strata-*, llama-server) that have the GPU open (/dev/nvidia-uvm).  Only the engines put
+    work on the GPU: the console and Strata's server open the device too, to read NVML, but never show up in NVML's
+    process list."""
     out = []
     for d in proc.glob("[0-9]*"):
         try:
             name = (d / "comm").read_text().strip()
-            if "strata" in name and any(os.readlink(f) == "/dev/nvidia-uvm" for f in (d / "fd").iterdir()):
+            if ours(name) and any(os.readlink(f) == "/dev/nvidia-uvm" for f in (d / "fd").iterdir()):
                 out.append(name)
         except OSError:
             continue

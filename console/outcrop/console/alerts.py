@@ -294,7 +294,8 @@ class Alerts:
                 if self.is_open("gpu_hot"):
                     self.close("gpu_hot", f"GPU back to {temp} °C")
                 self.hot_since = None
-        others = [p for p in g.get("procs") or [] if "strata" not in (p.get("name") or "") and (p.get("mem") or 0) > 0]
+        from .live import ours
+        others = [p for p in g.get("procs") or [] if not ours(p.get("name")) and (p.get("mem") or 0) > 0]
         if others:
             self.contention_since = self.contention_since or now
             if now - self.contention_since >= 30:

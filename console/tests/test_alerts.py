@@ -197,3 +197,14 @@ def test_hardware_change_is_offered_once_and_a_move_told_once(eng, monkeypatch):
     eng._hardware()
     assert len(eng.sent) == n + 1 and "moved from hardware profile m6000-128g to m6000-32g" in eng.sent[-1]
     assert "boot preset is now speed" in eng.sent[-1] and open_alerts(eng) == []
+
+
+def test_the_dense_engine_is_not_another_process(eng):
+    """llama-server (the dense preset's engine) is Outcrop's own: no contention alert for it, one for a stranger."""
+    t0 = time.time()
+    for i in range(0, 120, 5):
+        eng.observe_sample(sample(t0 + i, 60, procs=[{"name": "llama-server", "mem": 23000}]))
+    assert not [a for a in open_alerts(eng) if a["rule"] == "gpu_contention"]
+    for i in range(120, 300, 5):
+        eng.observe_sample(sample(t0 + i, 60, procs=[{"name": "llama-server", "mem": 23000}, {"name": "pid 4242", "mem": 900}]))
+    assert [a for a in open_alerts(eng) if a["rule"] == "gpu_contention"]

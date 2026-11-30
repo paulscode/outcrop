@@ -1,3 +1,4 @@
+import { ourEngine } from '@/lib/engine'
 import { Link } from '@tanstack/react-router'
 import {
   AlertTriangle,
@@ -60,7 +61,7 @@ export function GpuCard() {
     [hist],
   )
   const others = (g?.procs ?? []).filter(
-    (p) => !/strata/i.test(p.name) && (p.mem ?? 0) > 0,
+    (p) => !ourEngine(p.name) && (p.mem ?? 0) > 0,
   )
   const throttle = (g?.throttle ?? []).filter(
     (t) => t !== 'idle' && t !== 'app clocks',

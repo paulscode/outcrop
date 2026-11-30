@@ -98,3 +98,8 @@ export function dialect(path?: string | null, listener?: string | null): string 
   if (path.startsWith('/api/')) return 'Ollama'
   return listener ?? ''
 }
+
+/** A GPU process that is one of Outcrop's own engines: Strata's (strata-*) or a dense model's llama.cpp server. */
+export function ourEngine(name: string | null | undefined): boolean {
+  return !!name && (/strata/i.test(name) || name.startsWith('llama-server'))
+}
