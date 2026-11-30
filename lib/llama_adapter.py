@@ -80,6 +80,7 @@ class State:
         self.lock = threading.Lock()
         self.loaded = False
         self.version: str | None = None
+        self.meta: dict = {}                     # llama-server's own /v1/models meta (n_params, size ...), once loaded
         self.active: dict[int, Answer] = {}
         self.done: collections.deque[dict] = collections.deque(maxlen=50)
         self.steps: collections.deque[list[float]] = collections.deque(maxlen=600)   # every step of the last minute or so
@@ -147,6 +148,23 @@ class State:
         tok_s = round(sum(s[1] for s in recent) / 2.0, 1) if recent else None
         return {"state": a.state, "phase": a.state, "tok_s": tok_s if a.tokens else None, "generated": a.tokens,
                 "prompt_read": None, "prompt_total": None, "active": len(act), "elapsed_s": round(now - a.start, 1)}
+
+    def images(self) -> bool:
+        """Pictures are read (the model's encoder was given to llama-server)."""
+        return bool(self.cfg.get("images", "--mmproj" in (self.cfg.get("args") or [])))
+
+    def model_entry(self, mid: str, alias_of: str | None = None) -> dict:
+        """One /v1/models entry as Strata lists it: the context a conversation has and what it reads, which the Ollama
+        bridge reports (its context length, vision), with llama.cpp's own facts about the model (n_params, size)."""
+        c = self.cfg
+        e = {"id": mid, "object": "model", "owned_by": "outcrop", "created": int(self.started),
+             "meta": {**self.meta, "n_ctx": c.get("context"), "quantization": c.get("quantization")},
+             "architecture": {"input_modalities": ["text", "image"] if self.images() else ["text"],
+                              "output_modalities": ["text"]},
+             "aliases": list(c.get("aliases") or [])}
+        if alias_of:
+            e["alias_of"] = alias_of
+        return e
 
     def engine(self) -> dict:
         c = self.cfg
@@ -271,17 +289,17 @@ def make_handler(st: State, up: Upstream, key: str | list | None):
 
         def _handle(self, method: str) -> None:
             path = self.path.split("?", 1)[0]
-            if path == "/health":
-                return self._json(200 if st.loaded else 503, {"status": "ok" if st.loaded else "loading",
-                                                             "loaded": st.loaded, "engine": "llama.cpp"})
+            if path == "/health":                                         # as Strata's: what the gateway and status show
+                return self._json(200 if st.loaded else 503, {
+                    "status": "ok" if st.loaded else "loading", "loaded": st.loaded, "engine": "llama.cpp",
+                    "service": "strata", "model": st.cfg.get("model_name"), "max_context": st.cfg.get("context"),
+                    "images": st.images(), "image_generation": False, "api_key": bool(key and key != "none")})
             if not self._authorized():
                 return self._json(401, {"error": {"message": "invalid api key", "type": "authentication_error"}})
-            if method == "GET" and path == "/v1/models":
+            if method == "GET" and path in ("/v1/models", "/models"):
                 m = st.cfg.get("model_name")
-                data = [{"id": m, "object": "model", "owned_by": "outcrop", "created": int(st.started)}]
-                data += [{"id": al, "object": "model", "owned_by": "outcrop", "alias_of": m, "created": int(st.started)}
-                         for al in st.cfg.get("aliases") or []]
-                return self._json(200, {"object": "list", "data": data})
+                data = [st.model_entry(m)] + [st.model_entry(al, m) for al in st.cfg.get("aliases") or []]
+                return self._json(200, {"object": "list", "data": data if st.loaded else []})
             if method == "GET" and path == "/v1/telemetry":
                 return self._json(200, st.telemetry())
             if method == "GET" and path == "/metrics":
@@ -385,6 +403,9 @@ def serve(cfg: dict, child: subprocess.Popen | None) -> None:
             if ok and not st.loaded:
                 props = up.get_json("/props", timeout=5) or {}
                 st.version = props.get("build_info") or "llama.cpp"
+                models = up.get_json("/v1/models", timeout=5) or {}
+                first = (models.get("data") or [{}])[0]
+                st.meta = {k: v for k, v in (first.get("meta") or {}).items() if k in ("n_params", "size", "n_ctx_train")}
                 log(f"ready: {cfg.get('model_name')} ({os.path.basename(cfg.get('model_file') or '')}), "
                     f"{len(cfg.get('gpu') or []) or 1} card(s), {cfg.get('slots')} conversation(s) of "
                     f"{cfg.get('context'):,} tokens, drafts {cfg.get('drafts') or 'off'}")
@@ -405,6 +426,7 @@ def start_child(cfg: dict) -> subprocess.Popen:
     if cfg.get("log"):
         logf.write(f"\n[outcrop] {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(argv)}\n".encode())
         logf.flush()
+    log(f"loading the model: {os.path.basename(cfg.get('model_file') or '')}")    # the switch's Model weights phase
     log(f"starting {' '.join(argv)}")
     return subprocess.Popen(argv, env=env, stdout=logf, stderr=subprocess.STDOUT)
 

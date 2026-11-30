@@ -35,6 +35,9 @@ class H(BaseHTTPRequestHandler):
             return self._json(200, {"status": "ok"}) if time.time() - T0 > 0.4 else self._json(503, {"status": "loading"})
         if self.path == "/props":
             return self._json(200, {"build_info": "b9999-test"})
+        if self.path == "/v1/models":
+            return self._json(200, {"data": [{"id": "x", "meta": {"n_params": 27_300_000_000, "size": 28_600_000_000,
+                                                                   "n_ctx": 262144}}]})
         self._json(404, {"error": "nope"})
 
     def do_POST(self):

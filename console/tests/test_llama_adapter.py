@@ -46,7 +46,7 @@ def adapter(tmp_path):
            "lib_dirs": [], "host": "127.0.0.1", "port": port, "upstream_port": up, "api_key": [KEY],
            "model_name": "qwen3.8-flash-next", "aliases": ["qwen3.8-flash-next:dense"], "preset": "dense",
            "log": str(tmp_path / "engine.log"), "model_file": "/x/Qwen3.8-27B-Q8_0.gguf", "gpu": [0, 1], "slots": 1,
-           "context": 262144, "drafts": 3}
+           "context": 262144, "drafts": 3, "images": True, "quantization": "Q8_0"}
     f = tmp_path / "dense.json"
     f.write_text(json.dumps(cfg))
     p = subprocess.Popen([sys.executable, str(ROOT / "lib" / "llama_adapter.py"), "--config", str(f)],
@@ -76,6 +76,17 @@ def test_health_and_models_as_strata_has_them(adapter):
     data = json.loads(req(port, "GET", "/v1/models")[1])["data"]
     alias = [m for m in data if m.get("alias_of")]
     assert alias and alias[0]["id"] == "qwen3.8-flash-next:dense"       # the gateway learns the preset from it
+    # what Strata's give, which the gateway's /health, `outcrop status` and the Ollama bridge report
+    h = json.loads(req(port, "GET", "/health", key=None)[1])
+    assert (h["model"], h["max_context"], h["images"]) == ("qwen3.8-flash-next", 262144, True)
+    m = data[0]
+    assert m["meta"]["n_ctx"] == 262144 and m["meta"]["quantization"] == "Q8_0"
+    assert "image" in m["architecture"]["input_modalities"]
+    deadline = time.time() + 5                                          # llama.cpp's own count, read once it is ready
+    while time.time() < deadline and "n_params" not in m["meta"]:
+        time.sleep(0.2)
+        m = json.loads(req(port, "GET", "/v1/models")[1])["data"][0]
+    assert m["meta"]["n_params"] == 27_300_000_000
 
 
 def test_a_streamed_answer_passes_through_and_its_steps_are_counted(adapter):
@@ -154,3 +165,23 @@ def test_a_request_body_sent_in_chunks_reaches_llama_server(adapter):
     r = c.getresponse()
     assert r.status == 200 and json.loads(r.read())["choices"][0]["message"]["content"] == "hello"
     c.close()
+
+
+def test_the_ollama_bridge_tells_the_dense_model_by_its_size():
+    """The bridge's /api/tags and /api/show details: llama.cpp's parameter count and quantization for the dense model,
+    Flash-Next's 125B and GSQ-RCO otherwise."""
+    script = f"""
+import importlib.machinery, importlib.util, json, sys
+sys.argv = ["outcrop-ollama-bridge"]
+loader = importlib.machinery.SourceFileLoader("bridge", {str(ROOT / 'bin' / 'outcrop-ollama-bridge')!r})
+spec = importlib.util.spec_from_loader("bridge", loader)
+b = importlib.util.module_from_spec(spec)
+loader.exec_module(b)
+print(json.dumps([b.details("qwen3.8-flash-next:dense", {{"params": 27_300_000_000, "quant": "Q8_0"}}),
+                  b.details("qwen3.8-flash-next:speed", {{}})]))
+"""
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    dense, flash = json.loads(r.stdout)
+    assert (dense["parameter_size"], dense["quantization_level"]) == ("27B", "Q8_0")
+    assert (flash["parameter_size"], flash["quantization_level"]) == ("125B", "speed")

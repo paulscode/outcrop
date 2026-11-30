@@ -606,6 +606,7 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
         "log": str(OUTCROP_HOME / "logs" / f"engine-{name}.log"),
         "model_file": str(model), "draft_file": str(draft) if drafts else None,
         "gpu": list(gpus), "slots": slots, "context": ctx, "drafts": drafts,
+        "images": "--mmproj" in args, "quantization": pack.get("quantization"),
         "engine_ready_s": 1800,
     }
     return run, notes
