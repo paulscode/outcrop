@@ -28,10 +28,13 @@ PRESETS_FILE = Path(os.environ.get("OUTCROP_PRESETS") or OUTCROP_HOME / "presets
 # Disk space, in GB, measured on the reference system: each pack's download, its Q8-dense copy and its prepared pack
 # files, and what every install needs (the shared n-gram table, the MTP draft layer, the picture encoder, sources,
 # the engine and the CUDA installer).
-PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109}
+PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 30}
 # without the Q8-dense copy, which only the Maxwell profiles make: the download and the pack files (measured on a StartOS
 # server, 2026-11-22: the copy is as big as shard 1 again; IQ3_S's shard 1 from its 84 GB download less the shared table)
-PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57}
+PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 30}
+# Dense models (llama.cpp, the two-card profiles' `dense` preset): plain files in models/<dir>, nothing to prepare, and none
+# of Flash-Next's shared files (setup/download-models.sh)
+DENSE_PACKS = {"dense-q8": {"dir": "dense", "files": ["Qwen3.8-27B-Q8_0.gguf", "mtp-Qwen3.8-27B-Q8_0.gguf"]}}
 BASE_GB = 42
 
 
@@ -298,6 +301,9 @@ PACKS_NOTICE = STATE / "packs-notice.txt"         # first_packs()'s message, unt
 
 
 def pack_paths(pack: str) -> list[Path]:
+    if pack in DENSE_PACKS:
+        d = OUTCROP_HOME / "models" / DENSE_PACKS[pack]["dir"]
+        return [d / f"{f}{x}" for f in DENSE_PACKS[pack]["files"] for x in ("", ".ok", ".aria2")]
     q = pack.upper()
     return [OUTCROP_HOME / "models" / q, OUTCROP_HOME / "models" / f"{q}-q8dense",
             OUTCROP_HOME / "models" / f"{q}-q8dense.tmp", OUTCROP_HOME / "data" / "packs" / pack]
@@ -305,6 +311,9 @@ def pack_paths(pack: str) -> list[Path]:
 
 def pack_ready(pack: str) -> bool:
     """Downloaded, checked and prepared (setup/download-models.sh, then setup/prep-packs.sh)."""
+    if pack in DENSE_PACKS:
+        d = OUTCROP_HOME / "models" / DENSE_PACKS[pack]["dir"]
+        return all((d / f"{f}.ok").is_file() for f in DENSE_PACKS[pack]["files"])
     q = pack.upper()
     return ((OUTCROP_HOME / "models" / q / f"Qwen3.8-Flash-Next-GSQ-RCO-{q}-00001-of-00002.gguf.ok").is_file()
             and (OUTCROP_HOME / "data" / "packs" / pack / "native_experts.txt").is_file())

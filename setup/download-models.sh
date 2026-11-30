@@ -1,7 +1,8 @@
 #!/bin/bash
 # download-models.sh [pack ...]  - fetch Qwen3.8-Flash-Next GSQ-RCO packs from ISTA-DASLab at a pinned revision, then check SHA-256.
 #
-#   Packs: q2_0 iq3_xxs iq3_s iq2_xs vision.  Default: q2_0 iq3_xxs iq3_s vision.
+#   Packs: q2_0 iq3_xxs iq3_s iq2_xs vision, and dense-q8 (Qwen3.8-27B at Q8_0 and its MTP draft layer, for the
+#   two-card profiles' dense preset: from DENSE_HF_REPO, into models/dense).  Default: q2_0 iq3_xxs iq3_s vision.
 #   The 28.8 GB n-gram shard (file 2 of 2) is identical in every pack, so it is fetched once into models/ngram and linked.
 set -u
 OUTCROP_HOME=${OUTCROP_HOME:-$HOME/.outcrop}
@@ -36,9 +37,17 @@ fetch() {  # dir name url sha
 
 PACKS=${*:-q2_0 iq3_xxs iq3_s vision}
 FAILED=""
-fetch "$M/ngram" "$NGRAM" "$BASE/Q2_0/$NGRAM" "${SHA[ngram]}" || exit 1
+# the n-gram shard only when a Flash-Next pack is wanted (the dense model and the picture encoder do without it)
+for p in $PACKS; do
+  case $p in vision|dense-*) ;; *) fetch "$M/ngram" "$NGRAM" "$BASE/Q2_0/$NGRAM" "${SHA[ngram]}" || exit 1; break ;; esac
+done
+DENSE_BASE=https://huggingface.co/$DENSE_HF_REPO/resolve/$DENSE_HF_REV
 for p in $PACKS; do
   case $p in
+    dense-q8) mkdir -p "$M/dense"
+       fetch "$M/dense" Qwen3.8-27B-Q8_0.gguf "$DENSE_BASE/Qwen3.8-27B-Q8_0.gguf" "$SHA256_DENSE_Q8_0" || { FAILED="$FAILED $p"; continue; }
+       fetch "$M/dense" mtp-Qwen3.8-27B-Q8_0.gguf "$DENSE_BASE/mtp-Qwen3.8-27B-Q8_0.gguf" "$SHA256_DENSE_MTP_Q8_0" \
+         || FAILED="$FAILED $p" ;;
     vision) fetch "$M/vision" mmproj-Qwen3.8-Flash-Next-BF16.gguf "$BASE/mmproj-Qwen3.8-Flash-Next-BF16.gguf" "${SHA[vision]}" || FAILED="$FAILED vision" ;;
     *) Q=$(echo "$p" | tr a-z A-Z); mkdir -p "$M/$Q"
        S1=Qwen3.8-Flash-Next-GSQ-RCO-$Q-00001-of-00002.gguf
