@@ -119,6 +119,8 @@ const routes = [
   page('/logs', () => import('./pages/Logs'), pick('source', 'q')),
   page('/timeline', () => import('./pages/Timeline'), pick('kind')),
   page('/settings', () => import('./pages/Settings')),
+  // design mock-ups, fed by recordings (src/mockups): in the development build only
+  ...(import.meta.env.DEV ? [page('/mockup/dense', () => import('./mockups/DenseMockup'))] : []),
 ]
 
 const routeTree = rootRoute.addChildren([signinRoute, appRoute.addChildren(routes)])
