@@ -71,6 +71,14 @@ sees each app's own address, so a token can be limited to the address of the dev
 - **The command line**: `outcrop` works inside the service, for example from the server over SSH:
   `sudo start-cli package attach outcrop --name outcrop --user outcrop -- outcrop status`.
 
+## The dense preset (two cards)
+
+A server with two M6000s (or M40s) also gets `dense`: Qwen3.8-27B through llama.cpp, both cards on every layer, 18 to 28
+tok/s with drafts and its full 262K context, needing almost no RAM; long prompts read 3 to 5 times slower than with the
+Flash-Next presets. Its files (about 32 GB) download with the other packs. **Configure** has **Dense model:
+conversations at once**: one at a time with drafts (the default), or four at once without them. While it runs, the
+Overview shows the two cards working together, each step of the drafts, and how deep the conversation is.
+
 ## Models to keep
 
 Each preset runs a model pack: with its prepared files, about 77 GB for `speed`'s, 94 GB for `balanced`'s and 109 GB for

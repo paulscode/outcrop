@@ -137,12 +137,13 @@ unless capture names the console's token: deleting a chat must remove its text.
 
 ## Settings for every preset
 
-Three choices apply to every preset, each explained where it is chosen, with the recommended one as the default:
+Four choices apply to the presets, each explained where it is chosen, with the recommended one as the default:
 
 | Setting | Choices | What it trades |
 | --- | --- | --- |
 | Exact answers (`exact_answers`) | off (the default), on | Off, the engine leaves out a word's smallest contributions (its route tail skip: experts past the seventh) when they would come from RAM or the disk. On computes every word in full: 3 to 6% slower with 32 GB of RAM, about 1% with every expert in RAM ([FINDINGS.md](FINDINGS.md)) |
 | Longest conversation (`context`) | profile (the default), 131072, 262144 | Every preset's context limit, except the 1M presets'. The memory for it is set aside in advance, so a shorter one leaves more RAM for the experts |
+| Dense model: conversations at once (`dense_slots`) | 1 (the default), 4 | Only for the two-card profiles' dense preset: one conversation with drafts (18 to 28 tok/s), or four at once without them (about 33 tok/s together, 32,768 tokens each) |
 | Models to keep (`packs`) | all (the default), boot | Every pack the hardware profile offers, or only the boot preset's: about 120 GB instead of 230 GB and up, with one preset at a time ([PROFILES.md](PROFILES.md)). It takes effect when the models are next downloaded: `./setup.sh`, or the next start on StartOS |
 
 They are in presets.json's `settings` section, which applying a hardware profile keeps, and the same on the Settings page,

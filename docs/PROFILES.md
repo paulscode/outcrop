@@ -66,6 +66,17 @@ expert cache (`balanced` 13 to 45% faster, the disk no longer read while answeri
 writing gains little (0 to 13%). There is no two-card profile for 192 GB and more yet: such a machine is offered the one-card
 `m6000-256g`, and keeps its two-card profile until it is applied. A preset can name its cards itself (`"gpu": [0]` runs it on the first card alone).
 
+**The dense preset.** The two-card profiles also offer `dense`: Qwen3.8-27B, a dense model (all 27B parameters work on
+every token), at Q8_0, run by llama.cpp's server instead of Strata, with both cards on every layer (its tensor split,
+over NCCL with peer-to-peer off) and its MTP draft layer guessing 3 tokens a step. Measured on two M6000s: 23.9 / 28.2 /
+18.1 / 26.1 tok/s (chat / code / story / 4K document), the model's full 262K context, and almost no system RAM, since it
+all lives on the cards; but long prompts read at 62 to 121 tok/s, 3 to 5 times slower than the Flash-Next presets
+([FINDINGS.md](FINDINGS.md)). Its pack (`dense-q8`, about 30 GiB with the draft layer) downloads with the others. The
+setting **Dense model: conversations at once** (`dense_slots`) chooses one conversation with drafts (the default) or four
+at once without them (about 33 tok/s together, 32,768 tokens each). `lib/llama_adapter.py` sits in front of llama.cpp
+and gives the gateway and the console what Strata gives them, and the Overview then shows the draft lane, the two
+cards and the context depth instead of the memory strata.
+
 ## When the hardware changes
 
 presets.json keeps the profile it was made from until one is applied again, so adding RAM changes nothing by itself.
@@ -136,7 +147,7 @@ profile itself.
 | `console` | The console's ports |
 | `engine` | The engine binary in `~/.outcrop/bin` |
 | `common` | `q8_dense` (`false` skips the CPU's Q8 copy of the dense weights, which a unified-memory machine does not use), `ram_mode`, `env` (engine switches, `STRATA_*` and a few thread settings only) and `args` (engine flags) for every preset; `vision` (`cpu`, `gpu` or `off`; `gpu` needs a CUDA build of the encoder, as on the GB10) and `vision_cfg` (`max_tokens`, `threads`, and `elastic`: `false` keeps a GPU encoder loaded instead of starting it with the first picture) |
-| `presets` | One entry per preset: `description`, `pack`, `context`, and optionally `rope` (`{"scaling": "yarn", "scale": 4}`), `kv`, `kv_resident`, `ram_mode` (`auto`, `full`, `resident`, `mmap`), `expert_cache`, `prefill`, `mtp`, `spec`, `env`, `args`, `drop_env`, `engine`, `vision`, `gpu` (the cards to run on, as nvidia-smi numbers them: `[0, 1]` is Strata's layer split across two, [docs/MULTI_GPU.md](https://github.com/Niko1221/Strata/blob/main/docs/MULTI_GPU.md); without it the engine runs on the card the profile matched), and the server options `parallel`, `sampling`, `reasoning_effort`, `max_tokens`, `idle_unload_s` |
+| `presets` | One entry per preset: `description`, `pack`, `context`, for a dense model `engine` (`llama-server`), `drafts` (draft tokens a step, 0 for none) and `depth` (its measured speed at depth, for the Overview), and optionally `rope` (`{"scaling": "yarn", "scale": 4}`), `kv`, `kv_resident`, `ram_mode` (`auto`, `full`, `resident`, `mmap`), `expert_cache`, `prefill`, `mtp`, `spec`, `env`, `args`, `drop_env`, `engine`, `vision`, `gpu` (the cards to run on, as nvidia-smi numbers them: `[0, 1]` is Strata's layer split across two, [docs/MULTI_GPU.md](https://github.com/Niko1221/Strata/blob/main/docs/MULTI_GPU.md); without it the engine runs on the card the profile matched), and the server options `parallel`, `sampling`, `reasoning_effort`, `max_tokens`, `idle_unload_s` |
 
 When a profile is applied, the `server`, `gateway` and `console` sections of an existing presets.json are kept: those are
 this machine's network choices, not the profile's.

@@ -102,6 +102,8 @@ A preset is a model pack and its settings. Which ones you get depends on your ha
 - **Context** is 262,144 tokens on the base presets. The `-1m` presets stretch it to 1,048,576 with YaRN scaling, which
   changes answers a little at every length; use them only when you need more than 262K.
 - **Pictures** work on every preset, read by a CPU encoder so the GPU keeps its memory for the model.
+- **Two cards** run every preset on both, and add `dense`: Qwen3.8-27B through llama.cpp, 18 to 28 tok/s with drafts and
+  its full 262K context, using almost no RAM ([docs/PROFILES.md](docs/PROFILES.md)).
 
 A switch takes about 70 seconds with 64 GB of RAM or more, and about 10 minutes with 32 GB, where the pack is read from
 disk each time. Requests that arrive meanwhile wait at the gateway and are answered by the new preset.
