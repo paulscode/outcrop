@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""A stand-in for llama-server, for lib/llama_adapter.py's tests: /health (loading, then ok), /props, and
+/v1/chat/completions, whose streamed tokens arrive in bursts (verify steps of 3, 1 and 4 tokens) with llama.cpp's
+timings at the end, as the real server sends them with MTP drafts."""
+import json
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(sys.argv[sys.argv.index("--port") + 1])
+T0 = time.time()
+STEPS = [3, 1, 4]
+TIMINGS = {"prompt_n": 20, "cache_n": 100, "prompt_ms": 400.0, "predicted_n": 8, "predicted_per_second": 24.5,
+           "draft_n": 9, "draft_n_accepted": 5}
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path == "/health":
+            return self._json(200, {"status": "ok"}) if time.time() - T0 > 0.4 else self._json(503, {"status": "loading"})
+        if self.path == "/props":
+            return self._json(200, {"build_info": "b9999-test"})
+        self._json(404, {"error": "nope"})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"{}")
+        if self.path != "/v1/chat/completions":
+            return self._json(404, {"error": "nope"})
+        if not body.get("stream"):
+            return self._json(200, {"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+                                    "usage": {"prompt_tokens": 120, "completion_tokens": 8}, "timings": TIMINGS})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def send(obj):
+            line = b"data: " + json.dumps(obj).encode() + b"\n\n"
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
+            self.wfile.flush()
+        time.sleep(0.05)                                  # reading the prompt
+        for size in STEPS:
+            for _ in range(size):
+                send({"choices": [{"delta": {"content": "x"}, "index": 0}]})
+            time.sleep(0.06)                              # the next verify step
+        send({"choices": [{"delta": {}, "finish_reason": "stop", "index": 0}], "timings": TIMINGS})
+        line = b"data: [DONE]\n\n"
+        self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
+        self.wfile.write(b"0\r\n\r\n")
+
+
+ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

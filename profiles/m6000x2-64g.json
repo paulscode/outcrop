@@ -20,12 +20,14 @@
     "packs": [
       "q2_0",
       "iq3_xxs",
-      "iq3_s"
+      "iq3_s",
+      "dense-q8"
     ],
     "default_preset": "balanced",
     "tested": "2026-11-25 under StartOS (T5810, E5-2699 v3, NVMe): speed 46.2 / 58.8 / 33.1 / 46.7 tok/s (one card: 42.3 / 46.5 / 33.2 / 38.1), balanced 40.3 / 48.2 / 29.4 / 43.1 (39.6 / 40.6 / 29.5 / 34.8), quality 39.9 / 47.7 / 29.3 / 39.8 (35.8 / 38.8 / 29.2 / 34.5) (chat / code / story / 4K doc); quality reads 48K prompts at 310 tok/s (one card: 184); answer checks passed",
     "notes": [
-      "Both cards run Strata's layer split (about half the layers each, with their own expert cache and attention cache) and --pipeline-windows 2, which starts the next step on the first card while the second checks the drafts. Direct copies between the cards are not needed (on the test machine they did not work); the cards hand over through RAM."
+      "Both cards run Strata's layer split (about half the layers each, with their own expert cache and attention cache) and --pipeline-windows 2, which starts the next step on the first card while the second checks the drafts. Direct copies between the cards are not needed (on the test machine they did not work); the cards hand over through RAM.",
+      "The dense preset runs Qwen3.8-27B (Q8_0) through llama.cpp's server instead of Strata: both cards on every layer (its tensor split) and MTP drafts of 3 tokens. Measured: 23.9 / 28.2 / 18.1 / 26.1 tok/s (chat / code / story / 4K doc), long prompts at 62 to 121 tok/s, four conversations at once 33 tok/s together without drafts (the setting Dense model: conversations at once)."
     ]
   },
   "common": {
@@ -35,5 +37,71 @@
       "--conversation-cache-slots 2",
       "--pipeline-windows 2"
     ]
+  },
+  "presets": {
+    "dense": {
+      "description": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: 18 to 28 tok/s and the model's full 262K context, with almost no system RAM; reads long prompts 3 to 5 times slower than the Flash-Next presets",
+      "engine": "llama-server",
+      "pack": "dense-q8",
+      "context": 262144,
+      "drafts": 3,
+      "depth": {
+        "note": "measured on two Quadro M6000s (docs/FINDINGS.md): tokens a second against the tokens already in the context",
+        "decode": [
+          [
+            0,
+            12.6
+          ],
+          [
+            16361,
+            11.8
+          ],
+          [
+            47559,
+            10.6
+          ],
+          [
+            190060,
+            7.1
+          ]
+        ],
+        "decode_drafts": [
+          [
+            0,
+            26.1
+          ],
+          [
+            16361,
+            22.9
+          ],
+          [
+            47559,
+            19.5
+          ]
+        ],
+        "prompt": [
+          [
+            0,
+            149
+          ],
+          [
+            4067,
+            129
+          ],
+          [
+            16361,
+            121
+          ],
+          [
+            47559,
+            103
+          ],
+          [
+            190060,
+            61.5
+          ]
+        ]
+      }
+    }
   }
 }

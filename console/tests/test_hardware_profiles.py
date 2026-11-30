@@ -331,3 +331,26 @@ def test_gpu_and_gpu_uuids_must_agree(monkeypatch):
         raise AssertionError("not refused")
     except ValueError as e:
         assert "remove gpu_uuids" in str(e)
+
+
+def test_the_dense_pack_is_kept_like_the_others(home, monkeypatch):
+    """Every pack of a two-card profile includes the dense model's; with Models to keep at the boot preset's, a dense
+    boot preset keeps only it (and none of Flash-Next's files)."""
+    monkeypatch.setattr(P, "facts", lambda: two(63))
+    P.apply("m6000x2-64g")
+    c = P.current()
+    assert "dense-q8" in P.wanted_packs(c) and "dense" in c["presets"]
+    d = home / "models" / "dense"
+    d.mkdir(parents=True)
+    assert not P.pack_ready("dense-q8")
+    for f in P.DENSE_PACKS["dense-q8"]["files"]:
+        (d / f).write_text("x")
+        (d / f"{f}.ok").write_text("ok")
+    assert P.pack_ready("dense-q8")
+    make_pack(home, "q2_0")
+    (home / "state" / "default_preset").write_text("dense\n")
+    c["settings"] = {"packs": "boot"}
+    P.PRESETS_FILE.write_text(json.dumps(c))
+    assert P.wanted_packs(P.current()) == ["dense-q8"]
+    assert P.remove_unwanted(P.current()) == ["q2_0"] and P.pack_ready("dense-q8")
+    assert "speed needs the q2_0 pack" in P.not_downloaded(P.current(), "speed")

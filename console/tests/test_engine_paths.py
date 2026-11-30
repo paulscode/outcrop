@@ -124,3 +124,41 @@ print(json.dumps(out))
     assert out["two"]["gpu"] == [0, 1] and "CUDA_VISIBLE_DEVICES" not in out["two"].get("env", {})
     assert "gpu" not in out["one"] and out["one"]["env"]["CUDA_VISIBLE_DEVICES"] == "GPU-1234"
     assert all(out["bad"])
+
+
+def test_the_dense_preset_renders_for_llama_server(tmp_path):
+    """The two-card profiles' dense preset: llama.cpp's server behind lib/llama_adapter.py, both cards (the tensor split,
+    NCCL without peer-to-peer), MTP drafts of 3, one conversation; the setting for four at once turns drafts off."""
+    eng = tmp_path / "engines"
+    eng.mkdir()
+    (eng / "llama-server").write_text("")
+    script = f"""
+import json, sys
+sys.path.insert(0, {str(ROOT / 'lib')!r})
+import profiles, strata_presets as SP
+cfg = profiles.compose("m6000x2-64g")
+cfg.pop("profile", None)
+cfg.setdefault("common", {{}})["gpu"] = [0, 1]
+one = json.load(open(SP.render("dense", cfg)[0]))
+cfg["settings"] = {{"dense_slots": "4"}}
+four = json.load(open(SP.render("dense", cfg)[0]))
+bad = dict(cfg["presets"]["dense"], pack="q2_0")
+cfg["presets"]["bad"] = bad
+print(json.dumps({{"one": one, "four": four, "bad": SP.unsafe(cfg, "bad")}}))
+"""
+    e = {k: v for k, v in os.environ.items() if k not in KEYS}
+    e.update(OUTCROP_HOME=str(tmp_path / "home"), OUTCROP_STRATA="/opt/strata", OUTCROP_ENGINE_DIR=str(eng),
+             OUTCROP_CUDA_LIB="/opt/cuda/lib")
+    r = subprocess.run([sys.executable, "-c", script], env=e, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    one, four = out["one"], out["four"]
+    a = " ".join(one["args"])
+    assert one["kind"] == "llama" and one["exe"].endswith("llama-server")
+    assert "-sm tensor" in a and "--spec-type draft-mtp" in a and "--spec-draft-n-max 3" in a and "-np 1 -c 262144" in a
+    assert one["model_file"].endswith("models/dense/Qwen3.8-27B-Q8_0.gguf") and one["draft_file"].endswith("mtp-Qwen3.8-27B-Q8_0.gguf")
+    assert one["env"]["NCCL_P2P_DISABLE"] == "1" and one["env"]["CUDA_VISIBLE_DEVICES"] == "0,1"
+    assert one["aliases"] == ["qwen3.8-flash-next:dense"] and one["upstream_port"] != one["port"]
+    b = " ".join(four["args"])
+    assert "-np 4 -c 131072" in b and "--spec-type" not in b and four["drafts"] == 0
+    assert out["bad"] and "not a dense model" in out["bad"][0]

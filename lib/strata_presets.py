@@ -22,6 +22,7 @@ CUDA_LIB = os.environ.get("OUTCROP_CUDA_LIB") or "/usr/local/cuda-12.9/lib64"
 
 # The GSQ-RCO pack files.  Shard 1 holds the model; shard 2 is the 28.8 GB n-gram table every pack shares.
 SHARD = "Qwen3.8-Flash-Next-GSQ-RCO-{Q}-{n:05d}-of-00002.gguf"
+LLAMA = "llama-server"          # a preset's "engine" for a dense model: llama.cpp's server, behind lib/llama_adapter.py
 # Free RAM (GiB) the engine needs to pin every routed expert in RAM ("full" arena); below it the engine keeps the most used experts
 # in RAM and reads the rest from the model file ("resident").  From the M6000 exploration's 64 GB measurements, with margin.
 FULL_ARENA_GIB = {"q2_0": 42, "iq2_xs": 44, "iq3_xxs": 50, "iq3_s": 57}
@@ -192,6 +193,16 @@ SETTINGS = {
                  "The memory for it is set aside in advance, so a shorter limit leaves more RAM for the model itself, which makes a machine with little RAM faster: with 32 GB, 131,072 tokens made the "
                  "balanced preset 3 to 5% faster. The presets for a million tokens keep their own length.",
     },
+    "dense_slots": {
+        "title": "Dense model: conversations at once",
+        "values": {"1": "One at a time, with drafts: the fastest answers (recommended)",
+                   "4": "Four at once, without drafts: more answers in total"},
+        "default": "1",
+        "about": "Only for the dense preset of a two-card server (Qwen3.8-27B). One conversation at a time uses drafts, "
+                 "which about double its speed (18 to 28 tokens a second). Four at once answer about 33 tokens a second "
+                 "together, 9 each, each with up to 32,768 tokens of context: drafts slow down with several at once, "
+                 "so they are off.",
+    },
     "packs": {
         "title": "Models to keep",
         "values": {"all": "Every pack the hardware profile offers (recommended)",
@@ -215,6 +226,13 @@ def settings(cfg: dict) -> dict[str, str]:
 def with_settings(p: dict, s: dict[str, str]) -> dict:
     """Preset `p` as the settings `s` change it (a copy)."""
     p = {**p, "env": dict(p.get("env") or {})}
+    if p.get("engine") == LLAMA:
+        if s.get("context", "profile") != "profile":
+            p["context"] = int(s["context"])
+        if s.get("dense_slots") == "4":
+            p["parallel"], p["drafts"] = 4, 0
+            p["context"] = min(int(p["context"]), 32768)        # a slot's own context
+        return p
     if s.get("exact_answers") == "on":
         p["env"]["STRATA_ROUTE_TAIL_SKIP"] = "0"     # upstream's route tail skip off (drops misses at rank 7 and beyond)
     if s.get("context", "profile") != "profile" and not p.get("rope"):   # not the 1M presets, which stretch the model's own
@@ -400,7 +418,15 @@ def unsafe(cfg: dict, name: str) -> list[str]:
     and where it listens (the editor checks more, for helpful messages)."""
     p, top = cfg["presets"][name], cfg.get("common", {})
     why = []
-    if p.get("pack") not in FULL_ARENA_GIB:
+    import profiles as PF
+    if p.get("engine") == LLAMA:
+        if p.get("pack") not in PF.DENSE_PACKS:
+            why.append(f"pack {p.get('pack')!r} is not a dense model: one of {', '.join(sorted(PF.DENSE_PACKS))}")
+        for k in ("drafts", "parallel", "context"):
+            v = p.get(k)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
+                why.append(f"{k} must be a whole number")
+    elif p.get("pack") not in FULL_ARENA_GIB:
         why.append(f"pack {p.get('pack')!r} is not one of {', '.join(sorted(FULL_ARENA_GIB))}")
     if not re.fullmatch(r"[a-z0-9_]{1,16}", str(p.get("kv", "int8"))):
         why.append(f"kv {p.get('kv')!r} is not allowed")
@@ -446,6 +472,8 @@ def render(name: str, cfg: dict | None = None, strict: bool = True) -> tuple[Pat
     if bad:
         raise ValueError(f"preset {name!r} refused: " + "; ".join(bad))
     p = with_settings(cfg["presets"][name], settings(cfg))
+    if p.get("engine") == LLAMA:
+        return render_llama(name, p, cfg)
     server = cfg.get("server", {})
     args, env, notes = engine_args(p, cfg.get("common", {}), strict=strict)
     changed = [f"{SETTINGS[k]['title'].lower()}: {v}" for k, v in settings(cfg).items() if v != SETTINGS[k]["default"]]
@@ -512,3 +540,65 @@ if __name__ == "__main__":
     for n in sys.argv[1:] or names():
         path, notes = render(n)
         print(path, *notes, sep="\n  ")
+
+def write_run(name: str, run: dict) -> Path:
+    """$OUTCROP_HOME/cfg/<name>.json, readable by its owner only (it holds Strata's internal key)."""
+    out = OUTCROP_HOME / "cfg" / f"{name}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(out.parent, 0o700)
+    tmp = out.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(run, indent=2) + "\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(out)
+    return out
+
+
+def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
+    """A dense model's config for lib/llama_adapter.py: llama.cpp's server on a private port behind the adapter, which
+    serves the API on Strata's address with Strata's internal key, and the telemetry the console reads.  Measured on two
+    Quadro M6000s (docs/FINDINGS.md): the tensor split (both cards on every layer) over NCCL with peer-to-peer off (the
+    cards' direct path was broken on the test machine), flash attention, the MTP draft layer with 3 tokens a step."""
+    import profiles as PF
+    pack = PF.DENSE_PACKS[p["pack"]]
+    d = OUTCROP_HOME / "models" / pack["dir"]
+    model, draft = d / pack["files"][0], d / pack["files"][1]
+    server = cfg.get("server", {})
+    host, port = bind(cfg)
+    gpus = p.get("gpu") or card_numbers(cfg.get("common", {}))
+    slots = int(p.get("parallel") or 1)
+    drafts = int(p.get("drafts", 3) or 0)
+    ctx = int(p["context"])
+    model_id = server.get("model_id", "qwen3.8-flash-next")
+    notes = []
+    exe = ENGINE_DIR / LLAMA
+    if not exe.exists():
+        raise ValueError(f"preset {name!r} needs {exe}, which is not installed (setup/build-llama-server.sh builds it)")
+    args = ["-m", str(model), "-ngl", "99", "-fa", "on", "-np", str(slots), "-c", str(ctx * slots),
+            "--alias", model_id, "--metrics", "--slots", "--no-webui", "--jinja"]
+    if len(gpus) > 1:
+        args += ["-sm", "tensor"]
+    elif gpus:
+        args += ["-sm", "none", "-mg", "0"]
+    if drafts:
+        args += ["--spec-type", "draft-mtp", "-md", str(draft), "--spec-draft-n-max", str(drafts), "-ngld", "99"]
+    for a in p.get("args", []):
+        args += a.split() if isinstance(a, str) else [str(a)]
+    env = {"NCCL_P2P_DISABLE": "1", **{k: str(v) for k, v in (p.get("env") or {}).items()
+                                      if k not in p.get("drop_env", [])}}
+    if gpus:
+        env.update({"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(str(g) for g in gpus)})
+    notes.append(f"dense model {pack['files'][0]} on {len(gpus) or 1} card(s), {slots} conversation(s) of "
+                 f"{ctx:,} tokens, {'drafts of ' + str(drafts) if drafts else 'no drafts'}")
+    run = {
+        "kind": "llama", "exe": str(exe), "args": args, "env": env, "lib_dirs": [CUDA_LIB, str(ENGINE_DIR)],
+        "host": host, "port": port, "upstream_port": port + 10, "api_key": api_key(cfg),
+        "model_name": model_id, "aliases": [f"{model_id}:{name}"], "preset": name,
+        "log": str(OUTCROP_HOME / "logs" / f"engine-{name}.log"),
+        "model_file": str(model), "draft_file": str(draft) if drafts else None,
+        "gpu": list(gpus), "slots": slots, "context": ctx, "drafts": drafts,
+        "engine_ready_s": 1800,
+    }
+    return write_run(name, run), notes
+
