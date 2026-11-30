@@ -23,6 +23,8 @@ from starlette.background import BackgroundTask
 from ..common import config, db, tokens
 from .control import SP, units
 
+import profiles as PF  # noqa: E402  (lib/, on the path from .control)
+
 # Strata's own page keeps its preferences in localStorage, which its sandbox (an opaque origin) does not have.  The
 # console serves a stand-in for it: the page's preference keys are kept in the console's settings (dark until you flip
 # it); anything else (the open chat, an API key) lives in memory for the visit, as it did before.
@@ -547,6 +549,7 @@ def validate_presets(text: str) -> dict:
         return {"ok": False, "errors": ["the file needs a \"presets\" object with at least one preset"], "rendered": {}}
     rendered = {}
     packs = set(SP.FULL_ARENA_GIB)
+    dense_packs = set(PF.DENSE_PACKS)        # a dense model's (the two-card profiles' dense preset, engine llama-server)
     # an allowlist: the engine's own switches and a few thread and device settings.  Anything else could make the
     # engine load a library (LD_*, CUDA_INJECTION64_PATH, OMP_TOOL_LIBRARIES, OPENSSL_CONF, GLIBC_TUNABLES ...)
     ok_env = re.compile(r"^(STRATA_[A-Z0-9_]{1,60}|CUDA_VISIBLE_DEVICES|CUDA_DEVICE_ORDER|CUDA_MODULE_LOADING|"
@@ -613,7 +616,10 @@ def validate_presets(text: str) -> dict:
         check_engine(name, p.get("engine"))
         check_env(name, p.get("env"))
         check_args(name, p.get("args"))
-        if p.get("pack") not in packs:
+        dense = p.get("engine") == SP.LLAMA
+        if dense and p.get("pack") not in dense_packs:
+            errors.append(f"{name}: a dense model's pack (engine {SP.LLAMA}) is one of {', '.join(sorted(dense_packs))}")
+        elif not dense and p.get("pack") not in packs:
             errors.append(f"{name}: pack must be one of {', '.join(sorted(packs))}")
         try:
             ctx = int(p.get("context"))
@@ -625,7 +631,7 @@ def validate_presets(text: str) -> dict:
         if rope is not None and (not isinstance(rope, dict) or rope.get("scaling") not in ("yarn", "linear") or
                                  not isinstance(rope.get("scale"), (int, float))):
             errors.append(f"{name}: rope is {{\"scaling\": \"yarn\", \"scale\": 4}}")
-        for k in ("parallel", "max_tokens", "idle_unload_s"):
+        for k in ("parallel", "max_tokens", "idle_unload_s", "drafts"):
             if k in p and (not isinstance(p[k], int) or p[k] < 0):
                 errors.append(f"{name}: {k} must be a whole number")
         if "resident_budget_gib" in p and (not isinstance(p["resident_budget_gib"], int) or p["resident_budget_gib"] < 1):
@@ -636,8 +642,13 @@ def validate_presets(text: str) -> dict:
         try:
             # not strict: the RAM a preset's conversation slots need is counted at its start, not against what the running
             # engine holds while the file is edited
-            args, env, notes = SP.engine_args(SP.with_settings(p, SP.settings(cfg)), cfg.get("common", {}), strict=False)
-            rendered[name] = {"args": args, "env": env, "notes": notes}
+            if dense:
+                run, notes = SP.llama_run(name, SP.with_settings(p, SP.settings(cfg)), cfg)
+                rendered[name] = {"args": run["args"], "env": run["env"], "notes": notes}
+            else:
+                args, env, notes = SP.engine_args(SP.with_settings(p, SP.settings(cfg)), cfg.get("common", {}),
+                                                  strict=False)
+                rendered[name] = {"args": args, "env": env, "notes": notes}
         except Exception as e:
             errors.append(f"{name}: {type(e).__name__}: {e}")
     st = cfg.get("settings")

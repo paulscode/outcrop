@@ -258,3 +258,25 @@ def test_validate_presets_checks_gpu():
     cfg["presets"]["quality"].pop("gpu")
     cfg.setdefault("common", {})["gpu"] = "0"
     assert not extras.validate_presets(json.dumps(cfg))["ok"]
+
+
+def test_the_editor_accepts_a_two_card_profile_with_its_dense_preset(tmp_path, monkeypatch):
+    """The two-card profiles' dense preset (engine llama-server, a dense pack) is checked as a dense model and shown as
+    llama.cpp's arguments; a dense pack on Strata, or a Flash-Next pack on llama-server, is refused."""
+    import profiles as PF
+    eng = tmp_path / "engines"
+    eng.mkdir()
+    for f in (PF.compose("m6000x2-64g")["engine"], SP.LLAMA):
+        (eng / f).write_text("")
+    monkeypatch.setattr(SP, "ENGINE_DIR", eng)
+    cfg = PF.compose("m6000x2-64g")
+    cfg.pop("profile", None)
+    cfg.setdefault("common", {})["gpu"] = [0, 1]
+    v = extras.validate_presets(json.dumps(cfg))
+    assert v["ok"], v["errors"]
+    assert "-sm tensor" in " ".join(v["rendered"]["dense"]["args"])
+    bad = json.loads(json.dumps(cfg))
+    bad["presets"]["dense"]["pack"] = "q2_0"
+    bad["presets"]["speed"]["pack"] = "dense-q8"
+    errs = " ".join(extras.validate_presets(json.dumps(bad))["errors"])
+    assert "dense: a dense model's pack" in errs and "speed: pack must be one of" in errs

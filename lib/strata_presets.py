@@ -535,12 +535,6 @@ def render(name: str, cfg: dict | None = None, strict: bool = True) -> tuple[Pat
     return out, notes
 
 
-if __name__ == "__main__":
-    import sys
-    for n in sys.argv[1:] or names():
-        path, notes = render(n)
-        print(path, *notes, sep="\n  ")
-
 def write_run(name: str, run: dict) -> Path:
     """$OUTCROP_HOME/cfg/<name>.json, readable by its owner only (it holds Strata's internal key)."""
     out = OUTCROP_HOME / "cfg" / f"{name}.json"
@@ -556,10 +550,20 @@ def write_run(name: str, run: dict) -> Path:
 
 
 def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
+    """A dense model's config for lib/llama_adapter.py (llama_run), written for the engine's start."""
+    exe = ENGINE_DIR / LLAMA
+    if not exe.exists():
+        raise ValueError(f"preset {name!r} needs {exe}, which is not installed (setup/build-llama-server.sh builds it)")
+    run, notes = llama_run(name, p, cfg)
+    return write_run(name, run), notes
+
+
+def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     """A dense model's config for lib/llama_adapter.py: llama.cpp's server on a private port behind the adapter, which
     serves the API on Strata's address with Strata's internal key, and the telemetry the console reads.  Measured on two
     Quadro M6000s (docs/FINDINGS.md): the tensor split (both cards on every layer) over NCCL with peer-to-peer off (the
-    cards' direct path was broken on the test machine), flash attention, the MTP draft layer with 3 tokens a step."""
+    cards' direct path was broken on the test machine), flash attention, the MTP draft layer with 3 tokens a step.
+    `p` is the preset as the settings change it (with_settings).  Writes nothing (the preset editor shows it)."""
     import profiles as PF
     pack = PF.DENSE_PACKS[p["pack"]]
     d = OUTCROP_HOME / "models" / pack["dir"]
@@ -574,8 +578,6 @@ def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
     model_id = server.get("model_id", "qwen3.8-flash-next")
     notes = []
     exe = ENGINE_DIR / LLAMA
-    if not exe.exists():
-        raise ValueError(f"preset {name!r} needs {exe}, which is not installed (setup/build-llama-server.sh builds it)")
     args = ["-m", str(model), "-ngl", "99", "-fa", "on", "-np", str(slots), "-c", str(ctx * slots),
             "--alias", model_id, "--metrics", "--slots", "--no-webui", "--jinja"]
     if len(gpus) > 1:
@@ -606,5 +608,11 @@ def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
         "gpu": list(gpus), "slots": slots, "context": ctx, "drafts": drafts,
         "engine_ready_s": 1800,
     }
-    return write_run(name, run), notes
+    return run, notes
 
+
+if __name__ == "__main__":
+    import sys
+    for n in sys.argv[1:] or names():
+        path, notes = render(n)
+        print(path, *notes, sep="\n  ")
