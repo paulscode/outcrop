@@ -130,3 +130,27 @@ def test_the_adapter_exits_when_llama_server_dies(adapter):
         pytest.skip("ss cannot show the stand-in's pid here")
     os.kill(pid, signal.SIGKILL)
     assert p.wait(timeout=10) != 0
+
+
+def test_tool_call_arguments_count_as_tokens():
+    """A tool call streams its arguments, not content: those tokens are the answer's too (all three dialects)."""
+    sys.path.insert(0, str(ROOT / "lib"))
+    import llama_adapter as LA
+    st = LA.State({"drafts": 3})
+    a = st.begin("/v1/chat/completions")
+    for line in (b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"q"}}]}}]}',
+                 b'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\\"q"}}',
+                 b'data: {"type":"response.function_call_arguments.delta","delta":"{\\"q"}'):
+        LA.observe_line(st, a, line)
+    assert a.tokens == 3 and a.state == "answering"
+
+
+def test_a_request_body_sent_in_chunks_reaches_llama_server(adapter):
+    port, _, _ = adapter
+    body = json.dumps({"messages": [{"role": "user", "content": "hi"}]}).encode()
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("POST", "/v1/chat/completions", body=iter([body[:10], body[10:]]),
+              headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"}, encode_chunked=True)
+    r = c.getresponse()
+    assert r.status == 200 and json.loads(r.read())["choices"][0]["message"]["content"] == "hello"
+    c.close()

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hmac
 import http.client
 import json
 import os
@@ -213,7 +214,7 @@ def observe_line(st: State, a: Answer, line: bytes) -> None:
         delta = ch.get("delta") or {}
         if delta.get("reasoning_content"):
             st.token(a, True)
-        elif delta.get("content") or ch.get("text"):
+        elif delta.get("content") or ch.get("text") or delta.get("tool_calls"):   # a tool call's arguments are tokens too
             st.token(a, False)
         if ch.get("finish_reason"):
             a.finish = ch["finish_reason"]
@@ -222,9 +223,10 @@ def observe_line(st: State, a: Answer, line: bytes) -> None:
         dd = d.get("delta") or {}
         if dd.get("thinking"):
             st.token(a, True)
-        elif dd.get("text"):
+        elif dd.get("text") or dd.get("partial_json"):
             st.token(a, False)
-    elif t in ("response.output_text.delta", "response.reasoning_text.delta"):   # Responses
+    elif t in ("response.output_text.delta", "response.reasoning_text.delta",
+               "response.function_call_arguments.delta"):                        # Responses
         st.token(a, t == "response.reasoning_text.delta")
     elif t == "message_delta":
         a.usage = {**a.usage, **(d.get("usage") or {})}
@@ -256,7 +258,7 @@ def make_handler(st: State, up: Upstream, key: str | list | None):
                 return True
             auth = self.headers.get("Authorization", "")
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
-            return given in keys
+            return any(hmac.compare_digest(given.encode(), k.encode()) for k in keys)
 
         def do_GET(self):
             self._handle("GET")
@@ -286,9 +288,22 @@ def make_handler(st: State, up: Upstream, key: str | list | None):
                 return self._json(200, st.metrics())
             self._proxy(method)
 
-        def _proxy(self, method: str) -> None:
+        def _body(self) -> bytes | None:
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():      # a body sent in chunks
+                parts = []
+                while True:
+                    size = int(self.rfile.readline().split(b";", 1)[0].strip() or b"0", 16)
+                    if not size:
+                        while self.rfile.readline() not in (b"\r\n", b"\n", b""):   # trailers
+                            pass
+                        return b"".join(parts)
+                    parts.append(self.rfile.read(size))
+                    self.rfile.readline()
             n = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(n) if n else None
+            return self.rfile.read(n) if n else None
+
+        def _proxy(self, method: str) -> None:
+            body = self._body()
             path = self.path.split("?", 1)[0]
             a = st.begin(path) if method == "POST" and path in OBSERVED else None
             try:
