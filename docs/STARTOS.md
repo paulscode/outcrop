@@ -78,6 +78,7 @@ tok/s with drafts and its full 262K context, needing almost no RAM; long prompts
 Flash-Next presets. Its files (about 32 GB) download with the other packs. **Configure** has **Dense model:
 conversations at once**: one at a time with drafts (the default), or four at once without them. While it runs, the
 Overview shows the two cards working together, each step of the drafts, and how deep the conversation is.
+A two-card server set up with an earlier version gets the preset with **Update hardware settings**.
 
 ## Models to keep
 
