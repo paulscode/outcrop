@@ -24,6 +24,12 @@ RUN /outcrop/setup/fetch-sources.sh /build/src && mv /build/src/Strata /opt/stra
 RUN /outcrop/setup/build-engine.sh /opt/strata 0211 && /outcrop/setup/build-vision.sh /opt/strata
 RUN python3 -m venv /opt/strata/.venv && /opt/strata/.venv/bin/pip install --no-cache-dir -q -r /opt/strata/requirements.txt
 RUN mkdir -p /opt/outcrop-engine/bin && cp /build/bin/strata-0211 /build/bin/strata-vision /opt/outcrop-engine/bin/
+# llama.cpp's server for the dense model of the two-card profiles (setup/build-llama-server.sh, its own pinned commit):
+# Maxwell, its tensor split over NCCL (the devel image has it), MTP drafts
+COPY setup/build-llama-server.sh /outcrop/setup/
+RUN OUTCROP_HOME=/build-llama /outcrop/setup/build-llama-server.sh /build/llama.cpp-server \
+    && cp /build-llama/bin/llama-server /opt/outcrop-engine/bin/ && rm -rf /build/llama.cpp-server \
+    && mkdir -p /opt/nccl && cp -L /usr/lib/x86_64-linux-gnu/libnccl.so.2 /opt/nccl/libnccl.so.2
 
 FROM nvidia/cuda:13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6 AS engine-arm64
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -67,6 +73,8 @@ FROM nvidia/cuda:12.9.1-base-ubuntu24.04@sha256:29e5e3425e2e0f5a4e97c9fb4695ba48
 COPY --from=engine-amd64 /usr/local/cuda-12.9/targets/x86_64-linux/lib/libcublas.so.12* \
                          /usr/local/cuda-12.9/targets/x86_64-linux/lib/libcublasLt.so.12* \
                          /usr/local/cuda-12.9/targets/x86_64-linux/lib/
+# NCCL for llama-server's tensor split (two cards), beside cuBLAS: the adapter starts it with this directory on its path
+COPY --from=engine-amd64 /opt/nccl/libnccl.so.2 /usr/local/cuda-12.9/targets/x86_64-linux/lib/
 ENV OUTCROP_CUDA_LIB=/usr/local/cuda-12.9/targets/x86_64-linux/lib
 
 FROM nvidia/cuda:13.0.2-base-ubuntu24.04@sha256:2ab6381d970b211fb93853796dc6707eb8a72575a375c422b17cf4d8b2641701 AS base-arm64
@@ -78,7 +86,7 @@ FROM base-${TARGETARCH} AS base
 # libcuda may sit on the library path, so the CUDA forward-compatibility copy goes.
 RUN rm -rf /usr/local/cuda/compat /usr/local/cuda-*/compat \
     && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-         python3 aria2 curl ca-certificates jq numactl tini iproute2 nftables procps \
+         python3 aria2 curl ca-certificates jq numactl tini iproute2 nftables procps libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
     && { userdel --remove ubuntu 2>/dev/null || true; } && useradd --uid 1000 --user-group --no-create-home --home-dir /data --shell /usr/sbin/nologin outcrop \
     && useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin outcrop-fetch \
