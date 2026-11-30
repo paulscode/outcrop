@@ -564,6 +564,7 @@ def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
     pack = PF.DENSE_PACKS[p["pack"]]
     d = OUTCROP_HOME / "models" / pack["dir"]
     model, draft = d / pack["files"][0], d / pack["files"][1]
+    mmproj = d / pack["files"][2] if len(pack["files"]) > 2 else None
     server = cfg.get("server", {})
     host, port = bind(cfg)
     gpus = p.get("gpu") or card_numbers(cfg.get("common", {}))
@@ -583,6 +584,11 @@ def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
         args += ["-sm", "none", "-mg", "0"]
     if drafts:
         args += ["--spec-type", "draft-mtp", "-md", str(draft), "--spec-draft-n-max", str(drafts), "-ngld", "99"]
+    if mmproj is not None and p.get("vision", "cpu") != "off":
+        # pictures, read on the CPU (as Flash-Next's encoder is): the cards are full with the model and its drafts
+        args += ["--mmproj", str(mmproj), "--no-mmproj-offload"]
+    else:
+        args += ["--no-mmproj"]
     for a in p.get("args", []):
         args += a.split() if isinstance(a, str) else [str(a)]
     env = {"NCCL_P2P_DISABLE": "1", **{k: str(v) for k, v in (p.get("env") or {}).items()

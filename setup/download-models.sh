@@ -47,6 +47,9 @@ for p in $PACKS; do
     dense-q8) mkdir -p "$M/dense"
        fetch "$M/dense" Qwen3.8-27B-Q8_0.gguf "$DENSE_BASE/Qwen3.8-27B-Q8_0.gguf" "$SHA256_DENSE_Q8_0" || { FAILED="$FAILED $p"; continue; }
        fetch "$M/dense" mtp-Qwen3.8-27B-Q8_0.gguf "$DENSE_BASE/mtp-Qwen3.8-27B-Q8_0.gguf" "$SHA256_DENSE_MTP_Q8_0" \
+         || { FAILED="$FAILED $p"; continue; }
+       # its picture encoder (run on the CPU: the cards are full with the model and its drafts)
+       fetch "$M/dense" mmproj-Qwen3.8-27B-Q8_0.gguf "$DENSE_BASE/mmproj-Qwen3.8-27B-Q8_0.gguf" "$SHA256_DENSE_MMPROJ_Q8_0" \
          || FAILED="$FAILED $p" ;;
     vision) fetch "$M/vision" mmproj-Qwen3.8-Flash-Next-BF16.gguf "$BASE/mmproj-Qwen3.8-Flash-Next-BF16.gguf" "${SHA[vision]}" || FAILED="$FAILED vision" ;;
     *) Q=$(echo "$p" | tr a-z A-Z); mkdir -p "$M/$Q"

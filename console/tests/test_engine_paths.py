@@ -157,6 +157,7 @@ print(json.dumps({{"one": one, "four": four, "bad": SP.unsafe(cfg, "bad")}}))
     assert one["kind"] == "llama" and one["exe"].endswith("llama-server")
     assert "-sm tensor" in a and "--spec-type draft-mtp" in a and "--spec-draft-n-max 3" in a and "-np 1 -c 262144" in a
     assert one["model_file"].endswith("models/dense/Qwen3.8-27B-Q8_0.gguf") and one["draft_file"].endswith("mtp-Qwen3.8-27B-Q8_0.gguf")
+    assert "--no-mmproj-offload" in a and "mmproj-Qwen3.8-27B-Q8_0.gguf" in a          # pictures, on the CPU
     assert one["env"]["NCCL_P2P_DISABLE"] == "1" and one["env"]["CUDA_VISIBLE_DEVICES"] == "0,1"
     assert one["aliases"] == ["qwen3.8-flash-next:dense"] and one["upstream_port"] != one["port"]
     b = " ".join(four["args"])

@@ -28,13 +28,14 @@ PRESETS_FILE = Path(os.environ.get("OUTCROP_PRESETS") or OUTCROP_HOME / "presets
 # Disk space, in GB, measured on the reference system: each pack's download, its Q8-dense copy and its prepared pack
 # files, and what every install needs (the shared n-gram table, the MTP draft layer, the picture encoder, sources,
 # the engine and the CUDA installer).
-PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 30}
+PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 31}
 # without the Q8-dense copy, which only the Maxwell profiles make: the download and the pack files (measured on a StartOS
 # server, 2026-11-22: the copy is as big as shard 1 again; IQ3_S's shard 1 from its 84 GB download less the shared table)
-PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 30}
+PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 31}
 # Dense models (llama.cpp, the two-card profiles' `dense` preset): plain files in models/<dir>, nothing to prepare, and none
 # of Flash-Next's shared files (setup/download-models.sh)
-DENSE_PACKS = {"dense-q8": {"dir": "dense", "files": ["Qwen3.8-27B-Q8_0.gguf", "mtp-Qwen3.8-27B-Q8_0.gguf"]}}
+DENSE_PACKS = {"dense-q8": {"dir": "dense", "files": ["Qwen3.8-27B-Q8_0.gguf", "mtp-Qwen3.8-27B-Q8_0.gguf",
+                                                     "mmproj-Qwen3.8-27B-Q8_0.gguf"]}}
 BASE_GB = 42
 
 
