@@ -3,9 +3,9 @@
 // The components themselves (TwinCards, DraftLane, ContextDepth) are drawn from plain props; this file wires them up.
 
 import { History } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { int, isNum, pct, packLabel } from '@/lib/format'
-import { engineStore, metricsStore } from '@/lib/live'
+import { engineStore, metricsStore, switchStore } from '@/lib/live'
 import { usePresets, useServerState } from '@/lib/queries'
 import { useStore } from '@/lib/store'
 import type { MetricsSample } from '@/lib/types'
@@ -15,26 +15,51 @@ import { ContextDepth, type StripLayer } from './ContextDepth'
 import { DraftLane } from './DraftLane'
 import { TwinCards, type CardNow, type Step } from './TwinCards'
 
+/** A switch is under way: the engine's last snapshot is the old engine's until the new one answers (for Flash-Next,
+ *  minutes), so it does not say what runs. */
+function useSwitching(): boolean {
+  return useStore(switchStore, (sw) => !!sw && (sw.status === 'running' || sw.status === 'waiting'))
+}
+
+/** The preset the engine names itself (a dense model's adapter does), unless a switch is under way. */
+export function useOwnPreset(): string | null {
+  const switching = useSwitching()
+  const own = useStore(engineStore, (e) => e?.engine?.preset ?? null)
+  return switching ? null : own
+}
+
 /** The preset the engine runs: the dense adapter says it itself; otherwise the console's own record. */
 function useRunningPreset() {
   const { data: presets } = usePresets()
   const { data: st } = useServerState()
-  const own = useStore(engineStore, (e) => e?.engine?.preset ?? null)
-  const name = own ?? st?.server.preset
+  const name = useOwnPreset() ?? st?.server.preset
   return presets?.presets.find((p) => p.name === name)
 }
 
-/** The engine that runs now is a dense model (llama.cpp behind the adapter). */
+/** The engine that runs now is a dense model (llama.cpp behind the adapter), and no switch is under way. */
 export function useDense(): boolean {
-  return useStore(engineStore, (e) => e?.engine?.shape === 'dense')
+  const switching = useSwitching()
+  return useStore(engineStore, (e) => e?.engine?.shape === 'dense') && !switching
 }
 
-/** Every verify step of the last five minutes, from the 1 s samples. */
+/** The browser's clock less the server's, from when the newest sample arrives; held steady (moved only when it drifts
+ *  by over half a second), so the steps already pulsed are not shifted past the twin cards' "seen" mark again. */
+export function clockOffset(prev: number | null, sampleT: number, nowS: number): number {
+  const off = nowS - sampleT
+  return prev === null || Math.abs(off - prev) > 0.5 ? off : prev
+}
+
+/** Every verify step of the last five minutes, from the 1 s samples, on the browser's clock (the steps carry the
+ *  server's, and the replay compares them with Date.now()). */
 export function useStepLog(): Step[] {
   const history = useStore(metricsStore, (m) => m.history)
+  const offset = useRef<number | null>(null)
   return useMemo(() => {
+    const newest = history[history.length - 1]
+    if (newest) offset.current = clockOffset(offset.current, newest.t, Date.now() / 1000)
+    const off = offset.current ?? 0
     const out: Step[] = []
-    for (const s of history) for (const [t, n] of s.engine?.steps ?? []) out.push({ t, n })
+    for (const s of history) for (const [t, n] of s.engine?.steps ?? []) out.push({ t: t + off, n })
     return out
   }, [history])
 }

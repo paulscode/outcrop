@@ -17,7 +17,7 @@ import { Dialog, DialogDescription, DialogTitle, SheetContent } from '../ui/dial
 import { Badge, LiveRegion } from '../ui/misc'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/menu'
 import { Bar, Sparkline, Ticker } from '../viz/basic'
-import { LiveDraftLane, useDense } from './live-dense'
+import { LiveDraftLane, useDense, useOwnPreset } from './live-dense'
 import { OpenChoices } from '../shell/AuthPill'
 import { useAuthMode } from '../shell/Banners'
 import { closeApi } from '@/lib/actions'
@@ -112,7 +112,7 @@ export function Hero() {
   const words = engineWords(sample?.engine, switching)
   // matched by name, so the quant always belongs to the preset named beside it (the two come from different queries)
   // a dense model's adapter names its preset itself (the console's record can lag a switch)
-  const ownPreset = useStore(engineStore, (e) => e?.engine?.preset ?? null)
+  const ownPreset = useOwnPreset()
   const preset = presets?.presets.find((p) => (ownPreset ? p.name === ownPreset : st?.server.preset ? p.name === st.server.preset : p.running))
   const rid = activeRid(river)
   const active = rid ? river.inflight[rid] : null
