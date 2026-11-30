@@ -42,7 +42,8 @@ def system_info(ctx, live) -> dict:
         strata = SP.STRATA
         commit = _out(["git", "-C", str(strata), "log", "-1", "--format=%h %s"])
         patches = sorted(p.name for p in (config.PROJECT / "patches").glob("*.patch"))
-        engines = sorted(p.name for p in SP.ENGINE_DIR.glob("strata*")) if SP.ENGINE_DIR.exists() else []
+        engines = (sorted(p.name for p in SP.ENGINE_DIR.iterdir() if p.name.startswith(("strata", SP.LLAMA)))
+                   if SP.ENGINE_DIR.exists() else [])   # Strata's, and llama.cpp's server for a dense preset
         models = []
         mdir = config.OUTCROP_HOME / "models"
         if mdir.exists():
