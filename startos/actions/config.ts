@@ -48,6 +48,22 @@ export const inputSpec = InputSpec.of({
       '262144': i18n('262,144 tokens (about 200,000 words)'),
     },
   }),
+  denseSlots: Value.select({
+    name: i18n('Dense model: conversations at once'),
+    description: i18n(
+      'Only for the dense preset of a two-card server (Qwen3.8-27B). One conversation at a time uses drafts, which about double its speed (18 to 28 tokens a second). Four at once answer about 33 tokens a second together, 9 each, each with up to 32,768 tokens of context: drafts slow down with several at once, so they are off.',
+    ),
+    footnote: i18n(
+      'Keep one at a time unless several people or apps use the dense preset at once. Changing it restarts Outcrop (a few minutes).',
+    ),
+    default: '1',
+    values: {
+      '1': i18n(
+        'One at a time, with drafts: the fastest answers (recommended)',
+      ),
+      '4': i18n('Four at once, without drafts: more answers in total'),
+    },
+  }),
   packs: Value.select({
     name: i18n('Models to keep'),
     description: i18n(
@@ -89,6 +105,7 @@ export const config = sdk.Action.withInput(
         (await storeJson.read((x) => x.consolePassword).once()) ?? undefined,
       exactAnswers: s.exact_answers,
       context: s.context,
+      denseSlots: s.dense_slots,
       packs: s.packs,
     }
   },
@@ -103,6 +120,7 @@ export const config = sdk.Action.withInput(
     const want: Settings = {
       exact_answers: input.exactAnswers,
       context: input.context,
+      dense_slots: input.denseSlots,
       packs: input.packs,
     }
     const changed = await applySettings(effects, want)
