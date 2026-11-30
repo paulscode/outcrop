@@ -304,7 +304,7 @@ class Alerts:
                           f"it with a remote desktop cost 7 to 15% of decode speed", {"procs": others})
         else:
             if self.is_open("gpu_contention"):
-                self.close("gpu_contention", "the GPU is Strata's alone again")
+                self.close("gpu_contention", "the GPU is Outcrop's engine's alone again")
             self.contention_since = None
 
     def _burst(self, key: str, summary: str, details: dict | None = None) -> None:
