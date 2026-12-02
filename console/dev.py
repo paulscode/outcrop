@@ -111,7 +111,7 @@ if a.dense:
     (STATE / "dense.json").write_text(json.dumps(dcfg))
     start("strata", [py, str(HERE.parent / "lib" / "llama_adapter.py"), "--config", str(STATE / "dense.json")])
 else:
-    start("strata", [py, "-m", "fakestrata.server", "--port", str(PORTS["strata"]), "--api-key", key]
+    start("strata", [py, "-m", "fakestrata.server", "--port", str(PORTS["strata"]), "--api-key", key, "--cache"]
           + ([] if a.fast else ["--slow"]))
 start("web", [py, "-m", "fakestrata.fakeweb", "--searx-port", str(PORTS["searx"]), "--fetch-sock",
               str(STATE / "run" / "fetch.sock")])

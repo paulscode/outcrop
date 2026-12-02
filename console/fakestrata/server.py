@@ -1,20 +1,27 @@
 """A fake Strata server for tests and UI development: same routes and formats, no GPU.
 
-Like Strata 0.2.11's serve/server.py it answers HTTP/1.0 and closes every connection, takes one request at a time (others
-wait and get keep-alives), streams OpenAI, Anthropic and Responses SSE with keep-alives while it "reads the prompt", keeps the
-last requests in /metrics, and cancels a request within ~0.2 s of its client hanging up (counted in
-/v1/telemetry work.client_disconnect_cancels).
+Like Strata 0.2.11's serve/server.py it answers HTTP/1.0 and closes every connection, works on one request at a time
+(`slots` of them; the others wait their turn and get keep-alives), streams OpenAI, Anthropic and Responses SSE with
+keep-alives while it "reads the prompt", keeps the last requests in /metrics, and cancels a request within ~0.2 s of its
+client hanging up (counted in /v1/telemetry work.client_disconnect_cancels).  It reports the work as the real engine does:
+each request it holds in /v1/telemetry work.requests, and in /metrics live the one it works on, whose prompt size is known
+at once while what it has read shows only in whole chunks of `prefill_cap` tokens.  With "cache": true it reuses the
+beginning of a prompt it has seen, as the real engine's conversation cache does (off by default).
 
 Test controls (no key needed, fake only):
-  POST /_fake/config {"prefill_tps": 2000, "decode_tps": 200, "loaded": true, "think_tokens": 0, "fail_next": 500, ...}
+  POST /_fake/config {"prefill_tps": 2000, "decode_tps": 200, "loaded": true, "think_tokens": 0, "fail_next": 500,
+                      "slots": 2, "prefill_cap": 8192, "cache": true, "cache_slots": 16, "cache_budget_mib": 49152,
+                      "ram_total_gib": 64, ...}
   GET  /_fake/seen      the last requests' method, path and headers as received
   POST /_fake/reset
 
-  python -m fakestrata.server --port 18080 [--api-key KEY] [--slow]
+  python -m fakestrata.server --port 18080 [--api-key KEY] [--slow] [--cache]
 """
 from __future__ import annotations
 
 import argparse
+import collections
+import itertools
 import json
 import re
 import select
@@ -26,6 +33,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 FIX = Path(__file__).resolve().parent / "fixtures"
+# a request in /v1/telemetry work.requests, as the real engine lists it (fixtures/live_snaps.json)
+WORK_KEYS = ("id", "state", "queued_at", "admitted_at", "prompt_tokens", "slot", "group", "replica", "generated",
+             "prompt_read")
+
+
+def prompt_items(req: dict) -> list[str]:
+    """A prompt as the fake reads it, one item per message: its tokens are a quarter of the characters of these items
+    as one JSON list (H._prompt_tokens)."""
+    msgs = req.get("messages") or req.get("input") or ""
+    return [json.dumps(m) for m in msgs] if isinstance(msgs, list) else [json.dumps(msgs)]
 
 
 class State:
@@ -33,32 +50,139 @@ class State:
         self.api_key = api_key if isinstance(api_key, list) else ([api_key] if api_key else [])
         self.model = model
         self.preset = preset
+        fx = json.loads((FIX / "metrics.json").read_text())
         self.cfg = {"prefill_tps": 4000.0, "decode_tps": 400.0, "loaded": True, "think_tokens": 0, "answer_tokens": 12,
-                    "fail_next": 0, "first_delay_s": 0.0, "keepalive_s": 0.2}
-        self.lock = threading.Lock()          # one request at a time, like parallel: 1
+                    "fail_next": 0, "first_delay_s": 0.0, "keepalive_s": 0.2,
+                    # requests worked on at once, the chunk a prompt is read in, prefix reuse, the conversation cache's
+                    # size and the machine's RAM; the defaults are the recorded engine's (fixtures/metrics.json)
+                    "slots": 1, "prefill_cap": fx["engine"]["prefill_cap"], "cache": False,
+                    "cache_slots": fx["engine"]["conversation_cache_slots"],
+                    "cache_budget_mib": fx["engine"]["conversation_cache_mib"],
+                    "ram_total_gib": fx["hardware"]["ram_total"] / (1 << 30)}
+        self.cond = threading.Condition()     # guards reqs and convs; a request that ends wakes the ones waiting
+        self.reqs: dict[str, dict] = {}       # every request the engine holds, waiting or worked on
+        self.arrivals = itertools.count()     # the order they came in, the order they are taken
+        self.convs: list[tuple] = []          # prefix reuse: (enable_thinking, prompt_items), the newest first
         self.records: list[dict] = []
         self.seen: list[dict] = []
+        self.hits: collections.Counter = collections.Counter()    # requests by path, for tests that count calls
         self.cancels = 0
         self.totals = {"requests": 0, "prompt_tokens": 0, "output_tokens": 0}
-        self.live = {"state": "idle", "prompt_read": None, "prompt_total": None, "generated": None}
-        self.queued = 0
         self.boot = time.time()
 
+    # ------------------------------------------------------------------------------------------------- the work
+    def enter(self, r: dict) -> None:
+        with self.cond:
+            r["n"] = next(self.arrivals)
+            self.reqs[r["id"]] = r
+
+    def leave(self, r: dict) -> None:
+        with self.cond:
+            self.reqs.pop(r["id"], None)
+            self.cond.notify_all()
+
+    def take_turn(self, r: dict, timeout: float) -> bool:
+        """Wait up to `timeout` for request r's turn: it is the oldest waiting, and fewer than `slots` are worked on."""
+        def turn():
+            waiting = [x for x in self.reqs.values() if x["state"] == "queued"]
+            busy = sum(1 for x in self.reqs.values() if x["state"] == "admitted")
+            return min(waiting, key=lambda x: x["n"]) is r and busy < max(1, int(self.cfg["slots"]))
+        with self.cond:
+            if not self.cond.wait_for(turn, timeout):
+                return False
+            slots = max(1, int(self.cfg["slots"]))
+            used = {x["slot"] for x in self.reqs.values() if x["state"] == "admitted"}
+            r["state"], r["admitted_at"] = "admitted", time.time()
+            r["slot"] = None if slots == 1 else min(set(range(slots)) - used)     # one slot: null, as the real engine
+            return True
+
+    def reuse(self, req: dict, ptoks: int) -> int:
+        """Prefix reuse ("cache": true), as the real engine's conversation cache: the messages of the last cache_slots
+        + 1 conversations (the one in use and the parked ones) are remembered, and a prompt whose messages begin like a
+        remembered one is read only from where they differ.  The tokens reused; never the whole prompt (the engine
+        always reads the last token)."""
+        if not self.cfg.get("cache"):
+            return 0
+        kw = req.get("chat_template_kwargs")
+        # A change of enable_thinking reuses nothing: the real engine reads the whole prompt again then (measured both
+        # ways, on to off and off to on), so a conversation is remembered with it
+        thinking = kw.get("enable_thinking") if isinstance(kw, dict) else None
+        items = prompt_items(req)
+        with self.cond:
+            best, same = None, 0
+            for c in self.convs:
+                if c[0] != thinking:
+                    continue
+                n = 0
+                for a, b in zip(c[1], items):
+                    if a != b:
+                        break
+                    n += 1
+                if n > same:
+                    best, same = c, n
+            if best is not None and same == len(best[1]):
+                self.convs.remove(best)                     # the same conversation, a turn further
+            self.convs.insert(0, (thinking, items))
+            del self.convs[max(0, int(self.cfg["cache_slots"])) + 1:]
+        return max(0, min(len("[" + ", ".join(items[:same])) // 4, ptoks - 1))
+
+    def busy(self) -> bool:
+        with self.cond:
+            return any(r["state"] == "admitted" for r in self.reqs.values())
+
+    def _work(self) -> list[dict]:
+        with self.cond:
+            return sorted((dict(r) for r in self.reqs.values()), key=lambda r: r["n"])
+
+    def live(self) -> dict:
+        """/metrics live: the oldest request being worked on.  Its prompt's size is known at once; what it has read
+        shows only once a chunk is done (None before), as the real engine shows it."""
+        work = self._work()
+        now = time.time()
+        queued = sum(1 for r in work if r["state"] == "queued")
+        r = next((r for r in work if r["state"] == "admitted"), None)
+        if r is None:
+            return {"state": "idle", "phase": None, "prompt_tokens": None, "prompt_read": None, "prompt_total": None,
+                    "generated": None, "max_tokens": None, "elapsed_s": None, "tok_s_mean": None,
+                    "prefill_tok_s_mean": None, "queued": queued}
+        reading = r["gen_from"] is None
+        tok_s = round(r["generated"] / max(1e-6, now - r["gen_from"]), 1) if not reading and r["generated"] else None
+        return {"state": "reading" if reading else "generating", "phase": "reading the prompt" if reading else r["phase"],
+                "prompt_tokens": r["prompt_tokens"], "prompt_read": r["prompt_read"] if reading else None,
+                "prompt_total": r["prompt_tokens"] if reading and r["prompt_read"] is not None else None,
+                "generated": 0 if reading else r["generated"], "max_tokens": r["max_tokens"],
+                "elapsed_s": round(now - r["admitted_at"], 1), "tok_s_mean": tok_s,
+                "prefill_tok_s_mean": r["prefill_tok_s_mean"], "queued": queued}
+
+    # ------------------------------------------------------------------------------------------------ the views
     def metrics(self) -> dict:
         base = json.loads((FIX / "metrics.json").read_text())
+        c = self.cfg
         base["requests"] = self.records[-12:]
-        base["live"] = {**base.get("live", {}), **self.live, "queued": self.queued}
+        base["live"] = {**base.get("live", {}), **self.live()}
         base["totals"] = {**base.get("totals", {}), **self.totals}
+        base["engine"].update(conversation_cache_slots=int(c["cache_slots"]), conversation_cache_mib=int(c["cache_budget_mib"]),
+                              prefill_cap=int(c["prefill_cap"]))
+        base["conversation_cache"].update(slots=int(c["cache_slots"]), budget_mib=int(c["cache_budget_mib"]))
+        if c.get("cache"):
+            with self.cond:
+                base["conversation_cache"].update(enabled=True, parked=max(0, len(self.convs) - 1))
+        base["hardware"]["ram_total"] = int(float(c["ram_total_gib"]) * (1 << 30))
         base["time"] = time.time()
         return base
 
     def telemetry(self) -> dict:
         t = json.loads((FIX / "telemetry.json").read_text())
+        work = self._work()
         t["sampled_at"] = time.time()
         t["model"]["loaded"] = self.cfg["loaded"]
-        t["work"]["client_disconnect_cancels"] = self.cancels
-        t["work"]["queued"] = self.queued
-        t["work"]["active"] = 1 if self.live["state"] != "idle" else 0
+        w = t["work"]
+        w["client_disconnect_cancels"] = self.cancels
+        w["slots_requested"] = w["slots_effective"] = max(1, int(self.cfg["slots"]))
+        w["queued"] = sum(1 for r in work if r["state"] == "queued")
+        w["active"] = sum(1 for r in work if r["state"] == "admitted")
+        w["requests"] = [{k: r[k] for k in WORK_KEYS} for r in work]
+        t["ram"]["total"] = int(float(self.cfg["ram_total_gib"]) * (1 << 30))
         t["totals"] = {**t.get("totals", {}), **self.totals}
         t["recent"] = [{k: r.get(k) for k in ("id", "time", "duration_s", "finish", "prompt_tokens", "reused",
                                                "output_tokens", "prompt_ms", "decode_ms")} for r in self.records[-12:]][::-1]
@@ -82,6 +206,7 @@ def make_handler(st: State):
             st.seen.append({"method": self.command, "path": self.path, "headers": dict(self.headers.items()),
                             "at": time.time()})
             del st.seen[:-50]
+            st.hits[self.path.split("?")[0]] += 1
 
         def _json(self, code, obj, headers=None):
             b = json.dumps(obj).encode()
@@ -188,7 +313,7 @@ def make_handler(st: State):
             if path == "/v1/telemetry":
                 return self._json(200, st.telemetry())
             if path in ("/v1/status", "/status", "/slots", "/props", "/settings", "/config", "/mcp"):
-                return self._json(200, {"path": path, "busy": st.live["state"] != "idle"})
+                return self._json(200, {"path": path, "busy": st.busy()})
             return self._json(404, {"error": {"message": "not found"}})
 
         # ---------------------------------------------------------------------------------------------------- POST
@@ -205,6 +330,8 @@ def make_handler(st: State):
                 return self._json(200, {**st.cfg, "preset": st.preset})
             if path == "/_fake/reset":
                 st.records.clear(); st.seen.clear(); st.cancels = 0
+                with st.cond:
+                    st.convs.clear()
                 return self._json(200, {"ok": True})
             if not self._authorized():
                 return
@@ -240,39 +367,40 @@ def make_handler(st: State):
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
-            st.queued += 1
-            got = False
+            r = {"id": rid, "state": "queued", "queued_at": t_arrive, "admitted_at": None, "prompt_tokens": ptoks,
+                 "slot": None, "group": None, "replica": None, "generated": None, "prompt_read": None,
+                 "max_tokens": int(mt) if mt else None, "phase": None, "gen_from": None, "prefill_tok_s_mean": None}
+            st.enter(r)
             try:
-                while not got:
-                    got = st.lock.acquire(timeout=0.05)
-                    if not got:
-                        if self._client_gone():
-                            raise Gone()
-                        if beat and time.time() - t_arrive > st.cfg["keepalive_s"]:
-                            self._write(beat)
+                while not st.take_turn(r, 0.05):
+                    if self._client_gone():
+                        raise Gone()
+                    if beat and time.time() - t_arrive > st.cfg["keepalive_s"]:
+                        self._write(beat)
             except Gone:
-                st.queued -= 1
+                st.leave(r)
                 st.cancels += 1
                 return
-            st.queued -= 1
-            out = 0
+            out, reused, prompt_s = 0, 0, 0.0
             finish = "stop"
             t_start = time.time()
-            prompt_s = ptoks / float(st.cfg["prefill_tps"]) + float(st.cfg["first_delay_s"])
             try:
-                st.live = {"state": "reading", "prompt_read": 0, "prompt_total": ptoks, "generated": 0}
+                reused = st.reuse(req, ptoks)
+                prompt_s = (ptoks - reused) / float(st.cfg["prefill_tps"]) + float(st.cfg["first_delay_s"])
                 if stream:
                     self._write(self._start_event(dialect, rid, ptoks))
-                self._sleep_watch(prompt_s, beat)
-                st.live = {"state": "generating", "prompt_read": None, "prompt_total": None, "generated": 0}
+                self._read(r, ptoks - reused, reused, beat)
+                r["generated"] = 0
+                r["gen_from"] = time.time()             # the views read these without a lock: this one last
                 dt = 1.0 / float(st.cfg["decode_tps"])
                 script = self._script(req) if dialect == "openai" else None
                 words = (script["text"].split(" ") if script and script.get("text") is not None else None)
                 n_out = n_think + (len(words) if words is not None else 0 if script else n_ans)
                 for i in range(n_out):
+                    r["phase"] = "thinking" if i < n_think else "answering"
                     self._sleep_watch(dt)
                     out += 1
-                    st.live["generated"] = out
+                    r["generated"] = out
                     if stream:
                         piece = ("tok" + str(i) + " ") if (i < n_think or words is None) else \
                             (words[i - n_think] + (" " if i + 1 < n_out else ""))
@@ -286,22 +414,33 @@ def make_handler(st: State):
                                                    "function": script["call"]}]}, "finish_reason": None}]}))
                 self._script_text = words
                 t_end = time.time()
-                rec = self._record(rid, t_arrive, t_start, t_end, ptoks, out, prompt_s, finish)
+                rec = self._record(rid, t_arrive, t_start, t_end, ptoks, out, prompt_s, finish, reused)
                 if stream:
                     self._write(self._final(dialect, rid, ptoks, out, rec, finish))
                 else:
                     self._json(200, self._whole(dialect, rid, ptoks, out, n_think, rec, finish))
             except Gone:
                 st.cancels += 1
-                self._record(rid, t_arrive, t_start, time.time(), ptoks, out, prompt_s, "cancel")
+                self._record(rid, t_arrive, t_start, time.time(), ptoks, out, prompt_s, "cancel", reused)
             finally:
-                st.live = {"state": "idle", "prompt_read": None, "prompt_total": None, "generated": None}
-                st.lock.release()
+                st.leave(r)
 
-        def _record(self, rid, t_arrive, t_start, t_end, ptoks, out, prompt_s, finish) -> dict:
+        def _read(self, r: dict, todo: int, reused: int, beat):
+            """Read a prompt's `todo` new tokens after the first delay, in chunks of prefill_cap tokens: what has been read
+            shows (with the reused beginning) only once a chunk is done, as on the real engine."""
+            self._sleep_watch(float(st.cfg["first_delay_s"]), beat)
+            cap, done, t0 = max(1, int(st.cfg["prefill_cap"])), 0, time.time()
+            while done < todo:
+                n = min(cap, todo - done)
+                self._sleep_watch(n / float(st.cfg["prefill_tps"]), beat)
+                done += n
+                r["prompt_read"] = reused + done
+                r["prefill_tok_s_mean"] = round(done / max(1e-6, time.time() - t0), 1)
+
+        def _record(self, rid, t_arrive, t_start, t_end, ptoks, out, prompt_s, finish, reused) -> dict:
             dec = max(1e-6, t_end - t_start - prompt_s)
             rec = {"id": rid, "time": t_arrive, "duration_s": round(t_end - t_arrive, 3), "finish": finish,
-                   "prompt_tokens": ptoks, "reused": 0, "output_tokens": out, "prompt_read": ptoks,
+                   "prompt_tokens": ptoks, "reused": reused, "output_tokens": out, "prompt_read": ptoks - reused,
                    "prompt_ms": round(prompt_s * 1000, 1), "decode_ms": round(dec * 1000, 1),
                    "decode_tok_s": round(out / dec, 1) if out else 0.0, "hit_rate": 0.91, "pcie_share": 0.004,
                    "drafts_offered": out, "drafts_accepted": out // 2, "first_engine_token_s": round(prompt_s, 3)}
@@ -387,25 +526,31 @@ def make_handler(st: State):
                               "choices": [{"index": 0, "delta": d, "finish_reason": None}]})
 
         def _timings(self, ptoks, out, rec):
-            return {"cache_n": 0, "prompt_n": ptoks, "prompt_ms": rec["prompt_ms"],
-                    "prompt_per_second": round(ptoks / max(1e-6, rec["prompt_ms"] / 1000), 1), "predicted_n": out,
+            read = ptoks - rec["reused"]
+            return {"cache_n": rec["reused"], "prompt_n": read, "prompt_ms": rec["prompt_ms"],
+                    "prompt_per_second": round(read / max(1e-6, rec["prompt_ms"] / 1000), 1), "predicted_n": out,
                     "predicted_per_second": rec["decode_tok_s"], "draft_n": rec["drafts_offered"],
                     "draft_n_accepted": rec["drafts_accepted"]}
+
+        def _anthropic_usage(self, ptoks, out, rec) -> dict:
+            if not st.cfg.get("cache"):
+                return {"input_tokens": ptoks, "output_tokens": out}
+            return {"input_tokens": ptoks - rec["reused"], "cache_read_input_tokens": rec["reused"], "output_tokens": out}
 
         def _final(self, dialect, rid, ptoks, out, rec, finish) -> bytes:
             if dialect == "anthropic":
                 return (self._sse({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
-                                   "usage": {"input_tokens": ptoks, "output_tokens": out}}, "message_delta")
+                                   "usage": self._anthropic_usage(ptoks, out, rec)}, "message_delta")
                         + self._sse({"type": "message_stop"}, "message_stop"))
             if dialect == "responses":
                 return self._sse({"type": "response.completed", "response": {
                     "id": "resp_" + rid, "object": "response", "status": "completed",
-                    "usage": {"input_tokens": ptoks, "input_tokens_details": {"cached_tokens": 0},
+                    "usage": {"input_tokens": ptoks, "input_tokens_details": {"cached_tokens": rec["reused"]},
                               "output_tokens": out}}, "timings": self._timings(ptoks, out, rec)}, "response.completed")
             return (self._sse({"id": "chatcmpl-" + rid, "object": "chat.completion.chunk", "model": st.model,
                                "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
-                               "usage": {"prompt_tokens": ptoks, "completion_tokens": out,
-                                         "total_tokens": ptoks + out, "prompt_tokens_details": {"cached_tokens": 0}},
+                               "usage": {"prompt_tokens": ptoks, "completion_tokens": out, "total_tokens": ptoks + out,
+                                         "prompt_tokens_details": {"cached_tokens": rec["reused"]}},
                                "timings": self._timings(ptoks, out, rec)}) + b"data: [DONE]\n\n")
 
         def _whole(self, dialect, rid, ptoks, out, n_think, rec, finish) -> dict:
@@ -416,19 +561,18 @@ def make_handler(st: State):
                 content = ([{"type": "thinking", "thinking": "hmm", "signature": ""}] if n_think else []) + \
                           [{"type": "text", "text": text}]
                 return {"id": "msg_" + rid, "type": "message", "role": "assistant", "model": st.model,
-                        "content": content, "stop_reason": "end_turn",
-                        "usage": {"input_tokens": ptoks, "output_tokens": out}}
+                        "content": content, "stop_reason": "end_turn", "usage": self._anthropic_usage(ptoks, out, rec)}
             if dialect == "responses":
                 return {"id": "resp_" + rid, "object": "response", "status": "completed", "model": st.model,
                         "output": [{"type": "message", "role": "assistant",
                                     "content": [{"type": "output_text", "text": text}]}],
-                        "usage": {"input_tokens": ptoks, "input_tokens_details": {"cached_tokens": 0},
+                        "usage": {"input_tokens": ptoks, "input_tokens_details": {"cached_tokens": rec["reused"]},
                                   "output_tokens": out}, "timings": self._timings(ptoks, out, rec)}
             return {"id": "chatcmpl-" + rid, "object": "chat.completion", "model": st.model,
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                  "finish_reason": finish}],
                     "usage": {"prompt_tokens": ptoks, "completion_tokens": out, "total_tokens": ptoks + out,
-                              "prompt_tokens_details": {"cached_tokens": 0}},
+                              "prompt_tokens_details": {"cached_tokens": rec["reused"]}},
                     "timings": self._timings(ptoks, out, rec)}
 
     return H
@@ -499,10 +643,12 @@ def main():
     ap.add_argument("--api-key", action="append")
     ap.add_argument("--preset", default="quality")
     ap.add_argument("--slow", action="store_true", help="realistic speeds: 190 tok/s prefill, 40 tok/s decode")
+    ap.add_argument("--cache", action="store_true", help="prefix reuse, as the real engine's conversation cache")
     a = ap.parse_args()
     fs = FakeStrata(a.host, a.port, a.api_key, a.preset)
     if a.slow:
         fs.state.cfg.update(prefill_tps=190.0, decode_tps=40.0, answer_tokens=80, think_tokens=20, prose=True)
+    fs.state.cfg["cache"] = a.cache
     print(f"fake strata on {fs.url}", flush=True)
     fs.httpd.serve_forever()
 
