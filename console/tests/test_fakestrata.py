@@ -203,3 +203,21 @@ def test_a_change_of_thinking_reuses_nothing(fake, before, after):
     stream_chat(fake, msgs, chat_template_kwargs={"enable_thinking": before})
     assert cached(stream_chat(fake, msgs, chat_template_kwargs={"enable_thinking": after})) == 0
     assert cached(stream_chat(fake, msgs, chat_template_kwargs={"enable_thinking": after})) > 990
+
+
+def test_the_cache_counts_its_parks_restores_and_evictions_within_its_budget(fake):
+    fake.set(cache=True, cache_slots=4, cache_budget_mib=4)     # about two parked conversations of ~100 tokens
+    one = [{"role": "user", "content": "a" * 400}]
+
+    def cache():
+        return httpx.get(fake.url + "/metrics").json()["conversation_cache"]
+    stream_chat(fake, one)
+    assert {k: cache()[k] for k in ("parked", "parks", "restores", "evictions", "bytes")} == \
+        {"parked": 0, "parks": 0, "restores": 0, "evictions": 0, "bytes": 0}
+    stream_chat(fake, [{"role": "user", "content": "b" * 400}])            # parks the first
+    assert cached(stream_chat(fake, one)) > 100                            # brings it back, parks the second
+    for c in "cd":                                                         # the third parked one is over the budget
+        stream_chat(fake, [{"role": "user", "content": c * 400}])
+    cc = cache()
+    assert (cc["parked"], cc["parks"], cc["restores"], cc["evictions"]) == (2, 4, 1, 1)
+    assert 2 * 100 * 17_000 < cc["bytes"] <= 4 << 20 and cc["slots"] == 4

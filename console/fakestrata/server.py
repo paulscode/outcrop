@@ -6,7 +6,8 @@ keep-alives while it "reads the prompt", keeps the last requests in /metrics, an
 client hanging up (counted in /v1/telemetry work.client_disconnect_cancels).  It reports the work as the real engine does:
 each request it holds in /v1/telemetry work.requests, and in /metrics live the one it works on, whose prompt size is known
 at once while what it has read shows only in whole chunks of `prefill_cap` tokens.  With "cache": true it reuses the
-beginning of a prompt it has seen, as the real engine's conversation cache does (off by default).
+beginning of a prompt it has seen, as the real engine's conversation cache does, and reports what that cache parks,
+restores and evicts within its budget (off by default).
 
 Test controls (no key needed, fake only):
   POST /_fake/config {"prefill_tps": 2000, "decode_tps": 200, "loaded": true, "think_tokens": 0, "fail_next": 500,
@@ -36,6 +37,8 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 # a request in /v1/telemetry work.requests, as the real engine lists it (fixtures/live_snaps.json)
 WORK_KEYS = ("id", "state", "queued_at", "admitted_at", "prompt_tokens", "slot", "group", "replica", "generated",
              "prompt_read")
+# what a parked conversation takes of the conversation cache's budget: 8.5 GB for a 500K-token prompt (docs/FINDINGS.md)
+CACHE_BYTES_PER_TOKEN = 17_000
 
 
 def prompt_items(req: dict) -> list[str]:
@@ -62,7 +65,8 @@ class State:
         self.cond = threading.Condition()     # guards reqs and convs; a request that ends wakes the ones waiting
         self.reqs: dict[str, dict] = {}       # every request the engine holds, waiting or worked on
         self.arrivals = itertools.count()     # the order they came in, the order they are taken
-        self.convs: list[tuple] = []          # prefix reuse: (enable_thinking, prompt_items), the newest first
+        self.convs: list[tuple] = []          # prefix reuse: (enable_thinking, prompt_items, tokens), the newest first
+        self.parking = {"parks": 0, "restores": 0, "evictions": 0}     # what the conversation cache did
         self.records: list[dict] = []
         self.seen: list[dict] = []
         self.hits: collections.Counter = collections.Counter()    # requests by path, for tests that count calls
@@ -97,10 +101,11 @@ class State:
             return True
 
     def reuse(self, req: dict, ptoks: int) -> int:
-        """Prefix reuse ("cache": true), as the real engine's conversation cache: the messages of the last cache_slots
-        + 1 conversations (the one in use and the parked ones) are remembered, and a prompt whose messages begin like a
-        remembered one is read only from where they differ.  The tokens reused; never the whole prompt (the engine
-        always reads the last token)."""
+        """Prefix reuse ("cache": true), as the real engine's conversation cache: the conversation in use and up to
+        cache_slots parked ones are remembered, and a prompt whose messages begin like a remembered one is read only from
+        where they differ.  Another conversation parks the one in use; the parked ones together stay within the cache's
+        budget (each takes CACHE_BYTES_PER_TOKEN a token), the oldest evicted first.  The tokens reused; never the whole
+        prompt (the engine always reads the last token)."""
         if not self.cfg.get("cache"):
             return 0
         kw = req.get("chat_template_kwargs")
@@ -120,11 +125,24 @@ class State:
                     n += 1
                 if n > same:
                     best, same = c, n
-            if best is not None and same == len(best[1]):
-                self.convs.remove(best)                     # the same conversation, a turn further
-            self.convs.insert(0, (thinking, items))
-            del self.convs[max(0, int(self.cfg["cache_slots"])) + 1:]
+            in_use = self.convs[0] if self.convs else None
+            further = best is not None and same == len(best[1])     # the same conversation, a turn further
+            if further:
+                self.convs.remove(best)
+                if best is not in_use:
+                    self.parking["restores"] += 1
+            if in_use is not None and not (further and best is in_use):
+                self.parking["parks"] += 1
+            self.convs.insert(0, (thinking, items, ptoks))
+            budget = int(self.cfg["cache_budget_mib"]) << 20
+            while len(self.convs) > 1 and (len(self.convs) - 1 > int(self.cfg["cache_slots"])
+                                           or self._parked_bytes() > budget):
+                self.convs.pop()
+                self.parking["evictions"] += 1
         return max(0, min(len("[" + ", ".join(items[:same])) // 4, ptoks - 1))
+
+    def _parked_bytes(self) -> int:
+        return sum(c[2] for c in self.convs[1:]) * CACHE_BYTES_PER_TOKEN
 
     def busy(self) -> bool:
         with self.cond:
@@ -166,7 +184,8 @@ class State:
         base["conversation_cache"].update(slots=int(c["cache_slots"]), budget_mib=int(c["cache_budget_mib"]))
         if c.get("cache"):
             with self.cond:
-                base["conversation_cache"].update(enabled=True, parked=max(0, len(self.convs) - 1))
+                base["conversation_cache"].update(enabled=True, parked=max(0, len(self.convs) - 1),
+                                                  bytes=self._parked_bytes(), **self.parking)
         base["hardware"]["ram_total"] = int(float(c["ram_total_gib"]) * (1 << 30))
         base["time"] = time.time()
         return base
@@ -332,6 +351,7 @@ def make_handler(st: State):
                 st.records.clear(); st.seen.clear(); st.cancels = 0
                 with st.cond:
                     st.convs.clear()
+                    st.parking = {"parks": 0, "restores": 0, "evictions": 0}
                 return self._json(200, {"ok": True})
             if not self._authorized():
                 return
