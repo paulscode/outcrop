@@ -28,14 +28,15 @@ def ask(stack, t, url=None, **headers) -> dict:
 
 
 def until(stack, t, ok, timeout=10.0, url=None) -> dict:
-    """The status, asked until ok(it) holds: the engine's figures in it are at most a second old."""
+    """The status, asked until ok(it) holds: the engine's figures in it are at most a second old.  Four times a second,
+    within the endpoint's own limit."""
     end = time.time() + timeout
     while True:
         st = ask(stack, t, url)
         if ok(st):
             return st
         assert time.time() < end, json.dumps(st, indent=1)
-        time.sleep(0.1)
+        time.sleep(0.25)
 
 
 def background(stack, t, body=None, url=None, path="/v1/chat/completions", **headers) -> threading.Thread:
@@ -198,17 +199,54 @@ def test_it_counts_against_no_limit_of_the_token(stack):
     assert httpx.post(stack.url + "/v1/chat/completions", json=chat(), headers=auth(one)).status_code == 200
 
 
+def test_it_has_a_limit_of_its_own_per_token(stack):
+    t, other = stack.token("eager", rpm=3), stack.token("calm")
+    codes, refused = [], None
+    for _ in range(30):                                     # as fast as it can: ten at once, then five a second
+        r = httpx.get(stack.url + PATH, headers=auth(t))
+        codes.append(r.status_code)
+        if r.status_code == 429:
+            refused = r
+    assert codes[:10] == [200] * 10 and 429 in codes and set(codes) == {200, 429}
+    assert refused.headers["retry-after"] == "1" and "status" in refused.json()["error"]["message"]
+    assert ask(stack, other)["you"]["token"]["name"] == "calm"                  # per token
+    time.sleep(1.1)
+    assert ask(stack, t)["you"]["token"]["name"] == "eager"                     # it fills again
+    # neither the answered nor the refused questions touched the token's own rate
+    assert [httpx.get(stack.url + "/v1/models", headers=auth(t)).status_code for _ in range(4)] == [200, 200, 200, 429]
+
+
+def test_asking_counts_as_a_use_noted_once_a_minute(stack):
+    """A token that only asks for the status still shows as in use (no row in the request log, though)."""
+    t = stack.token("poller")
+    tok_id = tokens.find(stack.con, "poller")["id"]
+    ask(stack, t, **{"User-Agent": "claude-cli/2.1.0 (external, cli)"})
+    stack.flush()
+    first = tokens.find(stack.con, "poller")
+    assert first["last_used_at"] and time.time() - first["last_used_at"] < 5
+    assert (first["last_ip"], first["last_app"]) == ("127.0.0.1", "Claude Code")
+    ask(stack, t)                                                   # within the minute: not noted again
+    stack.flush()
+    assert tokens.find(stack.con, "poller")["last_used_at"] == first["last_used_at"]
+    stack.gw._status_used[tok_id] -= 61                             # a minute later
+    ask(stack, t)
+    stack.flush()
+    again = tokens.find(stack.con, "poller")
+    assert again["last_used_at"] > first["last_used_at"] and again["last_app"] == "httpx"
+    assert stack.con.execute("SELECT count(*) FROM requests WHERE path=?", (PATH,)).fetchone()[0] == 0
+
+
 def test_the_engine_is_read_at_most_once_a_second_whatever_the_callers(stack):
-    t = stack.token()
-    assert ask(stack, t)["conversations"]["cache"]["slots"] == 16            # read with the gateway's own key
+    ts = [stack.token(f"caller-{i}") for i in range(8)]
+    assert ask(stack, ts[0])["conversations"]["cache"]["slots"] == 16       # read with the gateway's own key
     hits = stack.fake.state.hits
     m0, t0 = hits["/metrics"], hits["/v1/telemetry"]
     start = time.time()
 
-    def burst():
-        for _ in range(10):
+    def burst(t):
+        for _ in range(8):                                                  # within the status's own limit
             ask(stack, t)
-    threads = [threading.Thread(target=burst) for _ in range(8)]
+    threads = [threading.Thread(target=burst, args=(t,)) for t in ts]
     for th in threads:
         th.start()
     for th in threads:
@@ -478,11 +516,3 @@ def test_recent_forgets_after_five_minutes_and_is_bounded():
 
 def test_a_missing_presets_file_is_an_empty_list(tmp_path):
     assert status.Presets(tmp_path / "none.json", tmp_path / "none").get() == ([], None)
-
-
-def test_asking_is_not_a_use_of_the_token(stack):
-    """No request record, so the token's last use stays as it was."""
-    t = stack.token("quiet")
-    ask(stack, t)
-    stack.flush()
-    assert tokens.find(stack.con, "quiet")["last_used_at"] is None

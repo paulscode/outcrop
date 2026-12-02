@@ -1,8 +1,8 @@
 """GET /v1/outcrop/status: what the server is doing, asked by any valid token (docs/CHAT-API.md, "The server's status").
 
 The gateway answers it itself, beside /health (gateway/app.py Gateway._status): before any body is read, never held during
-a switch, with no request record and no event, and without counting against the token's limits.  A token sees its own
-requests in detail and everyone else's only as counts.
+a switch, with no request record and no event, and not against the token's own limits but within a limit of its own
+(state.Limits.check_status).  A token sees its own requests in detail and everyone else's only as counts.
 
 This module keeps what the answer needs between requests (the gateway's own speeds, the recent conversations, the presets)
 and works out the parts that take some reasoning: where each request is, how many conversations the engine serves at once

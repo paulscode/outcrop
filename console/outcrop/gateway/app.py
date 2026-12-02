@@ -40,6 +40,7 @@ SMALL_BODY = 1 << 20        # the body limit for routes that do not take a conve
 INLINE_PARSE = 1 << 20      # bodies up to this size are read on the event loop; larger ones on a thread, one at a time
 BIG_BODY_KINDS = policy.GENERATING | {"count", "images"}
 STATUS_FETCH_S = 2.0        # the status endpoint's reading of the engine's /metrics and /v1/telemetry gives up after this
+STATUS_USE_S = 60.0         # asking for the status is noted as a use of the token at most this often
 
 
 class ClientGone(Exception):
@@ -190,6 +191,7 @@ class Gateway:
         self.speeds = status.Speeds()
         self.recent = status.Recent()
         self.presets = status.Presets()
+        self._status_used: dict[str, float] = {}    # token id -> when asking for the status was last noted as a use
 
     # ---------------------------------------------------------------------------------------------------------- startup
     async def start(self) -> None:
@@ -389,8 +391,12 @@ class Gateway:
                 elif not t.allows_ip(ip):
                     this = (403, f"token {t.name!r} is not allowed from {ip}", "network", t)
                 elif route.cls == SELF:
-                    # any valid token may ask about itself, whatever its scopes, and asking counts against none of its
-                    # limits: a token allowed one request at a time must be able to ask about that request
+                    # any valid token may ask about itself, whatever its scopes, and asking does not count against its
+                    # own limits (a token allowed one request at a time must be able to ask about that request); it has
+                    # a limit of its own instead
+                    lim = self.limits.check_status(t, now)
+                    if lim:
+                        return policy.Decision(False, "denied", 429, lim[0], "limit", t, lim[1])
                     return policy.Decision(True, "token", reason="token", token=t)
                 elif not t.allows_scope(route.cls):
                     this = (403, f"token {t.name!r} does not have the {route.cls} scope", "scope", t)
@@ -533,7 +539,7 @@ class Gateway:
             if route.kind == "health":
                 return await self._health(send, listener, ip, rid, h)
             if route.kind == "status":
-                return await self._status(send, rid, h, decision.token)
+                return await self._status(send, rid, h, decision.token, ip, app)
             if route.kind == "home":
                 return await self._home(send, h, local_ip, rid)
 
@@ -1082,11 +1088,16 @@ class Gateway:
                     self._view = (None, None)
             return self._view
 
-    async def _status(self, send, rid: str, h: dict, tok) -> None:
+    async def _status(self, send, rid: str, h: dict, tok, ip: str, app: str) -> None:
         """GET /v1/outcrop/status (gateway/status.py, docs/CHAT-API.md): the server's state, its queue and capacity, and
         this token's own requests.  Everyone else's requests only as counts."""
         met, tel = await self._engine_view()
         now = time.time()
+        # a use of the token like any other (its last use, address and app), but no row in the request log: noted at
+        # most once a minute, so a token that only asks still shows as in use without a write a second
+        if now - self._status_used.get(tok.id, float("-inf")) >= STATUS_USE_S:
+            self._status_used[tok.id] = now
+            self.recorder.note_use(tok.id, now, ip, app)
         hl = self.health or {}
         state, since = self._engine_state()
         kind = status.engine_kind(hl, met)

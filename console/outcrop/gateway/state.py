@@ -175,12 +175,29 @@ class Limits:
     without a token (open mode, the token-less option).
 
     check() reserves the concurrency slot when it allows a request, so two requests that arrive together cannot both
-    pass while their bodies are still being read; the caller gives it back with end() whatever happens next."""
+    pass while their bodies are still being read; the caller gives it back with end() whatever happens next.
+
+    The status endpoint has a limit of its own per token instead (check_status)."""
+    STATUS_RATE, STATUS_BURST = 5.0, 10         # GET /v1/outcrop/status: five a second per token, ten at once
 
     def __init__(self):
         self.hits: dict[str, collections.deque] = {}
         self.active: collections.Counter = collections.Counter()
         self.anon: dict[str, collections.deque] = {}
+        self.status: dict[str, tuple[float, float]] = {}       # token id -> (asks left, when counted)
+
+    def check_status(self, tok: tokens.Token, now: float) -> tuple[str, float] | None:
+        """The status endpoint's limit, a token bucket per token.  It is not the token's own rate or concurrency, which
+        a token limited to one request at a time must not spend asking about that request, but it is a limit: asking
+        once a second per request in flight is plenty, and no token may ask without bound."""
+        left, at = self.status.get(tok.id, (float(self.STATUS_BURST), now))
+        left = min(float(self.STATUS_BURST), left + max(0.0, now - at) * self.STATUS_RATE)
+        if left < 1.0:
+            self.status[tok.id] = (left, now)
+            return (f"token {tok.name!r} asks for the status more than {self.STATUS_RATE:g} times a second",
+                    (1.0 - left) / self.STATUS_RATE)
+        self.status[tok.id] = (left - 1.0, now)
+        return None
 
     def check(self, tok: tokens.Token, now: float) -> tuple[str, float] | None:
         if tok.concurrency and self.active[tok.id] >= tok.concurrency:
@@ -311,6 +328,13 @@ class Recorder:
 
     def add_body(self, rid: str, at: float, req: bytes | None, resp: bytes | None) -> None:
         self.bodies.append((rid, at, req, resp))
+
+    def note_use(self, token_id: str, at: float, ip: str | None, app: str | None) -> None:
+        """A use of a token that leaves no row in the request log (the status endpoint): its last use, address and app,
+        written with the next flush as a row's would be."""
+        cur = self.last_used.get(token_id)
+        if cur is None or cur[0] < at:
+            self.last_used[token_id] = (at, ip, app)
 
     async def match_loop(self):
         while True:

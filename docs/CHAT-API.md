@@ -209,8 +209,11 @@ and need not start more conversations than the server can serve. The gateway ans
 **Rules:**
 - Any valid token may ask, whatever its scopes. The token's ports and allowed addresses still apply (403). Without a
   usable token it is a 401, also while the API is open and with the token-less Ollama option.
-- It is answered at once, also during a switch. Nothing goes in the request log, and it counts against none of the
-  token's limits: a token allowed one request at a time can ask about that request.
+- It is answered at once, also during a switch. It does not count against the token's own limits: a token allowed one
+  request at a time can ask about that request. It has a limit of its own, five a second per token (ten at once); beyond
+  it the answer is a 429 with `Retry-After`.
+- Asking is a use of the token (the console shows when it was last used, from where and by which app), noted at most
+  once a minute; no row goes in the request log.
 - A token sees its own requests in detail, and everyone else's only as counts.
 - The engine's figures in it are at most a second old: the gateway asks the engine at most once a second, however many
   apps ask it.
