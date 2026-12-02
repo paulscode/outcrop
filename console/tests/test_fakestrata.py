@@ -138,6 +138,8 @@ def test_a_prompt_is_read_in_chunks_and_what_is_read_shows_only_when_a_chunk_is_
         if v["prompt_read"] is not None:
             read.add(v["prompt_read"])
             assert v["prompt_total"] == total and v["prefill_tok_s_mean"] > 0
+            # only there: the engine's list leaves it null, as the recorded engine does (fixtures/live_snaps.json)
+            assert all(r["prompt_read"] is None for r in work(fake)["requests"])
         v = live(fake)
     assert read and all(n % 1000 == 0 or n == total for n in read), read             # whole chunks, then the rest
     v = until(lambda: live(fake), lambda v: v["state"] != "generating" or v["generated"] > 12)

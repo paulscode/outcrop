@@ -4,10 +4,10 @@ Like Strata 0.2.11's serve/server.py it answers HTTP/1.0 and closes every connec
 (`slots` of them; the others wait their turn and get keep-alives), streams OpenAI, Anthropic and Responses SSE with
 keep-alives while it "reads the prompt", keeps the last requests in /metrics, and cancels a request within ~0.2 s of its
 client hanging up (counted in /v1/telemetry work.client_disconnect_cancels).  It reports the work as the real engine does:
-each request it holds in /v1/telemetry work.requests, and in /metrics live the one it works on, whose prompt size is known
-at once while what it has read shows only in whole chunks of `prefill_cap` tokens.  With "cache": true it reuses the
-beginning of a prompt it has seen, as the real engine's conversation cache does, and reports what that cache parks,
-restores and evicts within its budget (off by default).
+each request it holds in /v1/telemetry work.requests (with prompt_read always null), and in /metrics live the one it works
+on, whose prompt size is known at once while what it has read shows only there, in whole chunks of `prefill_cap` tokens.
+With "cache": true it reuses the beginning of a prompt it has seen, as the real engine's conversation cache does, and
+reports what that cache parks, restores and evicts within its budget (off by default).
 
 Test controls (no key needed, fake only):
   POST /_fake/config {"prefill_tps": 2000, "decode_tps": 200, "loaded": true, "think_tokens": 0, "fail_next": 500,
@@ -203,7 +203,9 @@ class State:
         w["slots_requested"] = w["slots_effective"] = max(1, int(self.cfg["slots"]))
         w["queued"] = sum(1 for r in work if r["state"] == "queued")
         w["active"] = sum(1 for r in work if r["state"] == "admitted")
-        w["requests"] = [{k: r[k] for k in WORK_KEYS} for r in work]
+        # what a request has read shows only in /metrics live, never here: the recorded engine leaves it null in its list
+        # (fixtures/live_snaps.json), so what the gateway makes of the list must work without it
+        w["requests"] = [{**{k: r[k] for k in WORK_KEYS}, "prompt_read": None} for r in work]
         t["ram"]["total"] = int(float(self.cfg["ram_total_gib"]) * (1 << 30))
         t["totals"] = {**t.get("totals", {}), **self.totals}
         t["recent"] = [{k: r.get(k) for k in ("id", "time", "duration_s", "finish", "prompt_tokens", "reused",

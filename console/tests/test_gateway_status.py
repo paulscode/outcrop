@@ -650,6 +650,28 @@ def test_two_slots_pair_each_request_with_its_own(stack):
         assert x.out["status"] == 200
 
 
+def test_two_prompts_read_at_once_show_neither_what_it_has_read(stack):
+    """The engine says what has been read only in /metrics live, and of one request: with two at work it cannot be told
+    whose, so neither shows it (their size and how long they have been read still show)."""
+    me, other = stack.token("me"), stack.token("other")
+    stack.fake.set(slots=2, prefill_tps=2000, prefill_cap=1000)
+    theirs = [{"role": "user", "content": "a" * 64000}]                 # ~16,000 tokens: eight seconds' reading
+    ours = [{"role": "user", "content": "b" * 32000}]                   # ~8,000
+    first = background(stack, other, chat(stream=True, messages=theirs))
+    time.sleep(1.2)
+    second = background(stack, me, chat(stream=True, messages=ours))
+    st = until(stack, me, lambda s: mine(s) and mine(s)[0]["phase"] == "reading")
+    r = mine(st)[0]
+    assert (r["prompt_tokens"], r["prompt_read"]) == (size_of(ours), None) and r["reading_for_s"] is not None
+    live = engine_live(stack)
+    assert live["state"] == "reading" and live["prompt_tokens"] == size_of(theirs) and live["prompt_read"] >= 1000
+    assert [(x["phase"], x["prompt_read"]) for x in mine(ask(stack, other))] == [("reading", None)]
+    stack.fake.set(prefill_tps=200000)
+    for x in (first, second):
+        x.join(30)
+        assert x.out["status"] == 200
+
+
 # ------------------------------------------------------------------------------------------ conversations
 
 def test_conversation_is_the_clients_prompt_cache_key_when_it_is_usable(stack):
