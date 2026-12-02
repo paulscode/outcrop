@@ -100,13 +100,14 @@ Strata's chat page needs, plus the auth mode and `features` (`["status"]`: the s
 `/v1/outcrop/status` ([CHAT-API.md](CHAT-API.md#the-servers-status-for-apps)) is answered by the gateway itself, like
 `/health`: never held during a switch, and not against the token's own limits (rate or concurrency), so polling it cannot
 crowd out the token's requests. It has a limit of its own instead: five a second per token, ten at once, beyond which it
-answers 429 with `Retry-After`. Asking counts as a use of the token, noted at most once a minute (its last use, address
-and app, as for any request), but leaves no row in the request log. A refused attempt is logged like any other. Any
-token learns from it how busy the server is: the engine's state and preset, the presets, the gateway's measured speeds,
-how many requests run and wait, and how many conversations were answered in the last five minutes. It learns its own
-settings and limits, and its own requests in flight, in detail. Of everyone else's requests it learns only those
-counts: no token names or IDs, addresses, apps, request IDs, conversation keys or prompts. It never shows a token's
-secret or its hash.
+answers 429 with `Retry-After`. Asking counts as a use of the token: its last use, address and app are noted, at most
+once a minute for each address it asks from, so a copy of the token asking from another address shows within seconds.
+Unlike other requests it leaves no row in the request log: a token that only asks shows in its last use, not in the log.
+A refused attempt is logged like any other. Any token learns from it how busy the server is: the engine's state and
+preset, the presets, the gateway's measured speeds, how many requests run and wait, and how many conversations were
+answered in the last five minutes. It learns its own settings and limits, and its own requests in flight, in detail. Of
+everyone else's requests it learns only those counts: no token names or IDs, addresses, apps, request IDs, conversation
+keys or prompts. It never shows a token's secret or its hash.
 
 ## What the gateway sends on
 

@@ -193,7 +193,7 @@ class Gateway:
         self.recent = status.Recent()
         self.presets = status.Presets()
         self.parking = status.Parking()
-        self._status_used: dict[str, float] = {}    # token id -> when asking for the status was last noted as a use
+        self._status_used: dict[tuple, float] = {}  # (token id, address) -> when asking was last noted as a use
 
     # ---------------------------------------------------------------------------------------------------------- startup
     async def start(self) -> None:
@@ -1116,10 +1116,13 @@ class Gateway:
         reading = await self._engine_view()
         met, tel = reading.met, reading.tel
         now = time.time()
-        # a use of the token like any other (its last use, address and app), but no row in the request log: noted at
-        # most once a minute, so a token that only asks still shows as in use without a write a second
-        if now - self._status_used.get(tok.id, float("-inf")) >= STATUS_USE_S:
-            self._status_used[tok.id] = now
+        # a use of the token (its last use, address and app), but no row in the request log: noted at most once a minute
+        # for each address it asks from, so a token that only asks still shows as in use without a write a second, and a
+        # copy of it asking from somewhere else shows too
+        if now - self._status_used.get((tok.id, ip), float("-inf")) >= STATUS_USE_S:
+            if len(self._status_used) >= 1024:          # forget the ones a minute old: they would be noted again anyway
+                self._status_used = {k: t for k, t in self._status_used.items() if now - t < STATUS_USE_S}
+            self._status_used[(tok.id, ip)] = now
             self.recorder.note_use(tok.id, now, ip, app)
         hl = self.health or {}
         state, since = self._engine_state()

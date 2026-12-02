@@ -229,12 +229,32 @@ def test_asking_counts_as_a_use_noted_once_a_minute(stack):
     ask(stack, t)                                                   # within the minute: not noted again
     stack.flush()
     assert tokens.find(stack.con, "poller")["last_used_at"] == first["last_used_at"]
-    stack.gw._status_used[tok_id] -= 61                             # a minute later
+    stack.gw._status_used[(tok_id, "127.0.0.1")] -= 61              # a minute later
     ask(stack, t)
     stack.flush()
     again = tokens.find(stack.con, "poller")
     assert again["last_used_at"] > first["last_used_at"] and again["last_app"] == "httpx"
     assert stack.con.execute("SELECT count(*) FROM requests WHERE path=?", (PATH,)).fetchone()[0] == 0
+
+
+def test_asking_from_another_address_is_noted_at_once(tmp_path):
+    """A copy of the token asking from somewhere else, within the minute after the owner asked, still shows in the
+    token's last use (the reviews' demonstration: it left no trace at all)."""
+    s = Stack(tmp_path, proxied=True)
+    try:
+        t = s.token("laptop")
+        url = f"http://127.0.0.1:{s.proxied_port}"
+        ask(s, t, url, **{"X-Forwarded-For": "192.0.2.10", "User-Agent": "claude-cli/2.1.0 (external, cli)"})
+        s.flush()
+        assert tokens.find(s.con, "laptop")["last_ip"] == "192.0.2.10"
+        for _ in range(3):
+            ask(s, t, url, **{"X-Forwarded-For": "198.51.100.7", "User-Agent": "curl/8.5.0"})
+        s.flush()
+        row = tokens.find(s.con, "laptop")
+        assert (row["last_ip"], row["last_app"]) == ("198.51.100.7", "curl")
+        assert s.con.execute("SELECT count(*) FROM requests WHERE path=?", (PATH,)).fetchone()[0] == 0
+    finally:
+        s.stop()
 
 
 def test_the_engine_is_read_at_most_once_a_second_whatever_the_callers(stack):
