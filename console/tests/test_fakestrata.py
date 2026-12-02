@@ -221,3 +221,13 @@ def test_the_cache_counts_its_parks_restores_and_evictions_within_its_budget(fak
     cc = cache()
     assert (cc["parked"], cc["parks"], cc["restores"], cc["evictions"]) == (2, 4, 1, 1)
     assert 2 * 100 * 17_000 < cc["bytes"] <= 4 << 20 and cc["slots"] == 4
+
+
+def test_a_request_is_listed_once_its_prompt_is_counted(fake):
+    """As the real engine: queued_at is when the request was read and its prompt counted (off by default)."""
+    fake.set(queue_delay_s=0.3, count_tps=10000, decode_tps=20, answer_tokens=40)
+    t0 = time.time()
+    th = in_background(fake, messages=[{"role": "user", "content": "c" * 20000}])           # ~5,000 tokens: 0.5 s more
+    assert until(lambda: work(fake), lambda w: w["requests"] != [])["requests"][0]["queued_at"] - t0 > 0.75
+    fake.set(decode_tps=2000)
+    th.join(30)

@@ -12,7 +12,7 @@ restores and evicts within its budget (off by default).
 Test controls (no key needed, fake only):
   POST /_fake/config {"prefill_tps": 2000, "decode_tps": 200, "loaded": true, "think_tokens": 0, "fail_next": 500,
                       "slots": 2, "prefill_cap": 8192, "cache": true, "cache_slots": 16, "cache_budget_mib": 49152,
-                      "ram_total_gib": 64, ...}
+                      "ram_total_gib": 64, "queue_delay_s": 0, "count_tps": 0, ...}
   GET  /_fake/seen      the last requests' method, path and headers as received
   POST /_fake/reset
 
@@ -61,7 +61,10 @@ class State:
                     "slots": 1, "prefill_cap": fx["engine"]["prefill_cap"], "cache": False,
                     "cache_slots": fx["engine"]["conversation_cache_slots"],
                     "cache_budget_mib": fx["engine"]["conversation_cache_mib"],
-                    "ram_total_gib": fx["hardware"]["ram_total"] / (1 << 30)}
+                    "ram_total_gib": fx["hardware"]["ram_total"] / (1 << 30),
+                    # how long before a request is listed: a fixed delay, then its prompt counted at this many tokens a
+                    # second (0: at once)
+                    "queue_delay_s": 0.0, "count_tps": 0.0}
         self.cond = threading.Condition()     # guards reqs and convs; a request that ends wakes the ones waiting
         self.reqs: dict[str, dict] = {}       # every request the engine holds, waiting or worked on
         self.arrivals = itertools.count()     # the order they came in, the order they are taken
@@ -387,6 +390,15 @@ def make_handler(st: State):
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
+            # the real engine lists a request (queued_at) only once it has read it and counted its prompt's tokens
+            count_s = float(st.cfg["queue_delay_s"]) + (ptoks / float(st.cfg["count_tps"]) if st.cfg["count_tps"] else 0.0)
+            if count_s:
+                try:
+                    self._sleep_watch(count_s, beat)
+                except Gone:
+                    st.cancels += 1
+                    return
+                t_arrive = time.time()
             r = {"id": rid, "state": "queued", "queued_at": t_arrive, "admitted_at": None, "prompt_tokens": ptoks,
                  "slot": None, "group": None, "replica": None, "generated": None, "prompt_read": None,
                  "max_tokens": int(mt) if mt else None, "phase": None, "gen_from": None, "prefill_tok_s_mean": None}

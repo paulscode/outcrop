@@ -2,6 +2,7 @@
 several slots, a prompt read in chunks and the conversation cache; the gateway and the Ollama bridge are the real ones."""
 import collections
 import json
+import socket
 import threading
 import time
 import types
@@ -454,6 +455,79 @@ def test_work_that_did_not_come_through_the_gateway_is_never_put_on_a_request(st
     assert th.out["status"] == 200
 
 
+def slow_reader(stack, token: str, body: dict) -> socket.socket:
+    """A client that sends its request and then reads nothing (a tiny receive buffer): the gateway keeps the request in
+    flight while it cannot pass the answer on, long after the engine has finished with it."""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    s.connect(("127.0.0.1", stack.openai_port))
+    b = json.dumps(body).encode()
+    s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nAuthorization: "
+              b"Bearer " + token.encode() + b"\r\nContent-Length: " + str(len(b)).encode() + b"\r\n\r\n" + b)
+    return s
+
+
+def watch(stack, t, seconds: float) -> list[dict]:
+    """The caller's requests as the status shows them, four times a second for a while."""
+    seen, end = [], time.time() + seconds
+    while time.time() < end:
+        seen += mine(ask(stack, t))
+        time.sleep(0.25)
+    return seen
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_an_answer_that_outlives_its_engine_request_gets_none_of_another(stack, stream):
+    """The engine has finished the request, the gateway still passes its long answer on to a client that reads slowly,
+    and Strata's own page has a request queued in its window: the request must not be shown as that one (the reviews'
+    demonstration, a whole answer and a streamed one)."""
+    t = stack.token("slow")
+    stack.fake.set(answer_tokens=25_000 if stream else 320_000, decode_tps=1e7, prefill_tps=2000, prefill_cap=1000)
+    s = slow_reader(stack, t, chat(stream=stream))
+    time.sleep(0.3)
+    page = [{"role": "user", "content": "z" * 20000}]
+    other = straight_to_the_engine(stack, page[0]["content"])
+    seen = watch(stack, t, 5.0)
+    s.close()
+    stack.fake.set(prefill_tps=200000)
+    other.join(30)
+    assert seen and all(r["prompt_tokens"] != size_of(page) and r["prompt_read"] is None for r in seen), seen
+    assert seen[-1]["phase"] == "answering"
+
+
+def test_a_request_listed_late_is_not_taken_for_a_later_one(stack):
+    """A busy engine lists each request 1.8 s after it is passed on: another token's, passed on first, is listed in the
+    caller's window while the caller's own is still to come.  The caller gets nothing of it (the reviews' demonstration)."""
+    me, other = stack.token("me"), stack.token("other")
+    stack.fake.set(queue_delay_s=1.8, prefill_tps=500, decode_tps=20, answer_tokens=60)
+    theirs = [{"role": "user", "content": "Q" * 9380}]
+    th_other = background(stack, other, chat(stream=True, messages=theirs))
+    time.sleep(0.9)
+    th_me = background(stack, me)
+    seen = watch(stack, me, 5.0)
+    stack.fake.set(queue_delay_s=0, prefill_tps=200000, decode_tps=2000)
+    th_other.join(60)
+    th_me.join(60)
+    assert seen and all(r["prompt_tokens"] != size_of(theirs) for r in seen), seen
+
+
+def test_a_large_body_gets_a_longer_window(stack):
+    """A 1 MB body (a full context's worth) gets a window of a second and a quarter.  Its own request, listed 1.1 s after
+    it was passed on, still shares the window with one Strata's page sent meanwhile: neither is taken for it."""
+    t = stack.token()
+    msgs = [{"role": "user", "content": "b" * 1_000_000}]                       # ~250,000 tokens
+    stack.fake.set(count_tps=size_of(msgs) / 1.1, prefill_tps=200000, decode_tps=20, answer_tokens=200)
+    th = background(stack, t, chat(stream=True, messages=msgs))
+    time.sleep(0.3)
+    page = [{"role": "user", "content": "p" * 20000}]
+    other = straight_to_the_engine(stack, page[0]["content"])
+    seen = watch(stack, t, 3.5)
+    stack.fake.set(count_tps=0, decode_tps=2000)
+    th.join(60)
+    other.join(60)
+    assert seen and all(r["prompt_tokens"] is None for r in seen), seen
+
+
 def test_only_generations_are_listed(stack):
     """A count of tokens and the model list wait in a hold too, but they are not in the engine's queue."""
     t = stack.token()
@@ -683,8 +757,15 @@ def test_kept_ready_rule(kind, slots, met, want):
     assert status.kept_ready(kind, slots, met) == want
 
 
-def fl(rid="a", phase="waiting", fwd=None):
-    return types.SimpleNamespace(rid=rid, phase=phase, forwarded_at=fwd)
+def fl(rid="a", phase="waiting", fwd=None, body=0, first_byte=None, parser=None):
+    """A request in flight at the gateway, as status.py reads one."""
+    return types.SimpleNamespace(rid=rid, phase=phase, forwarded_at=fwd, bytes_in=body, first_byte_at=first_byte,
+                                 parser=parser)
+
+
+def streamed(first_token=None):
+    """The parser of a streamed answer, which has or has not seen its first token."""
+    return types.SimpleNamespace(mode="sse", stats=types.SimpleNamespace(first_token_at=first_token))
 
 
 def er(queued_at, state="queued", **kw) -> dict:
@@ -721,6 +802,46 @@ def test_pairs_only_when_unambiguous():
     assert status.pairs([a], tel(ra, {"state": "queued"})) == {}                      # one it does not date
     assert status.pairs([a], {"work": {"requests": [ra]}}) == {}                      # nor when it read them
     assert status.pairs([fl("x")], tel(ra)) == {}                                     # not passed on yet
+
+
+def test_a_request_whose_answer_has_started_is_never_paired():
+    """Its own request may have left the engine's list while the gateway still passes the answer on to a client that
+    reads slowly; another one queued in its window must not become its."""
+    x = er(10.4, "admitted", admitted_at=25.0, prompt_tokens=4321)
+    for f in (fl("g", "done", 10.0),                                             # the end is on its way
+              fl("g", "answering", 10.0, parser=streamed(12.0)),                 # streamed: its first token came
+              fl("g", "waiting", 10.0, first_byte=24.0)):                        # whole: its bytes are coming
+        assert status.pairs([f], tel(x, sampled=30.0)) == {}
+        w = status.where(f, x, [x], {"state": "reading", "prompt_tokens": 4321, "prompt_read": 4096}, 30.0)
+        assert w["phase"] == "answering" and unknowns(w) == {**UNKNOWN, "ahead": 0}
+    assert status.pairs([fl("g", "waiting", 10.0, parser=streamed())], tel(x, sampled=30.0)) == {"g": x}   # no token yet
+
+
+def test_a_request_missing_from_the_list_blocks_the_ones_after_it():
+    """A busy engine lists every request 1.8 s after it is passed on: b's (passed on at 0) is queued at 1.8, in a's
+    window (passed on at 0.9), while a's own is still to come.  b is missing from its own window: a is not paired."""
+    a, b = fl("a", fwd=0.9), fl("b", fwd=0.0)
+    eb = er(1.8, "admitted", admitted_at=1.8, prompt_tokens=2345)
+    assert status.pairs([a, b], tel(eb, sampled=2.2)) == {}
+    assert status.pairs([a, b], tel(eb, er(2.7), sampled=3.0)) == {}                # nor once its own has come, late
+    # what counts is where the windows end: one passed on earlier with a larger body is blocked too ...
+    m = fl("m", fwd=0.5)                                                            # missing: nothing in 0.5 to 1.5
+    f = fl("f", fwd=0.0, body=4 << 20)                                              # its window ends at 2.0, after m's
+    assert status.pairs([f, m], tel(er(0.01), sampled=2.5)) == {}
+    # ... and one whose window ends before the missing one's is not: that one's own cannot come in it any more
+    assert status.pairs([fl("f", fwd=0.0), m], tel(er(0.01), sampled=2.0)) == {"f": er(0.01)}
+    # one that has started answering is not missing: its own may simply have finished
+    done = fl("b", "answering", 0.0, parser=streamed(0.5))
+    assert status.pairs([a, done], tel(er(1.2), sampled=2.2)) == {"a": er(1.2)}
+
+
+def test_the_window_grows_with_the_body():
+    """A second, and a second for every 4 MiB: a large body's own request, listed late, still shares its window with a
+    request queued meanwhile, so neither is taken for it."""
+    big = fl("a", fwd=0.0, body=4 << 20)                                            # a 2 s window
+    assert status.window(big) == 2.0 and status.window(fl(body=0)) == 1.0
+    assert status.pairs([big], tel(er(0.3), er(1.6), sampled=3.0)) == {}             # another's at 0.3, its own at 1.6
+    assert status.pairs([big], tel(er(1.6), sampled=3.0)) == {"a": er(1.6)}
 
 
 def test_pairing_stays_cheap_with_many_requests():

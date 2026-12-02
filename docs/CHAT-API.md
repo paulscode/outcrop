@@ -283,12 +283,19 @@ interface Request {
   busy the engine is.
 - **Which of the engine's requests is yours.** The engine gives each request an id of its own, not the `X-Request-Id`
   the gateway sends, so the server pairs them by time, on the machine's one clock: when the gateway passed the request
-  on (after any hold) and when the engine queued one. It pairs only when that is unambiguous: a second after the
-  request was passed on, exactly one of the engine's requests was queued in that second, no other request passed on in
-  the second before could be that one, and every request the engine queued since is one the gateway passed on. Requests
-  passed on less than a second apart, or a request that reached the engine another way (Strata's own page, through the
-  console) close to yours, leave yours `waiting`. A pairing that becomes doubtful is dropped. So the engine's figures
-  appear a second or so after the request starts, and only when the server is sure they are yours.
+  on (after any hold) and when the engine queued one. The engine queues a request once it has read it and counted its
+  tokens, measured at 0.02 s for 2,500 prompt tokens up to 0.19 s for 250,000 (a 1 MB body), so the server allows a
+  window of a second, plus a second for every 4 MiB of body. It pairs only when that is unambiguous: the window has
+  closed, exactly one of the engine's requests was queued in it and no other request passed on could be that one, every
+  request the engine queued since is one the gateway passed on, no request passed on before is still missing from the
+  engine's list, and no answer to yours has started (from then on its own request may have left the list). Requests
+  passed on close together, or a request that reached the engine another way (Strata's own page, through the console)
+  close to yours, leave yours `waiting`. A pairing that becomes doubtful is dropped. So the engine's figures appear a
+  second or so after the request starts, only while it waits or is read, and only when the server is sure they are yours.
+- **What this cannot rule out.** If the engine lists your request later than its window, and meanwhile another request
+  is queued in that window, the server takes that one for yours until your own appears. The window is several times
+  what was measured, even for a full context, so this needs an engine far slower than measured. Pairing exactly would
+  need the engine to keep the gateway's `X-Request-Id` as its request's id.
 - **Conversations.** A request's `prompt_cache_key` (in OpenAI chat and Responses bodies) names its conversation when it
   is 1 to 120 printable characters; without one, each app of a token counts as one conversation.
 - **kept_ready is an upper bound, met with short conversations.** A long conversation takes more of the cache's budget
