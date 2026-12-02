@@ -8,6 +8,8 @@ All calls need the console session, or an admin API token as `Authorization: Bea
 `X-Outcrop` header, and it never counts as the password entered again). Changes need the usual `X-Outcrop: 1` header and JSON bodies, exactly as the rest of
 the console does (`api.post` in `web/src/lib/api.ts`).
 
+One call here is for apps, on the API's ports instead: [the server's status](#the-servers-status-for-apps).
+
 ## Objects
 
 ```ts
@@ -195,6 +197,117 @@ Subscribe to the WebSocket topic **`chats`**, the same way as the other topics. 
 - `{type: 'space.deleted', id, chats: 'keep'|'delete'}`
 
 These keep the sidebar the same on every open console.
+
+## The server's status, for apps
+
+`GET /v1/outcrop/status` on the API's ports (`http://YOUR-SERVER.local:8080`, `:8443` and the Ollama port `:11434`), with
+the app's own token as `Authorization: Bearer` or `x-api-key`. It tells an app what the server is doing, so a coding
+agent can show honest progress ("waiting: 1 request ahead of you", "reading the prompt: about 3,300 of 12,200 tokens")
+and need not start more conversations than the server can serve. The gateway answers it itself (`gateway/status.py`);
+`/health` lists `"features": ["status"]` on servers that have it.
+
+**Rules:**
+- Any valid token may ask, whatever its scopes. The token's ports and allowed addresses still apply (403). Without a
+  usable token it is a 401, also while the API is open and with the token-less Ollama option.
+- It is answered at once, also during a switch. Nothing goes in the request log, and it counts against none of the
+  token's limits: a token allowed one request at a time can ask about that request.
+- A token sees its own requests in detail, and everyone else's only as counts.
+- The engine's figures in it are at most a second old: the gateway asks the engine at most once a second, however many
+  apps ask it.
+
+**How often:** once a second while one of your requests is in flight. Not at all while you have none: `/health`, which
+needs no token, says whether the server is up.
+
+```ts
+interface Status {
+  server: { version: string; features: string[] } // features: ['status']
+  engine: {
+    state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
+    reason: string // why it is not ready, in words; '' when it is
+    since: number // unix seconds: when this state began (to within a second)
+    preset: string | null // the preset that runs (that ran last, while it is not ready)
+    model: string
+    context: number | null // the tokens one conversation can hold
+    images: boolean | null // it reads pictures
+    kind: 'strata' | 'llama.cpp' // llama.cpp for a dense preset
+  }
+  speed: {
+    reads_tok_s: number | null // prompt tokens read a second: the median of recent requests that read 1,000 or more
+    writes_tok_s: number | null // tokens written a second: the median of recent requests that wrote 50 or more
+  }
+  conversations: {
+    at_once: number // requests the engine works on at the same moment
+    kept_ready: number | null // conversations that can take turns without their prompts being read again
+    cache: { slots: number | null; parked: number | null; budget_mib: number | null } // the engine's own figures
+    recent: { yours: number; others: number; window_s: 300 } // conversations that asked for an answer lately
+  }
+  queue: { running: number; waiting: number } // everyone's requests the engine works on, and those waiting their turn
+  // every preset of the server: the model alias it answers to while it runs (as /v1/models lists it), its context,
+  // whether it runs now, whether it is the one started at boot, and how many requests it works on at once
+  presets: { name: string; model: string; context: number | null; running: boolean; default: boolean; at_once: number }[]
+  you: {
+    // this token's public ID, name and limits (never the token itself); networks: the addresses it may be used from
+    token: { id: string; name: string; scopes: string[]; expires_at: number | null; networks: string[];
+             rpm: number | null; concurrency: number | null }
+    requests: Request[] // yours in flight, the oldest first
+  }
+  web: { enabled: boolean } // this token may use the web tools (CONNECT-WEB.md) and Internet access is on
+}
+
+interface Request {
+  rid: string // the request's X-Request-Id
+  conversation: string | null // the prompt_cache_key it came with
+  phase: 'held' | 'queued' | 'reading' | 'thinking' | 'answering'
+  ahead: number // queued: how many requests wait before it in the queue; 0 in the other phases
+  started_at: number // unix seconds
+  held_ms: number // how long the gateway has held it during a switch or a start
+  reading_for_s: number | null // reading: for how long
+  prompt_tokens: number | null // reading: the prompt's size
+  prompt_read: number | null // reading: what the engine has read, null until it finishes its first chunk (8,192 tokens)
+  written: number // tokens written so far, thinking included
+}
+```
+
+- **Every field is always there**, `null` when it is not known: the engine does not answer, or does not report it.
+- **Phases.** `held`: the gateway holds it while a preset starts or the server switches. `queued`: it waits for the
+  engine. `reading`: the engine reads its prompt. `thinking` and `answering`: it writes. The gateway tells `queued` from
+  `reading` by order: the engine takes the oldest requests first, `at_once` at a time. A request without `stream`
+  shows `reading` until its answer comes, since its tokens arrive all at once. Requests that reach the engine some other
+  way (Strata's own page) are not counted.
+- **Conversations.** A request's `prompt_cache_key` (in OpenAI chat and Responses bodies) names its conversation when it
+  is 1 to 120 printable characters; without one, each app of a token counts as one conversation.
+- **kept_ready is a rule of thumb**, not the engine's own count. The engine keeps its cache slots plus the conversation in
+  use, but on a server with little RAM it keeps no parked conversations (measured with 32 GB), and it decides that from
+  figures an app cannot see. So: the cache's slots + 1 when the server has 48 GiB of RAM or more, else 1; llama.cpp keeps
+  `at_once`. Conversations beyond it have their whole prompt read again when their turn comes.
+- **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
+  now (OpenAI chat and Responses answers; the Anthropic and Ollama formats carry no timings). Short requests are left out
+  because a request that reuses a conversation reads a few dozen tokens, far more slowly per token.
+
+```json
+{
+  "server":  {"version": "0.1.0", "features": ["status"]},
+  "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
+              "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
+  "speed":   {"reads_tok_s": 198, "writes_tok_s": 44},
+  "conversations": {"at_once": 1, "kept_ready": 1,
+                    "cache": {"slots": 2, "parked": 1, "budget_mib": 4096},
+                    "recent": {"yours": 1, "others": 0, "window_s": 300}},
+  "queue":   {"running": 1, "waiting": 0},
+  "presets": [{"name": "speed", "model": "qwen3.8-flash-next:speed", "context": 262144, "running": true, "default": true,
+               "at_once": 1}],
+  "you": {"token": {"id": "Ab12Cd34", "name": "laptop", "scopes": ["inference"], "expires_at": null,
+                    "networks": ["192.168.1.0/24"], "rpm": null, "concurrency": null},
+          "requests": [{"rid": "req_9f2c41d07a1b", "conversation": "session-5af7", "phase": "reading", "ahead": 0,
+                        "started_at": 1794019001.4, "held_ms": 0, "reading_for_s": 16.5,
+                        "prompt_tokens": 12200, "prompt_read": null, "written": 0}]},
+  "web": {"enabled": false}
+}
+```
+
+```sh
+curl -s http://YOUR-SERVER.local:8080/v1/outcrop/status -H "Authorization: Bearer $TOKEN"
+```
 
 ## The dev stack
 
