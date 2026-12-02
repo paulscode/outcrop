@@ -242,7 +242,7 @@ interface Status {
     at_once: number // requests the engine works on at the same moment
     kept_ready: number | null // at most this many conversations can take turns without their prompts being read again
     cache: { slots: number | null; parked: number | null; budget_mib: number | null } // the engine's own figures
-    recent: { yours: number; others: number; window_s: 300 } // conversations that asked for an answer lately
+    recent: { yours: number; others: number; window_s: 300 } // conversations answered lately (see Conversations)
   }
   // the engine's own count of the requests it works on and of those waiting their turn: everyone's, also those that did
   // not come through the gateway; null when it does not report them
@@ -297,7 +297,10 @@ interface Request {
   what was measured, even for a full context, so this needs an engine far slower than measured. Pairing exactly would
   need the engine to keep the gateway's `X-Request-Id` as its request's id.
 - **Conversations.** A request's `prompt_cache_key` (in OpenAI chat and Responses bodies) names its conversation when it
-  is 1 to 120 printable characters; without one, each app of a token counts as one conversation.
+  is 1 to 120 printable characters; without one, each app of a token counts as one conversation. `recent` counts those
+  the engine started an answer for in the last five minutes (a request refused, or still waiting, does not count), at
+  most 32 for a token (or an address without one): a client that sends a new key with every request cannot crowd out
+  everyone else's.
 - **kept_ready is an upper bound, met with short conversations.** A long conversation takes more of the cache's budget
   (8.5 GB for 500K tokens), so fewer of them fit. The engine keeps its cache slots plus the conversation in use, but on
   a server with little RAM it keeps no parked conversations (measured with 32 GB), and it decides that from figures an

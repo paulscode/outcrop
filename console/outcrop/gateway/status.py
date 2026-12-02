@@ -68,27 +68,40 @@ class Speeds:
 
 
 class Recent:
-    """The conversations that asked for a generation in the last RECENT_S seconds: (who, which), where who is the token
-    (or, for a request without one, its address) and which is the request's prompt_cache_key, else its app (one
-    conversation per token and app).  At most MAX are kept; the oldest go first."""
-    MAX = 10_000
+    """The conversations the engine started an answer for in the last RECENT_S seconds: (who, which), where who is the
+    token (or, for a request without one, its address) and which is the request's prompt_cache_key, else its app (one
+    conversation per token and app).  The gateway notes one when the answer starts, so a request refused or never
+    answered is not a conversation.  At most PER_CALLER a caller, its oldest going first: a client that sends a new key
+    with every request cannot crowd out everyone else's.  At most MAX in all; the oldest go first."""
+    MAX, PER_CALLER = 10_000, 32
 
     def __init__(self):
         self.seen: collections.OrderedDict = collections.OrderedDict()     # (who, which) -> last asked, oldest first
+        self.by: dict = {}                                  # who -> its own, oldest first (an OrderedDict of which)
 
     def note(self, who, which, now: float) -> None:
         k = (who, which)
         self.seen.pop(k, None)
         self.seen[k] = now
+        own = self.by.setdefault(who, collections.OrderedDict())
+        own.pop(which, None)
+        own[which] = None
+        while len(own) > self.PER_CALLER:
+            self.seen.pop((who, own.popitem(last=False)[0]), None)
         self._trim(now)
 
     def _trim(self, now: float) -> None:
         while self.seen and (len(self.seen) > self.MAX or next(iter(self.seen.values())) <= now - RECENT_S):
-            self.seen.popitem(last=False)
+            (who, which), _ = self.seen.popitem(last=False)
+            own = self.by.get(who)
+            if own is not None:
+                own.pop(which, None)
+                if not own:
+                    del self.by[who]
 
     def counts(self, token_id: str, now: float) -> dict:
         self._trim(now)
-        yours = sum(1 for who, _ in self.seen if who == token_id)
+        yours = len(self.by.get(token_id, ()))
         return {"yours": yours, "others": len(self.seen) - yours, "window_s": RECENT_S}
 
 

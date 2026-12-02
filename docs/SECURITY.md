@@ -103,10 +103,10 @@ crowd out the token's requests. It has a limit of its own instead: five a second
 answers 429 with `Retry-After`. Asking counts as a use of the token, noted at most once a minute (its last use, address
 and app, as for any request), but leaves no row in the request log. A refused attempt is logged like any other. Any
 token learns from it how busy the server is: the engine's state and preset, the presets, the gateway's measured speeds,
-how many requests run and wait, and how many conversations asked in the last five minutes. It learns its own settings
-and limits, and its own requests in flight, in detail. Of everyone else's requests it learns only those counts: no
-token names or IDs, addresses, apps, request IDs, conversation keys or prompts. It never shows a token's secret or its
-hash.
+how many requests run and wait, and how many conversations were answered in the last five minutes. It learns its own
+settings and limits, and its own requests in flight, in detail. Of everyone else's requests it learns only those
+counts: no token names or IDs, addresses, apps, request IDs, conversation keys or prompts. It never shows a token's
+secret or its hash.
 
 ## What the gateway sends on
 

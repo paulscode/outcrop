@@ -85,6 +85,7 @@ class Flight:
     budget: int = 0             # its bytes in the gateway's body budget, given back with the body
     conversation: str | None = None     # the client's prompt_cache_key (bodies.cache_key), for the status endpoint
     held_since: float | None = None     # held now, since then
+    noted: bool = False                 # among the recent conversations (Gateway._note_conversation)
 
     def public(self) -> dict:
         s = self.parser.stats if self.parser else None
@@ -616,11 +617,6 @@ class Gateway:
                     if route.kind in ("chat", "responses"):         # OpenAI's field, in its chat and responses bodies
                         f.conversation = seen.cache_key
                     del seen
-                if route.kind in policy.GENERATING:
-                    # the conversations that asked lately, for the status endpoint: by the client's prompt_cache_key, else
-                    # one per token (an address without one) and app
-                    self.recent.note(f.token_id or ("address", ip), ("key", f.conversation) if f.conversation
-                                     else ("app", app), now)
                 if self._capturing(f):
                     f.capture_req = body[:4 << 20]
                     f.capture_resp = bytearray()
@@ -857,6 +853,8 @@ class Gateway:
                 if f.parser:
                     f.parser.feed(chunk)            # never raises: a parser problem stops parsing, not the answer
                     self._progress(f)
+                    if not f.noted and resp.status_code < 400 and status.answered(f):
+                        self._note_conversation(f)
                 if f.capture_resp is not None and len(f.capture_resp) < (4 << 20):
                     f.capture_resp += chunk[: (4 << 20) - len(f.capture_resp)]
                 await self._send(send, {"type": "http.response.body", "body": chunk, "more_body": True})
@@ -872,6 +870,13 @@ class Gateway:
                 await self._send(send, {"type": "http.response.body", "body": b"", "more_body": False})
         finally:
             await resp.aclose()
+
+    def _note_conversation(self, f: Flight) -> None:
+        """A generation's conversation among the recent ones (status.Recent), once the engine has started answering it, at
+        that moment: by the client's prompt_cache_key, else one per token (an address without one) and app."""
+        f.noted = True
+        self.recent.note(f.token_id or ("address", f.client_ip), ("key", f.conversation) if f.conversation
+                         else ("app", f.app), time.time())
 
     def _progress(self, f: Flight) -> None:
         s = f.parser.stats

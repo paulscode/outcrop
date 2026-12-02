@@ -705,6 +705,39 @@ def test_recent_conversations_yours_and_others(stack):
     assert ask(stack, other)["conversations"]["recent"] == {"yours": 1, "others": 4, "window_s": 300}
 
 
+def test_a_conversation_counts_once_the_engine_answers_it(stack):
+    """Not when it is asked: a request the engine refuses never counts, nor one still waiting, and the one answered counts
+    from when its answer started (the reviews' demonstration: five refused requests counted as five conversations)."""
+    me, other = stack.token("me"), stack.token("other")
+    for i in range(5):
+        stack.fake.set(fail_next=400)
+        r = httpx.post(stack.url + "/v1/chat/completions", json=chat(prompt_cache_key=f"bad{i}"), headers=auth(other))
+        assert r.status_code == 400
+    hold = stack.control("POST", "/hold", {"reason": "a moment", "max_s": 30})
+    th = background(stack, other, chat(stream=True, prompt_cache_key="good"))
+    until(stack, other, lambda s: [r["phase"] for r in mine(s)] == ["held"])
+    assert ask(stack, me)["conversations"]["recent"] == {"yours": 0, "others": 0, "window_s": 300}
+    released = time.time()
+    stack.control("POST", "/release", {"hold_id": hold["hold_id"]})
+    th.join(20)
+    assert th.out["status"] == 200
+    assert ask(stack, me)["conversations"]["recent"] == {"yours": 0, "others": 1, "window_s": 300}
+    assert list(stack.gw.recent.seen.values())[0] > released
+
+
+def test_one_token_cannot_crowd_out_the_others_recent_conversations(stack):
+    """A token that sends a new prompt_cache_key with every request keeps its last 32 conversations, and everyone else's
+    stay (the reviews' demonstration: one token's flood took the others' to none)."""
+    victim, flood = stack.token("victim"), stack.token("flood")
+    for key in ("v-main", "v-sub"):
+        httpx.post(stack.url + "/v1/chat/completions", json=chat(prompt_cache_key=key), headers=auth(victim))
+    for i in range(40):
+        httpx.post(stack.url + "/v1/chat/completions", json=chat(prompt_cache_key=f"f{i}", max_tokens=1),
+                   headers=auth(flood))
+    assert ask(stack, victim)["conversations"]["recent"] == {"yours": 2, "others": 32, "window_s": 300}
+    assert ask(stack, flood)["conversations"]["recent"] == {"yours": 32, "others": 2, "window_s": 300}
+
+
 def test_kept_ready_follows_the_memory_and_the_cache(stack):
     t = stack.token()
     stack.fake.set(cache=True)                  # its own (empty) cache, not the recording's three parked conversations
@@ -764,7 +797,9 @@ def test_another_tokens_request_shows_only_as_counts(tmp_path):
                                        messages=[{"role": "user", "content": "the zebra secret prompt"}]),
                         url=f"http://127.0.0.1:{s.proxied_port}", **{"X-Forwarded-For": "192.0.2.77",
                                                                        "User-Agent": "ZebraApp/7.7"})
-        st = until(s, me, lambda x: x["queue"] == {"running": 1, "waiting": 0} and th.out.get("rid"))
+        # its conversation counts once its answer has started
+        st = until(s, me, lambda x: x["queue"] == {"running": 1, "waiting": 0} and th.out.get("rid")
+                   and x["conversations"]["recent"]["others"] == 1)
         assert st["you"]["requests"] == [] and st["conversations"]["recent"] == {"yours": 0, "others": 1, "window_s": 300}
         text = httpx.get(s.url + PATH, headers=auth(me)).text
         other_id = tokens.find(s.con, "zebra-owner")["id"]
@@ -1044,9 +1079,21 @@ def test_recent_forgets_after_five_minutes_and_is_bounded():
     r.note("t2", ("app", "curl"), 1100.0)
     assert r.counts("t1", 1200.0) == {"yours": 1, "others": 1, "window_s": 300}
     assert r.counts("t1", 1401.0) == {"yours": 0, "others": 0, "window_s": 300}
-    for i in range(status.Recent.MAX + 50):
-        r.note("t3", ("key", str(i)), 2000.0)
-    assert len(r.seen) == status.Recent.MAX
+    assert r.by == {}                                           # nothing left of the callers either
+    for i in range(status.Recent.MAX + 50):                    # many callers (addresses without a token), one each
+        r.note(("address", f"2001:db8::{i:x}"), ("app", "curl"), 2000.0)
+    assert len(r.seen) == status.Recent.MAX == len(r.by)
+
+
+def test_recent_keeps_at_most_32_a_caller():
+    r = status.Recent()
+    r.note("t1", ("key", "mine"), 1000.0)
+    for i in range(1000):
+        r.note("t2", ("key", str(i)), 1001.0 + i / 1000)
+    assert r.counts("t1", 1002.0) == {"yours": 1, "others": 32, "window_s": 300}
+    assert list(r.by["t2"]) == [("key", str(i)) for i in range(968, 1000)]        # its last 32
+    r.note("t2", ("key", "968"), 1003.0)                       # asked again: the newest of its own, none dropped
+    assert r.counts("t2", 1003.0)["yours"] == 32 and list(r.by["t2"])[-1] == ("key", "968")
 
 
 def test_a_missing_presets_file_is_an_empty_list(tmp_path):
