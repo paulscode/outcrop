@@ -22,8 +22,8 @@ from datetime import datetime
 import httpx
 
 from ..common import apps, config, db, policy, tokens
-from ..common.policy import INFERENCE, OLLAMA, OPENAI, PUBLIC, TELEMETRY
-from . import bodies, streams
+from ..common.policy import INFERENCE, OLLAMA, OPENAI, PUBLIC, SELF, TELEMETRY
+from . import bodies, status, streams
 from .state import DenyLog, Hold, Hub, Limits, Recorder, Settings, Store, json_dumps
 
 log = logging.getLogger("outcrop.gateway")
@@ -39,6 +39,7 @@ BODY_TOTAL_S = 300.0        # the longest a whole request body may take to arriv
 SMALL_BODY = 1 << 20        # the body limit for routes that do not take a conversation (admin, Ollama's /api/show, MCP)
 INLINE_PARSE = 1 << 20      # bodies up to this size are read on the event loop; larger ones on a thread, one at a time
 BIG_BODY_KINDS = policy.GENERATING | {"count", "images"}
+STATUS_FETCH_S = 2.0        # the status endpoint's reading of the engine's /metrics and /v1/telemetry gives up after this
 
 
 class ClientGone(Exception):
@@ -81,6 +82,8 @@ class Flight:
     retry_ok: bool = False      # a refused connection to Strata may wait in the hold and try once more
     body: bytes | None = None   # the request body, until Strata (or the bridge) has it
     budget: int = 0             # its bytes in the gateway's body budget, given back with the body
+    conversation: str | None = None     # the client's prompt_cache_key (bodies.cache_key), for the status endpoint
+    held_since: float | None = None     # held now, since then
 
     def public(self) -> dict:
         s = self.parser.stats if self.parser else None
@@ -178,6 +181,15 @@ class Gateway:
         self._parse_lock = asyncio.Semaphore(1)     # large bodies are parsed one at a time (memory)
         self._lan: list[str] | None = None          # this machine's LAN addresses, read once at start
         self._probe_fails = 0
+        # the status endpoint (gateway/status.py): the engine's state and since when, the engine's /metrics and
+        # /v1/telemetry as last read (at most once a second), and what is kept between requests
+        self._state = ("", self.started_at)
+        self._view: tuple = (None, None)
+        self._view_at = float("-inf")
+        self._view_lock = asyncio.Lock()
+        self.speeds = status.Speeds()
+        self.recent = status.Recent()
+        self.presets = status.Presets()
 
     # ---------------------------------------------------------------------------------------------------------- startup
     async def start(self) -> None:
@@ -328,6 +340,7 @@ class Gateway:
             self.hub.publish("strata", up=up, loaded=loaded, preset=self.preset)
         if self.hold.update():
             self._publish_hold()
+        self._engine_state()                    # notes when the state changed, for the status endpoint's `since`
 
     async def _learn_preset(self) -> None:
         try:
@@ -375,13 +388,17 @@ class Gateway:
                     this = (403, f"token {t.name!r} is not allowed on port {port}", "listener", t)
                 elif not t.allows_ip(ip):
                     this = (403, f"token {t.name!r} is not allowed from {ip}", "network", t)
+                elif route.cls == SELF:
+                    # any valid token may ask about itself, whatever its scopes, and asking counts against none of its
+                    # limits: a token allowed one request at a time must be able to ask about that request
+                    return policy.Decision(True, "token", reason="token", token=t)
                 elif not t.allows_scope(route.cls):
                     this = (403, f"token {t.name!r} does not have the {route.cls} scope", "scope", t)
                 else:
                     lim = self.limits.check(t, now)         # reserves a concurrency slot: handle() gives it back
                     if lim:
                         return policy.Decision(False, "denied", 429, lim[0], "limit", t, lim[1])
-                    return policy.Decision(True, "token", reason="token", token=t)
+                    return policy.Decision(True, "token", reason="token", token=t, reserved=True)
             elif lk.status == "unknown":
                 this = (401, "unknown API key", f"unknown key {policy.unknown_hint(cand)}", None)
             elif lk.status == "revoked":
@@ -509,11 +526,14 @@ class Gateway:
             if decision.retry_after:
                 extra.append((b"retry-after", str(int(decision.retry_after + 0.999)).encode()))
             return await self._error(send, route.dialect, decision.status, decision.message, rid, h, extra)
-        reserved = decision.token.id if decision.mode == "token" and decision.token is not None else None
+        # only a slot decide() took is given back (the status endpoint takes none)
+        reserved = decision.token.id if decision.reserved and decision.token is not None else None
         held_bytes = 0
         try:
             if route.kind == "health":
                 return await self._health(send, listener, ip, rid, h)
+            if route.kind == "status":
+                return await self._status(send, rid, h, decision.token)
             if route.kind == "home":
                 return await self._home(send, h, local_ip, rid)
 
@@ -586,7 +606,14 @@ class Gateway:
                     body = seen.body
                     f.bytes_in = len(body)
                     f.model, f.stream = seen.model, seen.stream
+                    if route.kind in ("chat", "responses"):         # OpenAI's field, in its chat and responses bodies
+                        f.conversation = seen.cache_key
                     del seen
+                if route.kind in policy.GENERATING:
+                    # the conversations that asked lately, for the status endpoint: by the client's prompt_cache_key, else
+                    # one per token (an address without one) and app
+                    self.recent.note(f.token_id or ("address", ip), ("key", f.conversation) if f.conversation
+                                     else ("app", app), now)
                 if self._capturing(f):
                     f.capture_req = body[:4 << 20]
                     f.capture_resp = bytearray()
@@ -697,7 +724,7 @@ class Gateway:
         f.phase = "held"
         self.held += 1
         self.hub.publish("request.held", rid=f.rid, reason=self.hold.reason())
-        t0 = time.time()
+        t0 = f.held_since = time.time()
         gone = asyncio.create_task(self._wait_disconnect(receive))
         ok = asyncio.create_task(self.hold.wait(self.net.hold_max_s))
         cancel = asyncio.create_task(f.cancel.wait())
@@ -709,6 +736,7 @@ class Gateway:
                 if not t.done():
                     t.cancel()
         f.held_ms = round(f.held_ms + (time.time() - t0) * 1000, 1)
+        f.held_since = None
         if gone in done:
             f.outcome = "client_gone"
             return False
@@ -892,6 +920,8 @@ class Gateway:
                        drafts_accepted=s.drafts_accepted, finish=s.finish)
             if s.error and not f.error:
                 rec["error"] = s.error[:300]
+            if f.outcome == "ok":
+                self.speeds.add(self.preset, s, end)
         want = (f.route.kind in policy.GENERATING and f.forwarded_at is not None and (f.status or 0) < 400
                 and f.route.target in (policy.T_STRATA, policy.T_BRIDGE))
         pub = {k: v for k, v in rec.items() if not k.startswith("_")}
@@ -999,21 +1029,99 @@ class Gateway:
         w = self.settings.open
         return w is not None and w.covers(listener, ip, time.time())
 
+    def _engine_status(self) -> str:
+        """/health's status: ok, loading, switching or unavailable.  The status endpoint's engine.state is the same (ready
+        for ok), so the two never disagree."""
+        if not self.hold.strata_up:
+            return "unavailable"
+        if not self.hold.ready.is_set():
+            return "switching" if self.hold.active() else "loading"
+        return "ok"
+
+    def _engine_state(self) -> tuple[str, float]:
+        """The engine's status and since when: noted at every probe (each second) and every status answer."""
+        s = self._engine_status()
+        if s != self._state[0]:
+            self._state = (s, time.time())
+        return self._state
+
     async def _health(self, send, listener: str, ip: str, rid: str, h: dict):
         hl = self.health or {}
         w = self.settings.open
         is_open = self.open_for(listener, ip)
-        body = {"status": "ok" if self.hold.strata_up else "unavailable", "service": "strata",
+        body = {"status": self._engine_status(), "service": "strata",
                 "model": hl.get("model", self.net.model_id), "max_context": hl.get("max_context"),
                 "images": hl.get("images", False), "image_generation": hl.get("image_generation", False),
                 "loaded": bool(self.hold.loaded and self.hold.ready.is_set()), "api_key": not is_open,
                 "auth": "open" if w is not None and time.time() < w.until else "enforced",
                 "open_until": datetime.fromtimestamp(w.until).astimezone().isoformat(timespec="seconds")
                 if w is not None and time.time() < w.until else None,
-                "gateway": config.VERSION}
-        if not self.hold.ready.is_set() and self.hold.strata_up:
-            body["status"] = "switching" if self.hold.active() else "loading"
+                "gateway": config.VERSION, "features": list(status.FEATURES)}
         await self._plain(send, 200, json_dumps(body), rid, self._cors_headers(h))
+
+    # ------------------------------------------------------------------------------------------------- the status
+    async def _engine_json(self, path: str) -> dict | None:
+        try:
+            r = await self.client.get(self.strata_url + path, headers=self._up_auth(), timeout=STATUS_FETCH_S)
+            d = r.json() if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None
+        return d if isinstance(d, dict) else None
+
+    async def _engine_view(self) -> tuple:
+        """The engine's /metrics and /v1/telemetry for the status endpoint, read with the gateway's own key at most once a
+        second whatever the number of callers (the others get the last reading), with a short timeout; (None, None) when
+        the engine is down or does not answer."""
+        async with self._view_lock:
+            if time.monotonic() - self._view_at >= 1.0:
+                self._view_at = time.monotonic()        # from the start: a slow answer does not bring the next one closer
+                if self.hold.strata_up:
+                    self._view = tuple(await asyncio.gather(self._engine_json("/metrics"),
+                                                            self._engine_json("/v1/telemetry")))
+                else:
+                    self._view = (None, None)
+            return self._view
+
+    async def _status(self, send, rid: str, h: dict, tok) -> None:
+        """GET /v1/outcrop/status (gateway/status.py, docs/CHAT-API.md): the server's state, its queue and capacity, and
+        this token's own requests.  Everyone else's requests only as counts."""
+        met, tel = await self._engine_view()
+        now = time.time()
+        hl = self.health or {}
+        state, since = self._engine_state()
+        kind = status.engine_kind(hl, met)
+        slots = status.at_once(met, tel)
+        flights = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
+        where, queue = status.place(flights, slots, status.engine_reading(met, tel, slots, now))
+        presets, default = self.presets.get()
+        running = self.preset if self.hold.strata_up and self.hold.loaded else None
+        mine = sorted((f for f in flights if f.token_id == tok.id), key=lambda f: f.started_at)
+        body = {
+            "server": {"version": config.VERSION, "features": list(status.FEATURES)},
+            "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
+                       "preset": self.preset, "model": hl.get("model", self.net.model_id),
+                       "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind},
+            "speed": self.speeds.figures(self.preset, now),
+            "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met),
+                              "cache": status.cache_figures(met), "recent": self.recent.counts(tok.id, now)},
+            "queue": queue,
+            "presets": [{"name": p["name"], "model": p["model"], "context": p["context"], "running": p["name"] == running,
+                         "default": p["name"] == default, "at_once": p["at_once"]} for p in presets],
+            "you": {"token": {"id": tok.id, "name": tok.name, "scopes": sorted(tok.scopes), "expires_at": tok.expires_at,
+                              "networks": [str(n) for n in tok.networks], "rpm": tok.rpm, "concurrency": tok.concurrency},
+                    "requests": [self._my_request(f, where.get(f.rid) or {}, now) for f in mine]},
+            "web": {"enabled": bool(tok.allows_scope(policy.WEB) and self.settings.web_allowed)},
+        }
+        await self._plain(send, 200, json_dumps(body), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
+
+    @staticmethod
+    def _my_request(f: Flight, where: dict, now: float) -> dict:
+        held = f.held_ms + ((now - f.held_since) * 1000 if f.held_since else 0)
+        s = f.parser.stats if f.parser else None
+        return {"rid": f.rid, "conversation": f.conversation, "phase": where.get("phase", "queued"),
+                "ahead": where.get("ahead", 0), "started_at": f.started_at, "held_ms": round(held),
+                "reading_for_s": where.get("reading_for_s"), "prompt_tokens": where.get("prompt_tokens"),
+                "prompt_read": where.get("prompt_read"), "written": s.tokens_so_far if s else 0}
 
     # ------------------------------------------------------------------------------------------------------- control
     def state(self) -> dict:

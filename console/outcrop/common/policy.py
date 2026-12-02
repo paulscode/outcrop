@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 PUBLIC, INFERENCE, TELEMETRY, ADMIN, WEB = "public", "inference", "telemetry", "admin", "web"
+# a token asking about itself and the server (GET /v1/outcrop/status): any valid token, whatever its scopes; never
+# without one, not even in open mode or with the token-less Ollama option
+SELF = "self"
 OPENAI, OLLAMA = "openai", "ollama"
 
 # dialects, for the error format
@@ -40,6 +43,7 @@ _OPENAI_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "": [(_GET, R(PUBLIC, D_PLAIN, T_LOCAL, "home"))],
     "/health": [(_GET, R(PUBLIC, D_OPENAI, T_LOCAL, "health"))],
     "/api/health": [(_GET, R(PUBLIC, D_OPENAI, T_LOCAL, "health"))],
+    "/v1/outcrop/status": [(_GET, R(SELF, D_OPENAI, T_LOCAL, "status"))],      # gateway/status.py
     "/v1/chat/completions": [(_POST, R(INFERENCE, D_OPENAI, T_STRATA, "chat", True))],
     "/v1/messages": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "messages", True))],
     "/v1/messages/count_tokens": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "count", True))],
@@ -82,6 +86,7 @@ _OPENAI_PREFIX: list[tuple[str, frozenset, Route]] = [
 _OLLAMA_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "": [(_GET, R(PUBLIC, D_PLAIN, T_BRIDGE))],                       # "Ollama is running"
     "/health": [(_GET, R(PUBLIC, D_OLLAMA, T_LOCAL, "health"))],
+    "/v1/outcrop/status": [(_GET, R(SELF, D_OPENAI, T_LOCAL, "status"))],
     "/api/version": [(_GET, R(INFERENCE, D_OLLAMA, T_BRIDGE, "ollama-meta"))],
     "/api/tags": [(_GET, R(INFERENCE, D_OLLAMA, T_BRIDGE, "ollama-meta", True))],
     "/api/ps": [(_GET, R(INFERENCE, D_OLLAMA, T_BRIDGE, "ollama-meta", True))],
@@ -310,6 +315,7 @@ class Decision:
     reason: str = ""                # for the log: why it was allowed or refused
     token: object | None = None     # tokens.Token
     retry_after: float | None = None
+    reserved: bool = False          # a concurrency slot was taken for it (Limits.check): the gateway gives it back
 
 
 def unknown_hint(presented: str | None) -> str:

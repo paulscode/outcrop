@@ -1,11 +1,12 @@
 import pytest
 
 from outcrop.common import policy
-from outcrop.common.policy import ADMIN, INFERENCE, PUBLIC, TELEMETRY
+from outcrop.common.policy import ADMIN, INFERENCE, PUBLIC, SELF, TELEMETRY
 
 
 @pytest.mark.parametrize("method,path,cls", [
     ("GET", "/", PUBLIC), ("GET", "/web/app.js", PUBLIC), ("GET", "/health", PUBLIC), ("OPTIONS", "/v1/x", PUBLIC),
+    ("GET", "/v1/outcrop/status", SELF), ("GET", "/v1/outcrop/status/", SELF), ("HEAD", "/v1/outcrop/status", SELF),
     ("POST", "/v1/chat/completions", INFERENCE), ("POST", "/v1/chat/completions/", INFERENCE),
     ("POST", "/v1/messages", INFERENCE), ("POST", "/v1/messages/count_tokens", INFERENCE),
     ("POST", "/v1/responses", INFERENCE), ("GET", "/v1/responses/resp_1", INFERENCE), ("GET", "/v1/models", INFERENCE),
@@ -22,7 +23,8 @@ def test_openai_routes(method, path, cls):
 @pytest.mark.parametrize("method,path", [
     ("GET", "/v1/chat/completions"), ("POST", "/v1/models"), ("GET", "/nope"), ("GET", "/v1/chat%2Fcompletions"),
     ("POST", "/v1/completions"), ("GET", "/web/../status"), ("GET", "//status"), ("GET", "/api/tags"),
-    ("GET", "/web/%2e%2e/x"), ("DELETE", "/v1/models"), ("PUT", "/settings"),
+    ("GET", "/web/%2e%2e/x"), ("DELETE", "/v1/models"), ("PUT", "/settings"), ("POST", "/v1/outcrop/status"),
+    ("GET", "/v1/outcrop/status/x"), ("GET", "/v1/outcrop"),
 ])
 def test_openai_denied(method, path):
     assert policy.classify("openai", method, path) is None
@@ -33,6 +35,8 @@ def test_ollama_routes():
     assert policy.classify("ollama", "GET", "/api/tags").cls == INFERENCE
     assert policy.classify("ollama", "GET", "/").cls == PUBLIC
     assert policy.classify("ollama", "POST", "/v1/chat/completions").target == policy.T_STRATA
+    assert policy.classify("ollama", "GET", "/v1/outcrop/status").cls == SELF
+    assert policy.classify("ollama", "GET", "/v1/outcrop/status").target == policy.T_LOCAL
     assert policy.classify("ollama", "GET", "/metrics") is None
     assert policy.classify("ollama", "POST", "/api/pull") is None
     assert policy.classify("ollama", "POST", "/unload") is None

@@ -4,7 +4,8 @@
 - Images must be data: URLs (or Ollama's base64, or Anthropic's base64 source): Strata reads a local file path given as
   an image and downloads an http(s) image URL itself, from a process that is not sandboxed, so an API token could read
   pictures on this computer or reach this machine's loopback services and the LAN.
-- `model` and `stream` are noted for the request log.
+- `model` and `stream` are noted for the request log, and `prompt_cache_key` (the conversation a request belongs to) for
+  the status endpoint (gateway/status.py).
 
 The body is parsed exactly as Strata parses it (`json.loads` on the bytes, which also accepts a UTF-8 BOM and UTF-16/32),
 so the two always agree on what it says.  A body Python cannot parse is passed on unchanged: Strata refuses it the same
@@ -58,6 +59,7 @@ class Seen:
     stream: bool | None = None
     removed_mcp: bool = False
     parsed: bool = False
+    cache_key: str | None = None    # prompt_cache_key, when it is short printable text (cache_key below)
 
 
 def _image_sources(part: dict) -> list:
@@ -153,5 +155,12 @@ def inspect(body: bytes, ollama: bool, generating_ollama: bool) -> Seen:
     seen.model = str(m)[:120] if m is not None else None
     s = req.get("stream")
     seen.stream = bool(s) if s is not None else generating_ollama
+    seen.cache_key = cache_key(req.get("prompt_cache_key"))
     del req
     return seen
+
+
+def cache_key(v) -> str | None:
+    """A prompt_cache_key, which names a request's conversation, when it is usable: text from the client, so only a
+    string of 1 to 120 printable characters (no control, format or line-breaking characters), else nothing."""
+    return v if isinstance(v, str) and 0 < len(v) <= 120 and v.isprintable() else None
