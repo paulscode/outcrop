@@ -315,12 +315,27 @@ def pairs(forwarded: list, tel: dict | None) -> dict:
     return out
 
 
-def where(f, r: dict | None = None, work: list = (), live: dict | None = None, now: float = 0.0) -> dict:
+class Reading:
+    """One reading of the engine (/metrics, /v1/telemetry), with what the status works out from it once, not at every
+    answer: the gateway's requests paired with the engine's (pairs, for the requests in flight when it was taken), and
+    each waiting request's place in the engine's queue."""
+
+    def __init__(self, met: dict | None = None, tel: dict | None = None, flights=()):
+        self.met, self.tel = met, tel
+        self.live = (met or {}).get("live") or {}
+        work = engine_list(tel)
+        self.pairs = pairs(list(flights), tel)
+        waiting = sorted((r for r in work if r.get("state") == "queued"), key=lambda r: _num(r.get("queued_at")) or 0.0)
+        self.ahead = {id(r): i for i, r in enumerate(waiting)}      # how many of the waiting ones were queued before it
+        self.at_work = sum(1 for r in work if r.get("state") == "admitted")
+
+
+def where(f, reading: Reading | None = None, now: float = 0.0) -> dict:
     """Where one of the caller's requests is, as far as it is known: {phase, ahead, prompt_tokens, prompt_read,
     reading_for_s, written}.  The gateway itself knows a request it holds during a switch or a start, and the tokens of
     the answer it passes on.  In between the engine has it, waiting its turn or reading the prompt, and only the engine's
-    figures say which and how far: they are used when the request is paired with one of the engine's (pairs; r, among
-    `work`, the engine's list).  Without a pair it is "waiting", and nothing of another request is put on it."""
+    figures say which and how far: they are used when the request is paired with one of the engine's (pairs, in the
+    reading).  Without a pair it is "waiting", and nothing of another request is put on it."""
     out = {"phase": "waiting", "ahead": None, "prompt_tokens": None, "prompt_read": None, "reading_for_s": None,
            "written": 0}
     if f.phase == "held":
@@ -329,19 +344,18 @@ def where(f, r: dict | None = None, work: list = (), live: dict | None = None, n
         # its answer is under way, which the gateway sees for itself; nothing of the engine's is put on it any more (its
         # own request may have left the engine's list, and the pairing would be with another)
         return {**out, "phase": f.phase if f.phase == "thinking" else "answering", "ahead": 0}
+    r = reading.pairs.get(f.rid) if reading is not None else None
     if r is None or r.get("state") not in ("queued", "admitted"):
         return out
     out["prompt_tokens"] = _int(r.get("prompt_tokens"))
     if r["state"] == "queued":                  # its place in the engine's own queue: the waiting ones queued before it
-        q = _num(r.get("queued_at")) or 0.0
-        ahead = sum(1 for x in work if x.get("state") == "queued" and (_num(x.get("queued_at")) or 0.0) < q)
-        return {**out, "phase": "queued", "ahead": ahead}
+        return {**out, "phase": "queued", "ahead": reading.ahead.get(id(r))}
     # at work: reading the prompt, or writing an answer the gateway does not see yet (one not streamed).  The real engine
     # says what it has read only in /metrics live, of the request it works on: this one's when it is the only one at work
     # and the prompt's size is the same
     read, written, thinking = _int(r.get("prompt_read")), _int(r.get("generated")) or 0, False
-    live = live or {}
-    alone = sum(1 for x in work if x.get("state") == "admitted") == 1
+    live = reading.live
+    alone = reading.at_work == 1
     if alone and out["prompt_tokens"] is not None and _int(live.get("prompt_tokens")) == out["prompt_tokens"]:
         if live.get("state") == "reading" and read is None:
             read = _int(live.get("prompt_read"))

@@ -837,6 +837,13 @@ def tel(*reqs, sampled=100.0, omitted=0) -> dict:
     return {"sampled_at": sampled, "work": {"requests": list(reqs), "requests_omitted": omitted}}
 
 
+def seen(f, r, *work, live=None) -> status.Reading:
+    """A reading of the engine listing `work`, in which request f is paired with r."""
+    reading = status.Reading({"live": live or {}}, tel(*work))
+    reading.pairs = {} if r is None else {f.rid: r}
+    return reading
+
+
 def test_where_without_a_pair_says_only_what_the_gateway_knows():
     def phase(f):
         w = status.where(f)
@@ -872,7 +879,7 @@ def test_a_request_whose_answer_has_started_is_never_paired():
               fl("g", "answering", 10.0, parser=streamed(12.0)),                 # streamed: its first token came
               fl("g", "waiting", 10.0, first_byte=24.0)):                        # whole: its bytes are coming
         assert status.pairs([f], tel(x, sampled=30.0)) == {}
-        w = status.where(f, x, [x], {"state": "reading", "prompt_tokens": 4321, "prompt_read": 4096}, 30.0)
+        w = status.where(f, seen(f, x, x, live={"state": "reading", "prompt_tokens": 4321, "prompt_read": 4096}), 30.0)
         assert w["phase"] == "answering" and unknowns(w) == {**UNKNOWN, "ahead": 0}
     assert status.pairs([fl("g", "waiting", 10.0, parser=streamed())], tel(x, sampled=30.0)) == {"g": x}   # no token yet
 
@@ -905,36 +912,57 @@ def test_the_window_grows_with_the_body():
 
 
 def test_pairing_stays_cheap_with_many_requests():
-    """Every answer pairs all requests in flight: 300 of them (a hold released at once) must not hold the gateway up."""
-    flights = [fl(str(i), fwd=10.0 + 2 * i) for i in range(300)]
-    reqs = [er(10.001 + 2 * i) for i in range(300)]
-    t0 = time.monotonic()
-    got = status.pairs(flights, tel(*reqs, sampled=10_000.0))
-    assert len(got) == 300 and time.monotonic() - t0 < 1.0
+    """Each reading pairs all requests in flight: 500 of them must not hold the gateway up, whether passed on far apart
+    (each paired) or within a quarter of a second (a hold released at once: none paired)."""
+    for gap, want in ((2.0, 500), (0.0005, 0)):
+        flights = [fl(str(i), fwd=10.0 + gap * i) for i in range(500)]
+        reqs = [er(10.001 + gap * i) for i in range(500)]
+        t0 = time.monotonic()
+        got = status.pairs(flights, tel(*reqs, sampled=10_000.0))
+        assert len(got) == want and time.monotonic() - t0 < 1.0
+        reading = status.Reading(None, tel(*reqs, sampled=10_000.0), flights)
+        t0 = time.monotonic()
+        for f in flights:                                    # one token with all of them in flight
+            status.where(f, reading, 10_000.0)
+        assert time.monotonic() - t0 < 0.2
+
+
+def test_the_pairing_is_worked_out_once_per_reading(stack, monkeypatch):
+    """Not at every answer: callers asking within a second share the reading and what was worked out from it."""
+    calls = []
+    real = status.pairs
+    monkeypatch.setattr(status, "pairs", lambda *a: calls.append(1) or real(*a))
+    ts = [stack.token(f"c{i}") for i in range(4)]
+    for t in ts:
+        ask(stack, t)
+    assert len(calls) == 1
 
 
 def test_where_with_a_pair_takes_the_engines_figures():
     f = fl(fwd=10.0)
     busy, before, mine_ = er(8.0, "admitted", admitted_at=8.0), er(9.0), er(10.0)
-    w = status.where(f, mine_, [busy, before, mine_], None, 20.0)
+    w = status.where(f, seen(f, mine_, busy, before, mine_), 20.0)
     assert (w["phase"], w["ahead"], w["prompt_tokens"], w["prompt_read"], w["reading_for_s"]) == ("queued", 1, 100, None,
                                                                                                    None)
     reading = er(10.0, "admitted", admitted_at=12.0)
     live = {"state": "reading", "prompt_tokens": 100, "prompt_read": 8192}
-    w = status.where(f, reading, [reading], live, 20.0)
+    w = status.where(f, seen(f, reading, reading, live=live), 20.0)
     assert (w["phase"], w["ahead"], w["prompt_read"], w["reading_for_s"]) == ("reading", 0, 8192, 8.0)
     # the live view is another request's when its size differs, or when two are at work
-    assert status.where(f, reading, [reading], {**live, "prompt_tokens": 99}, 20.0)["prompt_read"] is None
-    assert status.where(f, reading, [reading, busy], live, 20.0)["prompt_read"] is None
-    assert status.where(f, er(10.0, "admitted", prompt_read=4096), [busy], None, 20.0)["prompt_read"] == 4096
+    assert status.where(f, seen(f, reading, reading, live={**live, "prompt_tokens": 99}), 20.0)["prompt_read"] is None
+    assert status.where(f, seen(f, reading, reading, busy, live=live), 20.0)["prompt_read"] is None
+    filled = er(10.0, "admitted", prompt_read=4096)                 # an engine that says it per request
+    assert status.where(f, seen(f, filled, busy, filled), 20.0)["prompt_read"] == 4096
     # an answer not streamed is being written, though the gateway sees no token
     gen = {"state": "generating", "phase": "thinking", "prompt_tokens": 100, "generated": 7}
-    w = status.where(f, reading, [reading], gen, 20.0)
+    w = status.where(f, seen(f, reading, reading, live=gen), 20.0)
     assert (w["phase"], w["written"], w["prompt_read"]) == ("thinking", 7, None)
-    assert status.where(f, {**reading, "generated": 3}, [reading], None, 20.0)["phase"] == "answering"
+    writing = {**reading, "generated": 3}
+    assert status.where(f, seen(f, writing, writing), 20.0)["phase"] == "answering"
     # the gateway's own knowledge comes first; a state the gateway does not know leaves it waiting
-    assert status.where(fl(phase="answering", fwd=10.0), reading, [reading], live, 20.0)["phase"] == "answering"
-    assert status.where(f, er(10.0, "finishing"), [], None, 20.0)["phase"] == "waiting"
+    answering = fl(phase="answering", fwd=10.0)
+    assert status.where(answering, seen(answering, reading, reading, live=live), 20.0)["phase"] == "answering"
+    assert status.where(f, seen(f, er(10.0, "finishing")), 20.0)["phase"] == "waiting"
 
 
 def test_the_queue_is_the_engines_own_count():

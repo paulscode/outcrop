@@ -185,7 +185,7 @@ class Gateway:
         # the status endpoint (gateway/status.py): the engine's state and since when, the engine's /metrics and
         # /v1/telemetry as last read (at most once a second), and what is kept between requests
         self._state = ("", self.started_at)
-        self._view: tuple = (None, None)
+        self._view = status.Reading()
         self._view_at = float("-inf")                   # when the last reading finished (monotonic)
         self._view_task: asyncio.Task | None = None     # the reading under way, shared by every caller
         self.speeds = status.Speeds()
@@ -1075,11 +1075,11 @@ class Gateway:
             return None
         return d if isinstance(d, dict) else None
 
-    async def _engine_view(self) -> tuple:
+    async def _engine_view(self) -> status.Reading:
         """The engine's /metrics and /v1/telemetry for the status endpoint, read with the gateway's own key.  One reading
         at a time, shared by every caller that asks while it runs, and fresh for a second after it finished: so the engine
         is read at most once a second whatever the number of callers.  No caller waits more than STATUS_FETCH_S: past
-        that it gets the last reading, or (None, None)."""
+        that it gets the last reading, or an empty one."""
         if time.monotonic() - self._view_at < 1.0:
             return self._view
         if self._view_task is None:
@@ -1089,24 +1089,27 @@ class Gateway:
         return self._view
 
     async def _read_engine(self) -> None:
-        """One reading of the engine for _engine_view, all of it within STATUS_FETCH_S; (None, None) when the engine is
-        down or does not answer in time."""
+        """One reading of the engine for _engine_view, all of it within STATUS_FETCH_S (an empty one when the engine is
+        down or does not answer in time), with the pairing of the requests in flight worked out once (status.Reading)."""
         try:
-            view: tuple = (None, None)
+            met = tel = None
             if self.hold.strata_up:
                 with contextlib.suppress(asyncio.TimeoutError):
-                    view = tuple(await asyncio.wait_for(asyncio.gather(self._engine_json("/metrics"),
-                                                                       self._engine_json("/v1/telemetry")), STATUS_FETCH_S))
-            if view[0] is not None:
-                self.parking.note(self.preset, view[0].get("conversation_cache") or {}, time.time())
-            self._view, self._view_at = view, time.monotonic()
+                    met, tel = await asyncio.wait_for(asyncio.gather(self._engine_json("/metrics"),
+                                                                     self._engine_json("/v1/telemetry")), STATUS_FETCH_S)
+            if met is not None:
+                self.parking.note(self.preset, met.get("conversation_cache") or {}, time.time())
+            # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue
+            flights = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
+            self._view, self._view_at = status.Reading(met, tel, flights), time.monotonic()
         finally:
             self._view_task = None
 
     async def _status(self, send, rid: str, h: dict, tok, ip: str, app: str) -> None:
         """GET /v1/outcrop/status (gateway/status.py, docs/CHAT-API.md): the server's state, its queue and capacity, and
         this token's own requests.  Everyone else's requests only as counts."""
-        met, tel = await self._engine_view()
+        reading = await self._engine_view()
+        met, tel = reading.met, reading.tel
         now = time.time()
         # a use of the token like any other (its last use, address and app), but no row in the request log: noted at
         # most once a minute, so a token that only asks still shows as in use without a write a second
@@ -1119,11 +1122,8 @@ class Gateway:
         slots = status.at_once(met, tel)
         presets, default = self.presets.get()
         running = self.preset if self.hold.strata_up and self.hold.loaded else None
-        # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue.  Everyone's
-        # go into the pairing with the engine's requests (status.pairs), which must be unambiguous among all of them
-        generations = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
-        paired, work, live = status.pairs(generations, tel), status.engine_list(tel), (met or {}).get("live")
-        mine = sorted((f for f in generations if f.token_id == tok.id), key=lambda f: f.started_at)
+        mine = sorted((f for f in self.inflight.values() if f.token_id == tok.id and f.route.kind in policy.GENERATING),
+                      key=lambda f: f.started_at)
         body = {
             "server": {"version": config.VERSION, "features": list(status.FEATURES)},
             "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
@@ -1137,8 +1137,7 @@ class Gateway:
                          "default": p["name"] == default, "at_once": p["at_once"]} for p in presets],
             "you": {"token": {"id": tok.id, "name": tok.name, "scopes": sorted(tok.scopes), "expires_at": tok.expires_at,
                               "networks": [str(n) for n in tok.networks], "rpm": tok.rpm, "concurrency": tok.concurrency},
-                    "requests": [self._my_request(f, status.where(f, paired.get(f.rid), work, live, now), now)
-                                 for f in mine]},
+                    "requests": [self._my_request(f, status.where(f, reading, now), now) for f in mine]},
             "web": {"enabled": bool(tok.allows_scope(policy.WEB) and self.settings.web_allowed)},
         }
         await self._plain(send, 200, json_dumps(body), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
