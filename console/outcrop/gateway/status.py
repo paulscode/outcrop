@@ -22,7 +22,9 @@ import strata_presets as SP  # noqa: E402
 
 FEATURES = ("status",)          # in /health too, so a client can tell the endpoint exists without asking it
 RECENT_S = 300                  # conversations.recent: the last five minutes
-BIG_RAM = 48 << 30              # kept_ready: from this much RAM the engine keeps its parked conversations
+# kept_ready: from this much RAM (hardware.ram_total) the engine keeps its parked conversations.  The measured 32 GB server
+# reports about 31 GiB and keeps none; a "48 GB" one reports a little under 48 GiB, so the line is drawn at 40
+BIG_RAM = 40 << 30
 
 
 def _int(v) -> int | None:
@@ -204,10 +206,10 @@ def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None 
 
     Strata keeps its conversation cache's slots plus the conversation in use, but on a server with little RAM it keeps
     no parked conversations (measured on a 32 GB server), and it decides that from figures a client cannot see.  So the
-    base is a rule of thumb: cache slots + 1 with 48 GiB of RAM or more (hardware.ram_total), else 1.  What the cache did
-    lately (Parking) comes first: if it evicted a conversation while it held fewer than its slots, its budget held no
-    more than it had parked; if it kept conversations parked, it does so on this server, whatever its RAM.  Never more
-    than the cache's slots + 1; None when the engine cannot be asked, or neither its RAM nor its parking is known."""
+    base is a rule of thumb: cache slots + 1 with 40 GiB of RAM or more (hardware.ram_total; BIG_RAM), else 1.  What the
+    cache did lately (Parking) comes first: if it evicted a conversation while it held fewer than its slots, its budget
+    held no more than it had parked; if it kept conversations parked, it does so on this server, whatever its RAM.  Never
+    more than the cache's slots + 1; None when the engine cannot be asked, or neither its RAM nor its parking is known."""
     if kind == "llama.cpp":
         return slots
     if not isinstance(met, dict):

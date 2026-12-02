@@ -552,8 +552,8 @@ def test_recent_conversations_yours_and_others(stack):
 def test_kept_ready_follows_the_memory_and_the_cache(stack):
     t = stack.token()
     stack.fake.set(cache=True)                  # its own (empty) cache, not the recording's three parked conversations
-    for cfg, want in (({"ram_total_gib": 32}, 1), ({"ram_total_gib": 64, "cache_slots": 4}, 5),
-                      ({"cache_slots": 16}, 17), ({"cache_slots": 0}, 1)):
+    for cfg, want in (({"ram_total_gib": 31.3}, 1), ({"ram_total_gib": 47.1, "cache_slots": 4}, 5),     # 32 and 48 GB
+                      ({"ram_total_gib": 64}, 5), ({"cache_slots": 16}, 17), ({"cache_slots": 0}, 1)):
         stack.fake.set(**cfg)
         st = until(stack, t, lambda s, want=want: s["conversations"]["kept_ready"] == want)
         assert st["conversations"]["cache"]["slots"] == stack.fake.state.cfg["cache_slots"]
@@ -573,7 +573,7 @@ def test_kept_ready_says_what_the_cache_did_when_a_budget_holds_fewer(stack):
 
 
 def test_kept_ready_says_what_the_cache_did_on_little_ram(stack):
-    """The rule says 1 with less than 48 GiB; an engine that does keep conversations parked there is believed."""
+    """The rule says 1 with less than 40 GiB; an engine that does keep conversations parked there is believed."""
     t = stack.token()
     stack.fake.set(cache=True, cache_slots=4, ram_total_gib=32)
     until(stack, t, lambda s: s["conversations"]["kept_ready"] == 1)
@@ -671,8 +671,10 @@ def test_speeds_are_the_gateways_own_from_requests_big_enough(stack):
     ("llama.cpp", 4, None, 4),
     ("strata", 1, None, None),
     ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 32 << 30}}, 1),
-    ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 48 << 30}}, 17),
-    ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": (48 << 30) - 1}}, 1),
+    ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 31 << 30}}, 1),   # 32 GB
+    ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 47 << 30}}, 17),  # 48 GB
+    ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 40 << 30}}, 17),
+    ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": (40 << 30) - 1}}, 1),
     ("strata", 2, {"conversation_cache": {"enabled": False, "slots": 16}, "hardware": {"ram_total": 64 << 30}}, 1),
     ("strata", 1, {"conversation_cache": {}, "hardware": {"ram_total": 64 << 30}}, 1),
     ("strata", 1, {"conversation_cache": {"slots": 4}, "hardware": {}}, None),

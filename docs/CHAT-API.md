@@ -294,11 +294,12 @@ interface Request {
 - **kept_ready is an upper bound, met with short conversations.** A long conversation takes more of the cache's budget
   (8.5 GB for 500K tokens), so fewer of them fit. The engine keeps its cache slots plus the conversation in use, but on
   a server with little RAM it keeps no parked conversations (measured with 32 GB), and it decides that from figures an
-  app cannot see. So the base is a rule of thumb: the cache's slots + 1 with 48 GiB of RAM or more, else just the one in
-  use. What the cache did in the last ten minutes comes first: if it let a conversation go while it held fewer than its
-  slots, it says how many it held then, plus the one in use; if it kept conversations parked on a small server, it
-  counts them. Never more than the cache's slots + 1; llama.cpp keeps `at_once`. Conversations beyond it have their
-  whole prompt read again when their turn comes.
+  app cannot see. So the base is a rule of thumb: the cache's slots + 1 with 40 GiB of RAM or more (a 32 GB server
+  reports about 31 GiB, a "48 GB" one a little under 48), else just the one in use. What the cache did in the last ten
+  minutes comes first: if it let a conversation go while it held fewer than its slots, it says how many it held then,
+  plus the one in use; if it kept conversations parked on a small server, it counts them. Never more than the cache's
+  slots + 1; llama.cpp keeps `at_once`. Conversations beyond it have their whole prompt read again when their turn
+  comes.
 - **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
   now (OpenAI chat and Responses answers; the Anthropic and Ollama formats carry no timings). Short requests are left out
   because a request that reuses a conversation reads a few dozen tokens, far more slowly per token.
