@@ -202,9 +202,9 @@ These keep the sidebar the same on every open console.
 
 `GET /v1/outcrop/status` on the API's ports (`http://YOUR-SERVER.local:8080`, `:8443` and the Ollama port `:11434`), with
 the app's own token as `Authorization: Bearer` or `x-api-key`. It tells an app what the server is doing, so a coding
-agent can show honest progress ("waiting: 1 request ahead of you", "reading the prompt: about 3,300 of 12,200 tokens")
-and need not start more conversations than the server can serve. The gateway answers it itself (`gateway/status.py`);
-`/health` lists `"features": ["status"]` on servers that have it.
+agent can show honest progress ("held: the server is switching presets", "waiting: the engine is busy with 1 request, 2
+wait", "answering: 850 tokens") and need not start more conversations than the server can serve. The gateway answers it
+itself (`gateway/status.py`); `/health` lists `"features": ["status"]` on servers that have it.
 
 **Rules:**
 - Any valid token may ask, whatever its scopes. The token's ports and allowed addresses still apply (403). Without a
@@ -240,11 +240,13 @@ interface Status {
   }
   conversations: {
     at_once: number // requests the engine works on at the same moment
-    kept_ready: number | null // conversations that can take turns without their prompts being read again
+    kept_ready: number | null // at most this many conversations can take turns without their prompts being read again
     cache: { slots: number | null; parked: number | null; budget_mib: number | null } // the engine's own figures
     recent: { yours: number; others: number; window_s: 300 } // conversations that asked for an answer lately
   }
-  queue: { running: number; waiting: number } // everyone's requests the engine works on, and those waiting their turn
+  // the engine's own count of the requests it works on and of those waiting their turn: everyone's, also those that did
+  // not come through the gateway; null when it does not report them
+  queue: { running: number | null; waiting: number | null }
   // every preset of the server: the model alias it answers to while it runs (as /v1/models lists it), its context,
   // whether it runs now, whether it is the one started at boot, and how many requests it works on at once
   presets: { name: string; model: string; context: number | null; running: boolean; default: boolean; at_once: number }[]
@@ -260,29 +262,38 @@ interface Status {
 interface Request {
   rid: string // the request's X-Request-Id
   conversation: string | null // the prompt_cache_key it came with
-  phase: 'held' | 'queued' | 'reading' | 'thinking' | 'answering'
-  ahead: number // queued: how many requests wait before it in the queue; 0 in the other phases
+  phase: 'held' | 'waiting' | 'thinking' | 'answering'
+  ahead: number | null // 0 while it is written; null while it waits (its place in the engine's queue is not known)
   started_at: number // unix seconds
   held_ms: number // how long the gateway has held it during a switch or a start
-  reading_for_s: number | null // reading: for how long
-  prompt_tokens: number | null // reading: the prompt's size
-  prompt_read: number | null // reading: what the engine has read, null until it finishes its first chunk (8,192 tokens)
+  // the engine's figures for this request: how long it has read the prompt, the prompt's size and what it has read.
+  // null, since the engine cannot say which of its requests this is (below)
+  reading_for_s: number | null
+  prompt_tokens: number | null
+  prompt_read: number | null
   written: number // tokens written so far, thinking included
 }
 ```
 
-- **Every field is always there**, `null` when it is not known: the engine does not answer, or does not report it.
-- **Phases.** `held`: the gateway holds it while a preset starts or the server switches. `queued`: it waits for the
-  engine. `reading`: the engine reads its prompt. `thinking` and `answering`: it writes. The gateway tells `queued` from
-  `reading` by order: the engine takes the oldest requests first, `at_once` at a time. A request without `stream`
-  shows `reading` until its answer comes, since its tokens arrive all at once. Requests that reach the engine some other
-  way (Strata's own page) are not counted.
+- **Every field is always there**, `null` when it is not known.
+- **Phases**, as far as they are known for certain. `held`: the gateway holds it while a preset starts or the server
+  switches. `waiting`: the engine has it, either waiting its turn or reading the prompt. `thinking` and `answering`: it
+  is being written (a request without `stream` stays `waiting` until its answer comes, all at once). Which of the
+  engine's requests is yours, the engine cannot say: Strata gives each request an id of its own, not the `X-Request-Id`
+  the gateway sends. Guessing by order would go wrong whenever the engine has work that did not come through the gateway
+  (Strata's own page, through the console) or works on several requests at once, so a waiting request gets no place in
+  the queue and no figures of another's: `ahead`, `reading_for_s`, `prompt_tokens` and `prompt_read` are null. `queue`
+  says how busy the engine is.
 - **Conversations.** A request's `prompt_cache_key` (in OpenAI chat and Responses bodies) names its conversation when it
   is 1 to 120 printable characters; without one, each app of a token counts as one conversation.
-- **kept_ready is a rule of thumb**, not the engine's own count. The engine keeps its cache slots plus the conversation in
-  use, but on a server with little RAM it keeps no parked conversations (measured with 32 GB), and it decides that from
-  figures an app cannot see. So: the cache's slots + 1 when the server has 48 GiB of RAM or more, else 1; llama.cpp keeps
-  `at_once`. Conversations beyond it have their whole prompt read again when their turn comes.
+- **kept_ready is an upper bound, met with short conversations.** A long conversation takes more of the cache's budget
+  (8.5 GB for 500K tokens), so fewer of them fit. The engine keeps its cache slots plus the conversation in use, but on
+  a server with little RAM it keeps no parked conversations (measured with 32 GB), and it decides that from figures an
+  app cannot see. So the base is a rule of thumb: the cache's slots + 1 with 48 GiB of RAM or more, else just the one in
+  use. What the cache did in the last ten minutes comes first: if it let a conversation go while it held fewer than its
+  slots, it says how many it held then, plus the one in use; if it kept conversations parked on a small server, it
+  counts them. Never more than the cache's slots + 1; llama.cpp keeps `at_once`. Conversations beyond it have their
+  whole prompt read again when their turn comes.
 - **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
   now (OpenAI chat and Responses answers; the Anthropic and Ollama formats carry no timings). Short requests are left out
   because a request that reuses a conversation reads a few dozen tokens, far more slowly per token.
@@ -293,7 +304,7 @@ interface Request {
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
   "speed":   {"reads_tok_s": 198, "writes_tok_s": 44},
-  "conversations": {"at_once": 1, "kept_ready": 1,
+  "conversations": {"at_once": 1, "kept_ready": 2,
                     "cache": {"slots": 2, "parked": 1, "budget_mib": 4096},
                     "recent": {"yours": 1, "others": 0, "window_s": 300}},
   "queue":   {"running": 1, "waiting": 0},
@@ -301,9 +312,9 @@ interface Request {
                "at_once": 1}],
   "you": {"token": {"id": "Ab12Cd34", "name": "laptop", "scopes": ["inference"], "expires_at": null,
                     "networks": ["192.168.1.0/24"], "rpm": null, "concurrency": null},
-          "requests": [{"rid": "req_9f2c41d07a1b", "conversation": "session-5af7", "phase": "reading", "ahead": 0,
-                        "started_at": 1794019001.4, "held_ms": 0, "reading_for_s": 16.5,
-                        "prompt_tokens": 12200, "prompt_read": null, "written": 0}]},
+          "requests": [{"rid": "req_9f2c41d07a1b", "conversation": "session-5af7", "phase": "waiting", "ahead": null,
+                        "started_at": 1794019001.4, "held_ms": 0, "reading_for_s": null,
+                        "prompt_tokens": null, "prompt_read": null, "written": 0}]},
   "web": {"enabled": false}
 }
 ```

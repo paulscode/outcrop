@@ -162,12 +162,52 @@ def cache_figures(met: dict | None) -> dict:
     return {"slots": _int(cc.get("slots")), "parked": _int(cc.get("parked")), "budget_mib": _int(cc.get("budget_mib"))}
 
 
-def kept_ready(kind: str, slots: int, met: dict | None) -> int | None:
-    """How many conversations can take turns without their prompts being read again.  llama.cpp keeps one per slot.
+def queue(tel: dict | None) -> dict:
+    """The engine's own count of the requests it works on and of those waiting their turn: everyone's, also work that did
+    not come through the gateway (Strata's own page, through the console).  None when it does not report them."""
+    w = (tel or {}).get("work") or {}
+    return {"running": _int(w.get("active")), "waiting": _int(w.get("queued"))}
+
+
+class Parking:
+    """What the engine's conversation cache did lately, from its own counters in /metrics at each reading the status
+    endpoint takes: the most conversations it held parked at once, and whether it evicted one, over the last WINDOW_S
+    seconds of the preset that runs.  A counter that goes back (the engine started again) starts the window over."""
+    WINDOW_S = 600
+
+    def __init__(self):
+        self.preset: str | None = None
+        self.seen: collections.deque = collections.deque()       # (at, parked, evictions), the last one before the window first
+
+    def note(self, preset: str | None, cc: dict, now: float) -> None:
+        parked, evictions = _int(cc.get("parked")), _int(cc.get("evictions"))
+        if parked is None or evictions is None:
+            return
+        if preset != self.preset or (self.seen and evictions < self.seen[-1][2]):
+            self.preset = preset
+            self.seen.clear()
+        self.seen.append((now, parked, evictions))
+        while len(self.seen) > 1 and self.seen[1][0] <= now - self.WINDOW_S:
+            self.seen.popleft()
+
+    def lately(self) -> tuple[int, bool] | None:
+        """(the most parked at once, whether one was evicted), or None before the first reading."""
+        if not self.seen:
+            return None
+        return max(p for _, p, _ in self.seen), self.seen[-1][2] > self.seen[0][2]
+
+
+def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None = None) -> int | None:
+    """How many conversations can take turns without their prompts being read again: an upper bound, met with short
+    conversations.  A long conversation takes more of the cache's budget (8.5 GB for 500K tokens, docs/FINDINGS.md), so
+    fewer of them fit.  llama.cpp keeps one per slot.
+
     Strata keeps its conversation cache's slots plus the conversation in use, but on a server with little RAM it keeps
-    no parked conversations (measured on a 32 GB server), and it decides that from figures a client cannot see.  So this
-    is a rule of thumb, not the engine's own count: cache slots + 1 with 48 GiB of RAM or more (hardware.ram_total), else
-    1.  None when the engine cannot be asked."""
+    no parked conversations (measured on a 32 GB server), and it decides that from figures a client cannot see.  So the
+    base is a rule of thumb: cache slots + 1 with 48 GiB of RAM or more (hardware.ram_total), else 1.  What the cache did
+    lately (Parking) comes first: if it evicted a conversation while it held fewer than its slots, its budget held no
+    more than it had parked; if it kept conversations parked, it does so on this server, whatever its RAM.  Never more
+    than the cache's slots + 1; None when the engine cannot be asked, or neither its RAM nor its parking is known."""
     if kind == "llama.cpp":
         return slots
     if not isinstance(met, dict):
@@ -177,62 +217,31 @@ def kept_ready(kind: str, slots: int, met: dict | None) -> int | None:
     if cache_slots <= 0:
         return 1
     ram = _num((met.get("hardware") or {}).get("ram_total"))
-    if ram is None:
-        return None
-    return cache_slots + 1 if ram >= BIG_RAM else 1
-
-
-def engine_reading(met: dict | None, tel: dict | None, slots: int, now: float) -> list[dict]:
-    """What the engine says of the prompts it is reading now, the oldest first: their size, what it has read (None until
-    it has read its first chunk) and for how long.  With one slot that is /metrics live (the real engine fills in no
-    per-request figures in /v1/telemetry); with several, the admitted requests of /v1/telemetry that have written
-    nothing yet."""
-    if slots <= 1:
-        live = (met or {}).get("live") or {}
-        if live.get("state") != "reading":
-            return []
-        el, at = _num(live.get("elapsed_s")), _num((met or {}).get("time"))
-        return [{"prompt_tokens": _int(live.get("prompt_tokens")) or _int(live.get("prompt_total")),
-                 "prompt_read": _int(live.get("prompt_read")),
-                 "reading_for_s": round(max(0.0, now - at + el), 1) if el is not None and at is not None else None}]
-    reqs = [r for r in ((tel or {}).get("work") or {}).get("requests") or []
-            if isinstance(r, dict) and r.get("state") == "admitted" and not r.get("generated")]
-    reqs.sort(key=lambda r: _num(r.get("admitted_at")) or 0.0)
-    out = []
-    for r in reqs:
-        since = _num(r.get("admitted_at"))
-        out.append({"prompt_tokens": _int(r.get("prompt_tokens")), "prompt_read": _int(r.get("prompt_read")),
-                    "reading_for_s": round(max(0.0, now - since), 1) if since is not None else None})
-    return out
+    base = None if ram is None else cache_slots + 1 if ram >= BIG_RAM else 1
+    lately = parking.lately() if parking is not None else None
+    if lately is not None:
+        most, evicted = lately
+        if evicted and most < cache_slots:
+            return most + 1
+        if most > 0:
+            return min(cache_slots + 1, max(base or 0, most + 1))
+    return base
 
 
 # ------------------------------------------------------------------------------------------------- where requests are
 
-def place(flights: list, slots: int, reading: list[dict]) -> tuple[dict, dict]:
-    """Where each generating request in flight is ({rid: {phase, ahead, ...}}), and the queue's counts.
-
-    The gateway itself sees a request held during a switch and the tokens of its answer.  Its phase "waiting" covers both
-    a request in the engine's queue and one whose prompt the engine is reading, so those are told apart by order: the
-    engine works on the oldest forwarded requests first, `slots` at a time, and a request writing its answer keeps its
-    slot.  The engine's figures for the prompts it reads (engine_reading) go to the readers, the oldest first.  `ahead`
-    is how many requests wait before a queued one; requests the engine gets without the gateway are not seen here."""
-    out: dict = {}
-    writing = [f for f in flights if f.phase in ("thinking", "answering")]
-    waiting = sorted((f for f in flights if f.phase == "waiting"),
-                     key=lambda f: (f.forwarded_at is None, f.forwarded_at or f.started_at))
-    free = max(0, slots - len(writing))
-    readers = [f for f in waiting[:free] if f.forwarded_at is not None]
-    reading_ids = {f.rid for f in readers}
-    queued = [f for f in waiting if f.rid not in reading_ids]
-    for f in flights:
-        if f.phase == "held":
-            out[f.rid] = {"phase": "held", "ahead": 0}
-        elif f.phase == "done":                     # the engine has finished; the end of the answer is on its way
-            out[f.rid] = {"phase": "answering", "ahead": 0}
-    for f in writing:
-        out[f.rid] = {"phase": f.phase, "ahead": 0}
-    for i, f in enumerate(readers):
-        out[f.rid] = {"phase": "reading", "ahead": 0, **(reading[i] if i < len(reading) else {})}
-    for i, f in enumerate(queued):
-        out[f.rid] = {"phase": "queued", "ahead": i}
-    return out, {"running": len(writing) + len(readers), "waiting": len(queued)}
+def where(f) -> dict:
+    """Where one of the caller's requests is, as far as it is known for certain.  The gateway knows a request it holds
+    during a switch or a start, and the tokens of the answer it passes on.  In between the engine has it, waiting its
+    turn or reading the prompt, and which one, and how far, only the engine knows: its list of requests cannot be matched
+    to the gateway's (Strata gives each request an id of its own, fixtures/live_snaps.json, not the X-Request-Id the
+    gateway sends, so the request log pairs them by time).  Telling them apart by order goes wrong as soon as the engine
+    has work the gateway did not pass on (Strata's own page, through the console), or works on several at once, so such
+    a request is "waiting", and nothing of another request is put on it: `ahead` and its prompt's figures stay unknown."""
+    if f.phase == "held":
+        return {"phase": "held", "ahead": None}
+    if f.phase in ("thinking", "answering"):
+        return {"phase": f.phase, "ahead": 0}
+    if f.phase == "done":                       # the engine has finished; the end of the answer is on its way
+        return {"phase": "answering", "ahead": 0}
+    return {"phase": "waiting", "ahead": None}

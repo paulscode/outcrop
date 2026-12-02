@@ -412,13 +412,12 @@ def make_handler(st: State):
                 self._read(r, ptoks - reused, reused, beat)
                 r["generated"] = 0
                 r["gen_from"] = time.time()             # the views read these without a lock: this one last
-                dt = 1.0 / float(st.cfg["decode_tps"])
                 script = self._script(req) if dialect == "openai" else None
                 words = (script["text"].split(" ") if script and script.get("text") is not None else None)
                 n_out = n_think + (len(words) if words is not None else 0 if script else n_ans)
                 for i in range(n_out):
                     r["phase"] = "thinking" if i < n_think else "answering"
-                    self._sleep_watch(dt)
+                    self._sleep_watch(1.0 / float(st.cfg["decode_tps"]))     # a new speed applies from the next token
                     out += 1
                     r["generated"] = out
                     if stream:

@@ -8,7 +8,7 @@ import types
 
 import httpx
 import pytest
-from conftest import Stack, chat
+from conftest import UPSTREAM_KEY, Stack, chat
 
 from outcrop.common import config, tokens
 from outcrop.gateway import bodies, status
@@ -180,7 +180,7 @@ def test_it_counts_against_no_limit_of_the_token(stack):
     assert [httpx.get(stack.url + "/v1/models", headers=auth(t)).status_code for _ in range(3)] == [200, 200, 429]
     one = stack.token("one", concurrency=1)
     tok_id = tokens.find(stack.con, "one")["id"]
-    stack.fake.set(decode_tps=20, answer_tokens=30)
+    stack.fake.set(decode_tps=20, answer_tokens=60)
     th = background(stack, one)
     st = until(stack, one, lambda s: [r["phase"] for r in mine(s)] == ["answering"])
     assert st["you"]["token"]["concurrency"] == 1
@@ -263,6 +263,7 @@ def test_the_answer_comes_when_the_engine_cannot_be_reached(stack):
     assert st["speed"] == {"reads_tok_s": None, "writes_tok_s": None}
     c = st["conversations"]
     assert c["at_once"] == 1 and c["kept_ready"] is None and c["cache"] == {"slots": None, "parked": None, "budget_mib": None}
+    assert st["queue"] == {"running": None, "waiting": None}
     assert st["presets"] and not any(p["running"] for p in st["presets"])
     assert httpx.get(stack.url + "/health").json()["status"] == "unavailable"
     stack.fake.httpd = None
@@ -271,79 +272,156 @@ def test_the_answer_comes_when_the_engine_cannot_be_reached(stack):
 
 # ------------------------------------------------------------------------------------------- where a request is
 
+UNKNOWN = {"ahead": None, "prompt_tokens": None, "prompt_read": None, "reading_for_s": None}
+
+
+def unknowns(r) -> dict:
+    return {k: r[k] for k in UNKNOWN}
+
+
+def numbers(obj) -> set:
+    """Every whole number in an answer."""
+    if isinstance(obj, dict):
+        return set().union(*map(numbers, obj.values())) if obj else set()
+    if isinstance(obj, list):
+        return set().union(*map(numbers, obj)) if obj else set()
+    return {obj} if isinstance(obj, int) and not isinstance(obj, bool) else set()
+
+
+def engine_live(stack) -> dict:
+    return httpx.get(stack.fake.url + "/metrics", headers=auth(UPSTREAM_KEY)).json()["live"]
+
+
 def test_held_while_the_gateway_holds_it(stack):
     t = stack.token()
     hold = stack.control("POST", "/hold", {"reason": "switching to speed", "max_s": 30})
     th = background(stack, t)
     st = until(stack, t, lambda s: [r["phase"] for r in mine(s)] == ["held"] and mine(s)[0]["held_ms"] >= 300)
     r = mine(st)[0]
-    assert r["ahead"] == 0 and r["prompt_tokens"] is None and r["written"] == 0 and r["rid"].startswith("req_")
+    assert unknowns(r) == UNKNOWN and r["written"] == 0 and r["rid"].startswith("req_")
     assert st["queue"] == {"running": 0, "waiting": 0} and st["engine"]["state"] == "switching"
     stack.control("POST", "/release", {"hold_id": hold["hold_id"]})
     th.join(20)
     assert th.out["status"] == 200
 
 
-def test_queued_behind_others_with_how_many_are_ahead(stack):
+def test_waiting_behind_others_with_the_engines_own_count(stack):
+    """The engine has it, behind others; where exactly, only the engine knows, and its list cannot name the request."""
     me, other = stack.token("me"), stack.token("other")
-    stack.fake.set(decode_tps=20, answer_tokens=40)                     # two seconds an answer
+    stack.fake.set(decode_tps=20, answer_tokens=120)                    # six seconds an answer
     first = background(stack, other)
     until(stack, other, lambda s: [r["phase"] for r in mine(s)] == ["answering"])
-    assert ask(stack, me)["queue"] == {"running": 1, "waiting": 0}
     second = background(stack, other)
     until(stack, me, lambda s: s["queue"] == {"running": 1, "waiting": 1})
     third = background(stack, me)
-    st = until(stack, me, lambda s: len(mine(s)) == 1)
-    assert st["queue"] == {"running": 1, "waiting": 2}
+    st = until(stack, me, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 1, "waiting": 2})
     r = mine(st)[0]
-    assert (r["phase"], r["ahead"], r["prompt_tokens"], r["prompt_read"], r["written"]) == ("queued", 1, None, None, 0)
-    assert ask(stack, other)["queue"] == {"running": 1, "waiting": 2}
-    assert [(x["phase"], x["ahead"]) for x in mine(ask(stack, other))] == [("answering", 0), ("queued", 0)]
+    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and r["written"] == 0
+    assert [x["phase"] for x in mine(ask(stack, other))] == ["answering", "waiting"]
     stack.fake.set(decode_tps=2000)
     for th in (first, second, third):
         th.join(20)
         assert th.out["status"] == 200
 
 
-def test_reading_shows_what_the_engine_has_read_once_a_chunk_is_done(stack):
+def test_a_prompt_being_read_is_waiting_without_the_engines_figures(stack):
+    """Even alone at the engine while it reads the prompt: the engine's figures are not put on the request, since
+    nothing says for certain that they are its own."""
     t = stack.token()
-    stack.fake.set(prefill_tps=2000, prefill_cap=1000, first_delay_s=2.0)    # the first chunk done after 2.5 s
+    stack.fake.set(prefill_tps=2000, prefill_cap=1000, first_delay_s=1.0)
     th = background(stack, t, chat(stream=True, messages=[{"role": "user", "content": "x" * 24000}]))   # ~6,000 tokens
-    st = until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "reading" and mine(s)[0]["prompt_tokens"])
+    until(stack, t, lambda s: s["queue"] == {"running": 1, "waiting": 0} and len(mine(s)) == 1)
+    live = engine_live(stack)
+    assert live["state"] == "reading" and live["prompt_tokens"] > 6000                  # the engine has figures
+    st = ask(stack, t)
     r = mine(st)[0]
-    assert r["prompt_tokens"] > 6000 and r["prompt_read"] is None and r["reading_for_s"] < 2.0 and r["ahead"] == 0
-    assert st["queue"] == {"running": 1, "waiting": 0}
-    st = until(stack, t, lambda s: mine(s) and mine(s)[0]["prompt_read"] is not None)
-    r = mine(st)[0]
-    assert r["phase"] == "reading" and r["prompt_read"] % 1000 == 0 and 1000 <= r["prompt_read"] < r["prompt_tokens"]
-    assert r["reading_for_s"] >= 2.0
+    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and live["prompt_tokens"] not in numbers(st)
     stack.fake.set(prefill_tps=200000)
     th.join(20)
     assert th.out["status"] == 200
 
 
+def test_work_that_did_not_come_through_the_gateway_is_never_put_on_a_request(stack):
+    """Strata's own page, through the console, posts to the engine directly.  While the engine reads that prompt, a
+    request through the gateway waits: it gets nothing of the other one, and the queue counts both."""
+    t = stack.token()
+    stack.fake.set(prefill_tps=2000, first_delay_s=1.0, decode_tps=20, answer_tokens=120)
+    outside = threading.Thread(daemon=True, target=lambda: httpx.post(
+        stack.fake.url + "/v1/chat/completions", headers=auth(UPSTREAM_KEY), timeout=60,
+        json=chat(messages=[{"role": "user", "content": "y" * 20000}])))
+    outside.start()
+    for _ in range(100):
+        live = engine_live(stack)
+        if live["state"] == "reading":
+            break
+        time.sleep(0.05)
+    assert live["state"] == "reading" and live["prompt_tokens"] > 5000
+    th = background(stack, t)
+    st = until(stack, t, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 1, "waiting": 1})
+    r = mine(st)[0]
+    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and live["prompt_tokens"] not in numbers(st)
+    stack.fake.set(prefill_tps=200000, decode_tps=2000)
+    th.join(30)
+    outside.join(30)
+    assert th.out["status"] == 200
+
+
+def test_only_generations_are_listed(stack):
+    """A count of tokens and the model list wait in a hold too, but they are not in the engine's queue."""
+    t = stack.token()
+    hold = stack.control("POST", "/hold", {"reason": "a moment", "max_s": 30})
+    count = background(stack, t, {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+                       path="/v1/messages/count_tokens")
+    models = threading.Thread(daemon=True, target=lambda: httpx.get(stack.url + "/v1/models", headers=auth(t), timeout=30))
+    models.start()
+    th = background(stack, t)
+    st = until(stack, t, lambda s: len(stack.gw.inflight) == 3 and len(mine(s)) == 1)
+    assert [r["phase"] for r in mine(st)] == ["held"] and st["queue"] == {"running": 0, "waiting": 0}
+    stack.control("POST", "/release", {"hold_id": hold["hold_id"]})
+    for x in (count, models, th):
+        x.join(20)
+    assert count.out["status"] == 200 and th.out["status"] == 200
+
+
 def test_thinking_then_answering_with_the_tokens_written(stack):
     t = stack.token()
-    stack.fake.set(decode_tps=20, think_tokens=20, answer_tokens=30)
+    stack.fake.set(decode_tps=20, think_tokens=40, answer_tokens=60)
     th = background(stack, t)
     st = until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "thinking" and mine(s)[0]["written"] >= 2)
-    assert mine(st)[0]["prompt_tokens"] is None and st["queue"] == {"running": 1, "waiting": 0}
+    r = mine(st)[0]
+    assert r["ahead"] == 0 and r["prompt_tokens"] is None
+    until(stack, t, lambda s: s["queue"] == {"running": 1, "waiting": 0})              # the engine's count, a second late
     st = until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "answering")
-    assert mine(st)[0]["written"] >= 20
+    assert mine(st)[0]["written"] >= 40
     stack.fake.set(decode_tps=2000)
     th.join(20)
 
 
 def test_several_at_once_with_the_engines_slots(stack):
     t = stack.token()
-    stack.fake.set(slots=4, decode_tps=20, answer_tokens=40)
+    stack.fake.set(slots=4, decode_tps=20, answer_tokens=120)
     assert until(stack, t, lambda s: s["conversations"]["at_once"] == 4)["conversations"]["kept_ready"] == 17
     threads = [background(stack, t) for _ in range(3)]
-    st = until(stack, t, lambda s: [r["phase"] for r in mine(s)] == ["answering"] * 3)
-    assert st["queue"] == {"running": 3, "waiting": 0}
+    until(stack, t, lambda s: [r["phase"] for r in mine(s)] == ["answering"] * 3 and s["queue"] == {"running": 3, "waiting": 0})
     stack.fake.set(decode_tps=2000)
     for th in threads:
         th.join(20)
+
+
+def test_several_at_once_a_request_waiting_gets_no_guess(stack):
+    """The dense preset works on several at once: which of the waiting requests it reads, it cannot say."""
+    me, other = stack.token("me"), stack.token("other")
+    stack.fake.set(slots=2, decode_tps=20, answer_tokens=120)
+    others = [background(stack, other) for _ in range(2)]
+    until(stack, other, lambda s: [r["phase"] for r in mine(s)] == ["answering", "answering"])
+    th = background(stack, me)
+    st = until(stack, me, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 2, "waiting": 1})
+    r = mine(st)[0]
+    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and st["conversations"]["at_once"] == 2
+    stack.fake.set(decode_tps=2000)
+    for x in (*others, th):
+        x.join(20)
+        assert x.out["status"] == 200
 
 
 # ------------------------------------------------------------------------------------------ conversations
@@ -381,11 +459,40 @@ def test_recent_conversations_yours_and_others(stack):
 
 def test_kept_ready_follows_the_memory_and_the_cache(stack):
     t = stack.token()
+    stack.fake.set(cache=True)                  # its own (empty) cache, not the recording's three parked conversations
     for cfg, want in (({"ram_total_gib": 32}, 1), ({"ram_total_gib": 64, "cache_slots": 4}, 5),
                       ({"cache_slots": 16}, 17), ({"cache_slots": 0}, 1)):
         stack.fake.set(**cfg)
         st = until(stack, t, lambda s, want=want: s["conversations"]["kept_ready"] == want)
         assert st["conversations"]["cache"]["slots"] == stack.fake.state.cfg["cache_slots"]
+
+
+def test_kept_ready_says_what_the_cache_did_when_a_budget_holds_fewer(stack):
+    """Conversations of ~100 tokens, a budget for two of them: three ready (two parked and the one in use), not the
+    four slots + 1 of the rule."""
+    t = stack.token()
+    stack.fake.set(cache=True, cache_slots=4, cache_budget_mib=4, ram_total_gib=64)
+    until(stack, t, lambda s: s["conversations"]["kept_ready"] == 5)          # nothing seen yet: the rule
+    for c in "abcd":
+        httpx.post(stack.url + "/v1/chat/completions", json=chat(messages=[{"role": "user", "content": c * 400}]),
+                   headers=auth(t))
+    st = until(stack, t, lambda s: s["conversations"]["kept_ready"] == 3)
+    assert st["conversations"]["cache"]["parked"] == 2 and engine_evictions(stack) == 1
+
+
+def test_kept_ready_says_what_the_cache_did_on_little_ram(stack):
+    """The rule says 1 with less than 48 GiB; an engine that does keep conversations parked there is believed."""
+    t = stack.token()
+    stack.fake.set(cache=True, cache_slots=4, ram_total_gib=32)
+    until(stack, t, lambda s: s["conversations"]["kept_ready"] == 1)
+    for c in "abc":
+        httpx.post(stack.url + "/v1/chat/completions", json=chat(messages=[{"role": "user", "content": c * 400}]),
+                   headers=auth(t))
+    until(stack, t, lambda s: s["conversations"]["cache"]["parked"] == 2 and s["conversations"]["kept_ready"] == 3)
+
+
+def engine_evictions(stack) -> int:
+    return httpx.get(stack.fake.url + "/metrics", headers=auth(UPSTREAM_KEY)).json()["conversation_cache"]["evictions"]
 
 
 def test_parked_conversations_as_the_engine_counts_them(stack):
@@ -404,7 +511,7 @@ def test_another_tokens_request_shows_only_as_counts(tmp_path):
     try:
         me = s.token("me")
         other = s.token("zebra-owner")
-        s.fake.set(decode_tps=20, answer_tokens=40)
+        s.fake.set(decode_tps=20, answer_tokens=120)
         th = background(s, other, chat(stream=True, prompt_cache_key="zebra-conversation-key",
                                        messages=[{"role": "user", "content": "the zebra secret prompt"}]),
                         url=f"http://127.0.0.1:{s.proxied_port}", **{"X-Forwarded-For": "192.0.2.77",
@@ -482,16 +589,57 @@ def test_kept_ready_rule(kind, slots, met, want):
     assert status.kept_ready(kind, slots, met) == want
 
 
-def test_place_splits_waiting_by_order():
-    def fl(rid, phase, fwd):
-        return types.SimpleNamespace(rid=rid, phase=phase, forwarded_at=fwd, started_at=fwd or 50.0)
-    flights = [fl("w4", "waiting", 4.0), fl("a1", "answering", 1.0), fl("w2", "waiting", 2.0), fl("h", "held", None),
-               fl("w3", "waiting", 3.0), fl("d", "done", 0.5), fl("n", "waiting", None)]
-    where, queue = status.place(flights, 2, [{"prompt_tokens": 900, "prompt_read": None, "reading_for_s": 1.5}])
-    assert where["w2"] == {"phase": "reading", "ahead": 0, "prompt_tokens": 900, "prompt_read": None, "reading_for_s": 1.5}
-    assert [(where[r]["phase"], where[r]["ahead"]) for r in ("w3", "w4", "n")] == [("queued", 0), ("queued", 1), ("queued", 2)]
-    assert where["a1"]["phase"] == "answering" and where["d"]["phase"] == "answering" and where["h"]["phase"] == "held"
-    assert queue == {"running": 2, "waiting": 3}
+def test_where_says_only_what_is_known():
+    def fl(phase, fwd=1.0):
+        return types.SimpleNamespace(phase=phase, forwarded_at=fwd)
+    assert status.where(fl("held", None)) == {"phase": "held", "ahead": None}
+    assert status.where(fl("waiting", None)) == {"phase": "waiting", "ahead": None}       # not at the engine yet
+    assert status.where(fl("waiting")) == {"phase": "waiting", "ahead": None}             # queued or read: unknown
+    assert status.where(fl("thinking")) == {"phase": "thinking", "ahead": 0}
+    assert status.where(fl("answering")) == {"phase": "answering", "ahead": 0}
+    assert status.where(fl("done")) == {"phase": "answering", "ahead": 0}
+
+
+def test_the_queue_is_the_engines_own_count():
+    assert status.queue({"work": {"active": 2, "queued": 3}}) == {"running": 2, "waiting": 3}
+    assert status.queue({"work": {"queued": 0, "active": 1, "live": {}}}) == {"running": 1, "waiting": 0}     # llama.cpp
+    assert status.queue(None) == {"running": None, "waiting": None}
+    assert status.queue({"work": {"active": "2", "queued": True}}) == {"running": None, "waiting": None}
+
+
+def test_parking_remembers_what_the_cache_did_lately():
+    p = status.Parking()
+    assert p.lately() is None
+    p.note("speed", {"parked": 1, "evictions": 4}, 1000.0)
+    p.note("speed", {"parked": 3, "evictions": 4}, 1100.0)
+    assert p.lately() == (3, False)
+    p.note("speed", {"parked": 2, "evictions": 5}, 1200.0)
+    assert p.lately() == (3, True)
+    p.note("speed", {"parked": 2, "evictions": 5}, 1900.0)             # ten minutes on: only the last one before counts
+    assert p.lately() == (2, False)
+    p.note("speed", {"parked": 0, "evictions": 0}, 1950.0)             # the counters went back: the engine started again
+    assert p.lately() == (0, False)
+    p.note("quality", {"parked": 1, "evictions": 0}, 1960.0)           # another preset: the last one's doings go
+    p.note("quality", {"slots": 16}, 1970.0)                           # no counters: nothing noted
+    assert p.lately() == (1, False) and len(p.seen) == 1
+
+
+def test_kept_ready_prefers_what_the_cache_did_and_never_exceeds_its_slots():
+    big = {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 64 << 30}}
+    small = {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 32 << 30}}
+
+    def seen(*readings):
+        p = status.Parking()
+        for i, (parked, evictions) in enumerate(readings):
+            p.note(None, {"parked": parked, "evictions": evictions}, float(i))
+        return p
+    assert status.kept_ready("strata", 1, big, seen((0, 2), (3, 3))) == 4         # evicted with 3 of 16 parked
+    assert status.kept_ready("strata", 1, small, seen((5, 0))) == 6               # parks on a small server
+    assert status.kept_ready("strata", 1, big, seen((5, 0))) == 17                # the rule's upper bound stands
+    assert status.kept_ready("strata", 1, small, seen((16, 0), (16, 9))) == 17    # evicting with every slot full
+    assert status.kept_ready("strata", 1, big, seen((0, 0))) == 17                # nothing parked, nothing evicted
+    assert status.kept_ready("strata", 1, {**big, "hardware": {}}, status.Parking()) is None
+    assert status.kept_ready("llama.cpp", 2, big, seen((5, 9))) == 2
 
 
 @pytest.mark.parametrize("key, want", [("abc", "abc"), ("é-ü-漢", "é-ü-漢"), ("x" * 120, "x" * 120), ("x" * 121, None),

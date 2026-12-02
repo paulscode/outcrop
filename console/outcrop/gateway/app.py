@@ -191,6 +191,7 @@ class Gateway:
         self.speeds = status.Speeds()
         self.recent = status.Recent()
         self.presets = status.Presets()
+        self.parking = status.Parking()
         self._status_used: dict[str, float] = {}    # token id -> when asking for the status was last noted as a use
 
     # ---------------------------------------------------------------------------------------------------------- startup
@@ -1084,6 +1085,8 @@ class Gateway:
                 if self.hold.strata_up:
                     self._view = tuple(await asyncio.gather(self._engine_json("/metrics"),
                                                             self._engine_json("/v1/telemetry")))
+                    if self._view[0] is not None:
+                        self.parking.note(self.preset, self._view[0].get("conversation_cache") or {}, time.time())
                 else:
                     self._view = (None, None)
             return self._view
@@ -1102,37 +1105,39 @@ class Gateway:
         state, since = self._engine_state()
         kind = status.engine_kind(hl, met)
         slots = status.at_once(met, tel)
-        flights = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
-        where, queue = status.place(flights, slots, status.engine_reading(met, tel, slots, now))
         presets, default = self.presets.get()
         running = self.preset if self.hold.strata_up and self.hold.loaded else None
-        mine = sorted((f for f in flights if f.token_id == tok.id), key=lambda f: f.started_at)
+        # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue
+        mine = sorted((f for f in self.inflight.values() if f.token_id == tok.id and f.route.kind in policy.GENERATING),
+                      key=lambda f: f.started_at)
         body = {
             "server": {"version": config.VERSION, "features": list(status.FEATURES)},
             "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
                        "preset": self.preset, "model": hl.get("model", self.net.model_id),
                        "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind},
             "speed": self.speeds.figures(self.preset, now),
-            "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met),
+            "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met, self.parking),
                               "cache": status.cache_figures(met), "recent": self.recent.counts(tok.id, now)},
-            "queue": queue,
+            "queue": status.queue(tel),
             "presets": [{"name": p["name"], "model": p["model"], "context": p["context"], "running": p["name"] == running,
                          "default": p["name"] == default, "at_once": p["at_once"]} for p in presets],
             "you": {"token": {"id": tok.id, "name": tok.name, "scopes": sorted(tok.scopes), "expires_at": tok.expires_at,
                               "networks": [str(n) for n in tok.networks], "rpm": tok.rpm, "concurrency": tok.concurrency},
-                    "requests": [self._my_request(f, where.get(f.rid) or {}, now) for f in mine]},
+                    "requests": [self._my_request(f, now) for f in mine]},
             "web": {"enabled": bool(tok.allows_scope(policy.WEB) and self.settings.web_allowed)},
         }
         await self._plain(send, 200, json_dumps(body), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
 
     @staticmethod
-    def _my_request(f: Flight, where: dict, now: float) -> dict:
+    def _my_request(f: Flight, now: float) -> dict:
+        w = status.where(f)
         held = f.held_ms + ((now - f.held_since) * 1000 if f.held_since else 0)
         s = f.parser.stats if f.parser else None
-        return {"rid": f.rid, "conversation": f.conversation, "phase": where.get("phase", "queued"),
-                "ahead": where.get("ahead", 0), "started_at": f.started_at, "held_ms": round(held),
-                "reading_for_s": where.get("reading_for_s"), "prompt_tokens": where.get("prompt_tokens"),
-                "prompt_read": where.get("prompt_read"), "written": s.tokens_so_far if s else 0}
+        # how long the engine has been reading the prompt, its size and what it has read: the engine's figures, which
+        # cannot be matched to this request for certain (status.where), so none of another request's is shown as its
+        return {"rid": f.rid, "conversation": f.conversation, "phase": w["phase"], "ahead": w["ahead"],
+                "started_at": f.started_at, "held_ms": round(held), "reading_for_s": None, "prompt_tokens": None,
+                "prompt_read": None, "written": s.tokens_so_far if s else 0}
 
     # ------------------------------------------------------------------------------------------------------- control
     def state(self) -> dict:
