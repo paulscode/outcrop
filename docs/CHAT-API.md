@@ -202,9 +202,9 @@ These keep the sidebar the same on every open console.
 
 `GET /v1/outcrop/status` on the API's ports (`http://YOUR-SERVER.local:8080`, `:8443` and the Ollama port `:11434`), with
 the app's own token as `Authorization: Bearer` or `x-api-key`. It tells an app what the server is doing, so a coding
-agent can show honest progress ("held: the server is switching presets", "waiting: the engine is busy with 1 request, 2
-wait", "answering: 850 tokens") and need not start more conversations than the server can serve. The gateway answers it
-itself (`gateway/status.py`); `/health` lists `"features": ["status"]` on servers that have it.
+agent can show honest progress ("queued: 1 request ahead of you", "reading the prompt: about 3,300 of 12,200 tokens",
+"answering: 850 tokens") and need not start more conversations than the server can serve. The gateway answers it itself
+(`gateway/status.py`); `/health` lists `"features": ["status"]` on servers that have it.
 
 **Rules:**
 - Any valid token may ask, whatever its scopes. The token's ports and allowed addresses still apply (403). Without a
@@ -262,28 +262,33 @@ interface Status {
 interface Request {
   rid: string // the request's X-Request-Id
   conversation: string | null // the prompt_cache_key it came with
-  phase: 'held' | 'waiting' | 'thinking' | 'answering'
-  ahead: number | null // 0 while it is written; null while it waits (its place in the engine's queue is not known)
+  phase: 'held' | 'waiting' | 'queued' | 'reading' | 'thinking' | 'answering'
+  ahead: number | null // queued: how many requests wait before it in the engine's queue; 0 once it is worked on
   started_at: number // unix seconds
   held_ms: number // how long the gateway has held it during a switch or a start
-  // the engine's figures for this request: how long it has read the prompt, the prompt's size and what it has read.
-  // null, since the engine cannot say which of its requests this is (below)
-  reading_for_s: number | null
-  prompt_tokens: number | null
-  prompt_read: number | null
+  // the engine's figures for this request, filled only when the server can tell which of the engine's requests is yours
+  reading_for_s: number | null // reading: for how long
+  prompt_tokens: number | null // the prompt's size, in tokens
+  prompt_read: number | null // reading: what the engine has read; null until it finishes its first chunk (8,192 tokens)
   written: number // tokens written so far, thinking included
 }
 ```
 
 - **Every field is always there**, `null` when it is not known.
-- **Phases**, as far as they are known for certain. `held`: the gateway holds it while a preset starts or the server
-  switches. `waiting`: the engine has it, either waiting its turn or reading the prompt. `thinking` and `answering`: it
-  is being written (a request without `stream` stays `waiting` until its answer comes, all at once). Which of the
-  engine's requests is yours, the engine cannot say: Strata gives each request an id of its own, not the `X-Request-Id`
-  the gateway sends. Guessing by order would go wrong whenever the engine has work that did not come through the gateway
-  (Strata's own page, through the console) or works on several requests at once, so a waiting request gets no place in
-  the queue and no figures of another's: `ahead`, `reading_for_s`, `prompt_tokens` and `prompt_read` are null. `queue`
-  says how busy the engine is.
+- **Phases.** `held`: the gateway holds it while a preset starts or the server switches. `queued`: it waits its turn at
+  the engine. `reading`: the engine reads its prompt. `thinking` and `answering`: it is being written (an answer that is
+  not streamed may show `reading` until it comes, when the engine does not say it is writing). `waiting`: the engine has
+  it, queued or reading, but the server cannot tell which of the engine's requests is yours, so it shows none of the
+  engine's figures for it (`ahead`, `reading_for_s`, `prompt_tokens` and `prompt_read` are null); `queue` still says how
+  busy the engine is.
+- **Which of the engine's requests is yours.** The engine gives each request an id of its own, not the `X-Request-Id`
+  the gateway sends, so the server pairs them by time, on the machine's one clock: when the gateway passed the request
+  on (after any hold) and when the engine queued one. It pairs only when that is unambiguous: a second after the
+  request was passed on, exactly one of the engine's requests was queued in that second, no other request passed on in
+  the second before could be that one, and every request the engine queued since is one the gateway passed on. Requests
+  passed on less than a second apart, or a request that reached the engine another way (Strata's own page, through the
+  console) close to yours, leave yours `waiting`. A pairing that becomes doubtful is dropped. So the engine's figures
+  appear a second or so after the request starts, and only when the server is sure they are yours.
 - **Conversations.** A request's `prompt_cache_key` (in OpenAI chat and Responses bodies) names its conversation when it
   is 1 to 120 printable characters; without one, each app of a token counts as one conversation.
 - **kept_ready is an upper bound, met with short conversations.** A long conversation takes more of the cache's budget
@@ -312,9 +317,9 @@ interface Request {
                "at_once": 1}],
   "you": {"token": {"id": "Ab12Cd34", "name": "laptop", "scopes": ["inference"], "expires_at": null,
                     "networks": ["192.168.1.0/24"], "rpm": null, "concurrency": null},
-          "requests": [{"rid": "req_9f2c41d07a1b", "conversation": "session-5af7", "phase": "waiting", "ahead": null,
-                        "started_at": 1794019001.4, "held_ms": 0, "reading_for_s": null,
-                        "prompt_tokens": null, "prompt_read": null, "written": 0}]},
+          "requests": [{"rid": "req_9f2c41d07a1b", "conversation": "session-5af7", "phase": "reading", "ahead": 0,
+                        "started_at": 1794019001.4, "held_ms": 0, "reading_for_s": 16.5,
+                        "prompt_tokens": 12200, "prompt_read": null, "written": 0}]},
   "web": {"enabled": false}
 }
 ```

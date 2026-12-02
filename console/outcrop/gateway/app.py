@@ -1107,9 +1107,11 @@ class Gateway:
         slots = status.at_once(met, tel)
         presets, default = self.presets.get()
         running = self.preset if self.hold.strata_up and self.hold.loaded else None
-        # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue
-        mine = sorted((f for f in self.inflight.values() if f.token_id == tok.id and f.route.kind in policy.GENERATING),
-                      key=lambda f: f.started_at)
+        # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue.  Everyone's
+        # go into the pairing with the engine's requests (status.pairs), which must be unambiguous among all of them
+        generations = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
+        paired, work, live = status.pairs(generations, tel), status.engine_list(tel), (met or {}).get("live")
+        mine = sorted((f for f in generations if f.token_id == tok.id), key=lambda f: f.started_at)
         body = {
             "server": {"version": config.VERSION, "features": list(status.FEATURES)},
             "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
@@ -1123,21 +1125,21 @@ class Gateway:
                          "default": p["name"] == default, "at_once": p["at_once"]} for p in presets],
             "you": {"token": {"id": tok.id, "name": tok.name, "scopes": sorted(tok.scopes), "expires_at": tok.expires_at,
                               "networks": [str(n) for n in tok.networks], "rpm": tok.rpm, "concurrency": tok.concurrency},
-                    "requests": [self._my_request(f, now) for f in mine]},
+                    "requests": [self._my_request(f, status.where(f, paired.get(f.rid), work, live, now), now)
+                                 for f in mine]},
             "web": {"enabled": bool(tok.allows_scope(policy.WEB) and self.settings.web_allowed)},
         }
         await self._plain(send, 200, json_dumps(body), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
 
     @staticmethod
-    def _my_request(f: Flight, now: float) -> dict:
-        w = status.where(f)
+    def _my_request(f: Flight, w: dict, now: float) -> dict:
+        """One of the caller's requests; w: where it is (status.where), with the engine's figures only when paired."""
         held = f.held_ms + ((now - f.held_since) * 1000 if f.held_since else 0)
         s = f.parser.stats if f.parser else None
-        # how long the engine has been reading the prompt, its size and what it has read: the engine's figures, which
-        # cannot be matched to this request for certain (status.where), so none of another request's is shown as its
         return {"rid": f.rid, "conversation": f.conversation, "phase": w["phase"], "ahead": w["ahead"],
-                "started_at": f.started_at, "held_ms": round(held), "reading_for_s": None, "prompt_tokens": None,
-                "prompt_read": None, "written": s.tokens_so_far if s else 0}
+                "started_at": f.started_at, "held_ms": round(held), "reading_for_s": w["reading_for_s"],
+                "prompt_tokens": w["prompt_tokens"], "prompt_read": w["prompt_read"],
+                "written": max(s.tokens_so_far if s else 0, w["written"])}
 
     # ------------------------------------------------------------------------------------------------------- control
     def state(self) -> dict:

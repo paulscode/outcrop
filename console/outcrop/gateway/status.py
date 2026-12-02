@@ -230,18 +230,95 @@ def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None 
 
 # ------------------------------------------------------------------------------------------------- where requests are
 
-def where(f) -> dict:
-    """Where one of the caller's requests is, as far as it is known for certain.  The gateway knows a request it holds
-    during a switch or a start, and the tokens of the answer it passes on.  In between the engine has it, waiting its
-    turn or reading the prompt, and which one, and how far, only the engine knows: its list of requests cannot be matched
-    to the gateway's (Strata gives each request an id of its own, fixtures/live_snaps.json, not the X-Request-Id the
-    gateway sends, so the request log pairs them by time).  Telling them apart by order goes wrong as soon as the engine
-    has work the gateway did not pass on (Strata's own page, through the console), or works on several at once, so such
-    a request is "waiting", and nothing of another request is put on it: `ahead` and its prompt's figures stay unknown."""
+# How long after the gateway passes a request on the engine may queue it, to be paired with it (pairs).  The engine
+# notes queued_at once it has read the body and counted the prompt's tokens (fixtures/live_snaps.json: the size is
+# there with the first queued_at, admitted 15 us later), which takes longer the longer the prompt: tens of milliseconds,
+# a few hundred for a full 262K-token context.  The fake engine notes it a few milliseconds after the gateway sends.
+# One second covers that with room; a request queued later is not paired, and requests passed on more than a second
+# apart are paired each on its own.
+PAIR_WINDOW_S = 1.0
+
+
+def engine_list(tel: dict | None) -> list[dict]:
+    """The requests the engine holds, as it lists them (/v1/telemetry work.requests)."""
+    reqs = ((tel or {}).get("work") or {}).get("requests")
+    return [r for r in reqs if isinstance(r, dict)] if isinstance(reqs, list) else []
+
+
+def pairs(forwarded: list, tel: dict | None) -> dict:
+    """The gateway's generation requests paired with the engine's own, {rid: the engine's request}.
+
+    The engine's requests carry ids of their own (Strata does not keep the X-Request-Id the gateway sends;
+    fixtures/live_snaps.json), so they are paired by time: the gateway notes when it passes a request on (forwarded_at,
+    after any hold), the engine when it queues one (queued_at), on the same clock.  Only when it is unambiguous:
+      - the engine's list is complete, and was taken PAIR_WINDOW_S or more after the request was passed on;
+      - exactly one of the engine's requests was queued in that window;
+      - that one lies in the window of no other request the gateway passed on;
+      - every request the engine queued since then lies in the window of one the gateway passed on: one that does not
+        came another way (Strata's own page, through the console) or took longer than the window, and could be this one.
+    Worked out anew at every answer, so a pairing that becomes doubtful is dropped, never kept."""
+    w = (tel or {}).get("work") or {}
+    reqs, sampled = w.get("requests"), _num((tel or {}).get("sampled_at"))
+    if not isinstance(reqs, list) or w.get("requests_omitted") or sampled is None:
+        return {}
+    if any(not isinstance(r, dict) or _num(r.get("queued_at")) is None for r in reqs):
+        return {}                               # one the engine does not date could be any of them
+    eng = [(_num(r["queued_at"]), r) for r in reqs]
+    sent = [f.forwarded_at for f in forwarded if f.forwarded_at is not None]
+
+    def inside(t: float, q: float) -> bool:
+        return t <= q <= t + PAIR_WINDOW_S
+
+    # for each of the engine's requests, how many of those passed on could be it; the latest that none could be
+    owners = [sum(1 for u in sent if inside(u, q)) for q, _ in eng]
+    stray = max((q for (q, _), n in zip(eng, owners) if n == 0), default=float("-inf"))
+    out = {}
+    for f in forwarded:
+        t = f.forwarded_at
+        if t is None or sampled < t + PAIR_WINDOW_S:
+            continue                            # passed on too recently for this reading: its own may not show yet
+        if stray >= t:
+            continue                            # the engine queued one since that no request passed on explains
+        mine = [i for i, (q, _) in enumerate(eng) if inside(t, q)]
+        if len(mine) == 1 and owners[mine[0]] == 1:
+            out[f.rid] = eng[mine[0]][1]
+    return out
+
+
+def where(f, r: dict | None = None, work: list = (), live: dict | None = None, now: float = 0.0) -> dict:
+    """Where one of the caller's requests is, as far as it is known: {phase, ahead, prompt_tokens, prompt_read,
+    reading_for_s, written}.  The gateway itself knows a request it holds during a switch or a start, and the tokens of
+    the answer it passes on.  In between the engine has it, waiting its turn or reading the prompt, and only the engine's
+    figures say which and how far: they are used when the request is paired with one of the engine's (pairs; r, among
+    `work`, the engine's list).  Without a pair it is "waiting", and nothing of another request is put on it."""
+    out = {"phase": "waiting", "ahead": None, "prompt_tokens": None, "prompt_read": None, "reading_for_s": None,
+           "written": 0}
     if f.phase == "held":
-        return {"phase": "held", "ahead": None}
-    if f.phase in ("thinking", "answering"):
-        return {"phase": f.phase, "ahead": 0}
-    if f.phase == "done":                       # the engine has finished; the end of the answer is on its way
-        return {"phase": "answering", "ahead": 0}
-    return {"phase": "waiting", "ahead": None}
+        return {**out, "phase": "held"}
+    if r is not None:
+        out["prompt_tokens"] = _int(r.get("prompt_tokens"))
+    if f.phase in ("thinking", "answering", "done"):        # done: the engine has finished, the end is on its way
+        return {**out, "phase": "answering" if f.phase == "done" else f.phase, "ahead": 0}
+    if r is None or r.get("state") not in ("queued", "admitted"):
+        return out
+    if r["state"] == "queued":                  # its place in the engine's own queue: the waiting ones queued before it
+        q = _num(r.get("queued_at")) or 0.0
+        ahead = sum(1 for x in work if x.get("state") == "queued" and (_num(x.get("queued_at")) or 0.0) < q)
+        return {**out, "phase": "queued", "ahead": ahead}
+    # at work: reading the prompt, or writing an answer the gateway does not see yet (one not streamed).  The real engine
+    # says what it has read only in /metrics live, of the request it works on: this one's when it is the only one at work
+    # and the prompt's size is the same
+    read, written, thinking = _int(r.get("prompt_read")), _int(r.get("generated")) or 0, False
+    live = live or {}
+    alone = sum(1 for x in work if x.get("state") == "admitted") == 1
+    if alone and out["prompt_tokens"] is not None and _int(live.get("prompt_tokens")) == out["prompt_tokens"]:
+        if live.get("state") == "reading" and read is None:
+            read = _int(live.get("prompt_read"))
+        elif live.get("state") == "generating":
+            written = max(written, _int(live.get("generated")) or 0)
+            thinking = "think" in str(live.get("phase") or "")
+    if written:
+        return {**out, "phase": "thinking" if thinking else "answering", "ahead": 0, "written": written}
+    since = _num(r.get("admitted_at"))
+    return {**out, "phase": "reading", "ahead": 0, "prompt_read": read,
+            "reading_for_s": round(max(0.0, now - since), 1) if since is not None else None}

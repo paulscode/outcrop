@@ -305,51 +305,137 @@ def test_held_while_the_gateway_holds_it(stack):
     assert th.out["status"] == 200
 
 
-def test_waiting_behind_others_with_the_engines_own_count(stack):
-    """The engine has it, behind others; where exactly, only the engine knows, and its list cannot name the request."""
+def size_of(messages) -> int:
+    """The prompt's size as the fake engine counts it (fakestrata/server.py H._prompt_tokens)."""
+    return max(1, len(json.dumps(messages)) // 4)
+
+
+def straight_to_the_engine(stack, content: str) -> threading.Thread:
+    """A request posted to the engine directly, with its internal key, as Strata's own page through the console does."""
+    th = threading.Thread(daemon=True, target=lambda: httpx.post(
+        stack.fake.url + "/v1/chat/completions", headers=auth(UPSTREAM_KEY), timeout=60,
+        json=chat(messages=[{"role": "user", "content": content}])))
+    th.start()
+    return th
+
+
+def test_one_request_pairs_and_shows_what_the_engine_has_read(stack):
+    """Alone at the engine, it pairs with the engine's request once the pairing window has closed: the prompt's size at
+    once, what has been read only once a chunk is done, and for how long."""
+    t = stack.token()
+    stack.fake.set(prefill_tps=2000, prefill_cap=1000, first_delay_s=3.0)          # the first chunk done after 3.5 s
+    msgs = [{"role": "user", "content": "x" * 24000}]                                  # ~6,000 tokens
+    th = background(stack, t, chat(stream=True, messages=msgs))
+    st = until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "reading")
+    r = mine(st)[0]
+    assert (r["ahead"], r["prompt_tokens"], r["prompt_read"]) == (0, size_of(msgs), None)
+    assert 1.0 <= r["reading_for_s"] < 3.5 and st["queue"] == {"running": 1, "waiting": 0}
+    st = until(stack, t, lambda s: mine(s) and mine(s)[0]["prompt_read"] is not None)
+    r = mine(st)[0]
+    assert r["phase"] == "reading" and r["prompt_read"] % 1000 == 0 and 1000 <= r["prompt_read"] < r["prompt_tokens"]
+    assert r["reading_for_s"] >= 3.0
+    stack.fake.set(prefill_tps=200000)
+    th.join(20)
+    assert th.out["status"] == 200
+
+
+def test_queued_with_its_place_in_the_engines_queue(stack):
+    """Passed on more than a second apart, each request pairs with its own: the engine's queue says how many wait before
+    it."""
     me, other = stack.token("me"), stack.token("other")
-    stack.fake.set(decode_tps=20, answer_tokens=120)                    # six seconds an answer
+    stack.fake.set(decode_tps=20, answer_tokens=200)                    # ten seconds an answer
     first = background(stack, other)
     until(stack, other, lambda s: [r["phase"] for r in mine(s)] == ["answering"])
+    time.sleep(1.2)
     second = background(stack, other)
-    until(stack, me, lambda s: s["queue"] == {"running": 1, "waiting": 1})
+    time.sleep(1.2)
     third = background(stack, me)
-    st = until(stack, me, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 1, "waiting": 2})
+    st = until(stack, me, lambda s: mine(s) and mine(s)[0]["phase"] == "queued")
     r = mine(st)[0]
-    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and r["written"] == 0
-    assert [x["phase"] for x in mine(ask(stack, other))] == ["answering", "waiting"]
+    assert (r["ahead"], r["prompt_tokens"], r["prompt_read"], r["reading_for_s"]) == (1, size_of(chat()["messages"]),
+                                                                                      None, None)
+    assert st["queue"] == {"running": 1, "waiting": 2}
+    theirs = until(stack, other, lambda s: [x["phase"] for x in mine(s)] == ["answering", "queued"])
+    assert [x["ahead"] for x in mine(theirs)] == [0, 0]
     stack.fake.set(decode_tps=2000)
     for th in (first, second, third):
         th.join(20)
         assert th.out["status"] == 200
 
 
-def test_a_prompt_being_read_is_waiting_without_the_engines_figures(stack):
-    """Even alone at the engine while it reads the prompt: the engine's figures are not put on the request, since
-    nothing says for certain that they are its own."""
+def test_two_passed_on_close_together_do_not_pair(stack):
+    """Each lies in the other's window: neither is given the engine's figures."""
+    me, other = stack.token("me"), stack.token("other")
+    stack.fake.set(decode_tps=20, answer_tokens=200)
+    busy = background(stack, other)                         # the engine is busy: the next two wait their turn
+    until(stack, other, lambda s: [r["phase"] for r in mine(s)] == ["answering"])
+    time.sleep(1.2)
+    mine_ = background(stack, me)
+    theirs = background(stack, other)                       # a moment later
+    until(stack, me, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 1, "waiting": 2})
+    time.sleep(2.2)                                         # both windows have closed in the engine's next reading
+    r = mine(ask(stack, me))[0]
+    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN
+    assert [(x["phase"], x["ahead"]) for x in mine(ask(stack, other))] == [("answering", 0), ("waiting", None)]
+    stack.fake.set(decode_tps=2000)
+    for th in (busy, mine_, theirs):
+        th.join(20)
+        assert th.out["status"] == 200
+
+
+def test_a_request_posted_straight_to_the_engine_soon_after_makes_it_ambiguous(stack):
+    """Strata's own page posts to the engine within the window of a request through the gateway: either of the two
+    could be that request's, so neither is shown with the engine's figures."""
     t = stack.token()
-    stack.fake.set(prefill_tps=2000, prefill_cap=1000, first_delay_s=1.0)
-    th = background(stack, t, chat(stream=True, messages=[{"role": "user", "content": "x" * 24000}]))   # ~6,000 tokens
-    until(stack, t, lambda s: s["queue"] == {"running": 1, "waiting": 0} and len(mine(s)) == 1)
-    live = engine_live(stack)
-    assert live["state"] == "reading" and live["prompt_tokens"] > 6000                  # the engine has figures
+    stack.fake.set(decode_tps=20, answer_tokens=200)
+    first = straight_to_the_engine(stack, "busy")              # the engine is busy: the next two wait their turn
+    for _ in range(100):
+        if engine_live(stack)["state"] != "idle":
+            break
+        time.sleep(0.05)
+    time.sleep(1.2)
+    th = background(stack, t)
+    time.sleep(0.2)
+    second = straight_to_the_engine(stack, "z" * 8000)          # ~2,000 tokens, in the request's window
+    until(stack, t, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 1, "waiting": 2})
+    time.sleep(2.2)
     st = ask(stack, t)
     r = mine(st)[0]
-    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and live["prompt_tokens"] not in numbers(st)
-    stack.fake.set(prefill_tps=200000)
-    th.join(20)
-    assert th.out["status"] == 200
+    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN
+    assert size_of([{"role": "user", "content": "z" * 8000}]) not in numbers(st)
+    stack.fake.set(decode_tps=2000)
+    for x in (first, th, second):
+        x.join(30)
+
+
+def test_a_pairing_that_becomes_doubtful_is_dropped(stack):
+    """Paired, then the engine queues a request no request through the gateway explains (it could be this one's, late):
+    the pairing goes."""
+    t = stack.token()
+    stack.fake.set(decode_tps=20, answer_tokens=200)
+    first = straight_to_the_engine(stack, "busy")
+    for _ in range(100):
+        if engine_live(stack)["state"] != "idle":
+            break
+        time.sleep(0.05)
+    time.sleep(1.2)
+    th = background(stack, t)
+    until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "queued")
+    later = straight_to_the_engine(stack, "w" * 4000)
+    st = until(stack, t, lambda s: s["queue"] == {"running": 1, "waiting": 2})
+    r = mine(st)[0]
+    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN
+    stack.fake.set(decode_tps=2000)
+    for x in (first, th, later):
+        x.join(30)
 
 
 def test_work_that_did_not_come_through_the_gateway_is_never_put_on_a_request(stack):
-    """Strata's own page, through the console, posts to the engine directly.  While the engine reads that prompt, a
-    request through the gateway waits: it gets nothing of the other one, and the queue counts both."""
+    """Strata's own page, through the console, posts to the engine directly, before the request through the gateway:
+    that one is queued behind it with its own figures, and none of the other's."""
     t = stack.token()
     stack.fake.set(prefill_tps=2000, first_delay_s=1.0, decode_tps=20, answer_tokens=120)
-    outside = threading.Thread(daemon=True, target=lambda: httpx.post(
-        stack.fake.url + "/v1/chat/completions", headers=auth(UPSTREAM_KEY), timeout=60,
-        json=chat(messages=[{"role": "user", "content": "y" * 20000}])))
-    outside.start()
+    outside = straight_to_the_engine(stack, "y" * 20000)
     for _ in range(100):
         live = engine_live(stack)
         if live["state"] == "reading":
@@ -357,9 +443,11 @@ def test_work_that_did_not_come_through_the_gateway_is_never_put_on_a_request(st
         time.sleep(0.05)
     assert live["state"] == "reading" and live["prompt_tokens"] > 5000
     th = background(stack, t)
-    st = until(stack, t, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 1, "waiting": 1})
+    st = until(stack, t, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 1, "waiting": 1}
+               and mine(s)[0]["phase"] == "queued")
     r = mine(st)[0]
-    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and live["prompt_tokens"] not in numbers(st)
+    assert (r["ahead"], r["prompt_tokens"]) == (0, size_of(chat()["messages"]))
+    assert live["prompt_tokens"] not in numbers(st)
     stack.fake.set(prefill_tps=200000, decode_tps=2000)
     th.join(30)
     outside.join(30)
@@ -389,7 +477,7 @@ def test_thinking_then_answering_with_the_tokens_written(stack):
     th = background(stack, t)
     st = until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "thinking" and mine(s)[0]["written"] >= 2)
     r = mine(st)[0]
-    assert r["ahead"] == 0 and r["prompt_tokens"] is None
+    assert r["ahead"] == 0 and r["prompt_read"] is None and r["reading_for_s"] is None
     until(stack, t, lambda s: s["queue"] == {"running": 1, "waiting": 0})              # the engine's count, a second late
     st = until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "answering")
     assert mine(st)[0]["written"] >= 40
@@ -408,16 +496,20 @@ def test_several_at_once_with_the_engines_slots(stack):
         th.join(20)
 
 
-def test_several_at_once_a_request_waiting_gets_no_guess(stack):
-    """The dense preset works on several at once: which of the waiting requests it reads, it cannot say."""
+def test_two_slots_pair_each_request_with_its_own(stack):
+    """Two at work at once (the dense preset can): a third request passed on later pairs with its own, behind them."""
     me, other = stack.token("me"), stack.token("other")
-    stack.fake.set(slots=2, decode_tps=20, answer_tokens=120)
-    others = [background(stack, other) for _ in range(2)]
+    stack.fake.set(slots=2, decode_tps=20, answer_tokens=200)
+    others = [background(stack, other)]
+    time.sleep(1.2)
+    others.append(background(stack, other))
     until(stack, other, lambda s: [r["phase"] for r in mine(s)] == ["answering", "answering"])
+    time.sleep(1.2)
     th = background(stack, me)
-    st = until(stack, me, lambda s: len(mine(s)) == 1 and s["queue"] == {"running": 2, "waiting": 1})
+    st = until(stack, me, lambda s: mine(s) and mine(s)[0]["phase"] == "queued")
     r = mine(st)[0]
-    assert r["phase"] == "waiting" and unknowns(r) == UNKNOWN and st["conversations"]["at_once"] == 2
+    assert (r["ahead"], r["prompt_tokens"]) == (0, size_of(chat()["messages"]))
+    assert st["queue"] == {"running": 2, "waiting": 1} and st["conversations"]["at_once"] == 2
     stack.fake.set(decode_tps=2000)
     for x in (*others, th):
         x.join(20)
@@ -589,15 +681,77 @@ def test_kept_ready_rule(kind, slots, met, want):
     assert status.kept_ready(kind, slots, met) == want
 
 
-def test_where_says_only_what_is_known():
-    def fl(phase, fwd=1.0):
-        return types.SimpleNamespace(phase=phase, forwarded_at=fwd)
-    assert status.where(fl("held", None)) == {"phase": "held", "ahead": None}
-    assert status.where(fl("waiting", None)) == {"phase": "waiting", "ahead": None}       # not at the engine yet
-    assert status.where(fl("waiting")) == {"phase": "waiting", "ahead": None}             # queued or read: unknown
-    assert status.where(fl("thinking")) == {"phase": "thinking", "ahead": 0}
-    assert status.where(fl("answering")) == {"phase": "answering", "ahead": 0}
-    assert status.where(fl("done")) == {"phase": "answering", "ahead": 0}
+def fl(rid="a", phase="waiting", fwd=None):
+    return types.SimpleNamespace(rid=rid, phase=phase, forwarded_at=fwd)
+
+
+def er(queued_at, state="queued", **kw) -> dict:
+    """One of the engine's requests, as /v1/telemetry lists it."""
+    return {"queued_at": queued_at, "state": state, "prompt_tokens": 100, "prompt_read": None, **kw}
+
+
+def tel(*reqs, sampled=100.0, omitted=0) -> dict:
+    return {"sampled_at": sampled, "work": {"requests": list(reqs), "requests_omitted": omitted}}
+
+
+def test_where_without_a_pair_says_only_what_the_gateway_knows():
+    def phase(f):
+        w = status.where(f)
+        return w["phase"], w["ahead"], w["prompt_tokens"]
+    assert phase(fl(phase="held")) == ("held", None, None)
+    assert phase(fl()) == ("waiting", None, None)                                     # not at the engine yet
+    assert phase(fl(fwd=1.0)) == ("waiting", None, None)                              # queued or read: unknown
+    assert phase(fl(phase="thinking", fwd=1.0)) == ("thinking", 0, None)
+    assert phase(fl(phase="answering", fwd=1.0)) == ("answering", 0, None)
+    assert phase(fl(phase="done", fwd=1.0)) == ("answering", 0, None)
+
+
+def test_pairs_only_when_unambiguous():
+    a, b, c = fl("a", fwd=10.0), fl("b", fwd=10.5), fl("c", fwd=20.0)
+    ra, rb, rc = er(10.01), er(10.6), er(20.01)
+    assert status.pairs([a, c], tel(ra, rc)) == {"a": ra, "c": rc}                    # each alone in its window
+    assert status.pairs([a, b], tel(ra, rb)) == {}                                    # in each other's window
+    assert status.pairs([a], tel(ra, er(10.9))) == {}                                 # two in its window
+    assert status.pairs([c], tel(rc, sampled=20.5)) == {}                             # read before the window closed
+    assert status.pairs([a], tel(ra, er(15.0))) == {}                                 # queued since, explained by none
+    assert status.pairs([c], tel(er(19.5, "admitted"), rc)) == {"c": rc}              # before it: cannot be it
+    assert status.pairs([a], tel(ra, omitted=2)) == {}                                # the engine left some out
+    assert status.pairs([a], tel(ra, {"state": "queued"})) == {}                      # one it does not date
+    assert status.pairs([a], {"work": {"requests": [ra]}}) == {}                      # nor when it read them
+    assert status.pairs([fl("x")], tel(ra)) == {}                                     # not passed on yet
+
+
+def test_pairing_stays_cheap_with_many_requests():
+    """Every answer pairs all requests in flight: 300 of them (a hold released at once) must not hold the gateway up."""
+    flights = [fl(str(i), fwd=10.0 + 2 * i) for i in range(300)]
+    reqs = [er(10.001 + 2 * i) for i in range(300)]
+    t0 = time.monotonic()
+    got = status.pairs(flights, tel(*reqs, sampled=10_000.0))
+    assert len(got) == 300 and time.monotonic() - t0 < 1.0
+
+
+def test_where_with_a_pair_takes_the_engines_figures():
+    f = fl(fwd=10.0)
+    busy, before, mine_ = er(8.0, "admitted", admitted_at=8.0), er(9.0), er(10.0)
+    w = status.where(f, mine_, [busy, before, mine_], None, 20.0)
+    assert (w["phase"], w["ahead"], w["prompt_tokens"], w["prompt_read"], w["reading_for_s"]) == ("queued", 1, 100, None,
+                                                                                                   None)
+    reading = er(10.0, "admitted", admitted_at=12.0)
+    live = {"state": "reading", "prompt_tokens": 100, "prompt_read": 8192}
+    w = status.where(f, reading, [reading], live, 20.0)
+    assert (w["phase"], w["ahead"], w["prompt_read"], w["reading_for_s"]) == ("reading", 0, 8192, 8.0)
+    # the live view is another request's when its size differs, or when two are at work
+    assert status.where(f, reading, [reading], {**live, "prompt_tokens": 99}, 20.0)["prompt_read"] is None
+    assert status.where(f, reading, [reading, busy], live, 20.0)["prompt_read"] is None
+    assert status.where(f, er(10.0, "admitted", prompt_read=4096), [busy], None, 20.0)["prompt_read"] == 4096
+    # an answer not streamed is being written, though the gateway sees no token
+    gen = {"state": "generating", "phase": "thinking", "prompt_tokens": 100, "generated": 7}
+    w = status.where(f, reading, [reading], gen, 20.0)
+    assert (w["phase"], w["written"], w["prompt_read"]) == ("thinking", 7, None)
+    assert status.where(f, {**reading, "generated": 3}, [reading], None, 20.0)["phase"] == "answering"
+    # the gateway's own knowledge comes first; a state the gateway does not know leaves it waiting
+    assert status.where(fl(phase="answering", fwd=10.0), reading, [reading], live, 20.0)["phase"] == "answering"
+    assert status.where(f, er(10.0, "finishing"), [], None, 20.0)["phase"] == "waiting"
 
 
 def test_the_queue_is_the_engines_own_count():
