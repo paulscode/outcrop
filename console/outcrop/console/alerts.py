@@ -19,7 +19,7 @@ import time
 
 import httpx
 
-from ..common import config, db
+from ..common import config, db, policy
 
 log = logging.getLogger("outcrop.console")
 TG_FILE = config.STATE / "telegram.json"
@@ -316,6 +316,8 @@ class Alerts:
         self.open("auth_burst", f"{key}:{now:.0f}", summary, details, notify_only=True)
 
     def observe_auth_fail(self, ev: dict) -> None:
+        if ev.get("reason") in policy.NOT_BAD_CREDENTIAL:
+            return                  # a valid token over its own limits (or outside its scopes): not a bad token
         now = time.time()
         self.auth_fails.append((now, ev.get("ip")))
         recent = [x for x in self.auth_fails if now - x[0] < 300]

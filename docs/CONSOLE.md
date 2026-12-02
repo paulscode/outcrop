@@ -84,7 +84,7 @@ token is kept in `~/.outcrop/state/telegram.json` (0600), not in the database.
 | GPU contention | another process uses the GPU for 30 s (a remote desktop session cost 7 to 15% of decode speed) |
 | Disk | under 10% free |
 | API opened or closed | each time, including when an open window ends by itself |
-| Bursts | 5 failed console sign-ins in 10 minutes, or 20 requests without a valid token in 5 minutes |
+| Bursts | 5 failed console sign-ins in 10 minutes, or 20 requests without a valid token in 5 minutes (a valid token refused for its own limits, port, network or scopes is not one of them) |
 | Token expiry | a token expires within 7 days |
 | Long jobs | a benchmark longer than a minute finished |
 

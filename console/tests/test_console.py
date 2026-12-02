@@ -189,6 +189,22 @@ def test_events_and_access_view(console):
     assert a["mode"]["mode"] == "enforced" and a["tokenless"]["enabled"] is False
 
 
+def test_a_valid_tokens_refusals_are_not_a_client_without_a_token(console):
+    """Refused for its own limits, port, network or scopes, a token is still a token: the Access page leaves it out of the
+    clients calling without one, and keeps those that sent none or a bad one (and anyone over the open mode's limit)."""
+    login(console)
+    now = time.time()
+    rows = [("192.0.2.1", "tok_a", "limit"), ("192.0.2.2", "tok_a", "listener"), ("192.0.2.3", "tok_a", "network"),
+            ("192.0.2.4", "tok_a", "scope"), ("192.0.2.5", "tok_b", "revoked"), ("192.0.2.6", None, "unknown key sk-a…"),
+            ("192.0.2.7", None, "missing"), ("192.0.2.8", None, "limit")]
+    for i, (ip, tid, why) in enumerate(rows):
+        console.con.execute("INSERT INTO requests (rid, started_at, listener, client_ip, app, token_id, auth, auth_reason, "
+                            "method, path, route_class, status, outcome) VALUES (?, ?, 'openai', ?, 'curl', ?, 'denied', ?, "
+                            "'POST', '/v1/chat/completions', 'inference', 403, 'denied')", (f"req_{i}", now, ip, tid, why))
+    anon = console.get("/api/access").json()["anonymous"]
+    assert sorted(a["client_ip"] for a in anon) == ["192.0.2.5", "192.0.2.6", "192.0.2.7", "192.0.2.8"]
+
+
 def test_new_session_id_at_every_sign_in(console):
     login(console)
     first = console.cookies.get("outcrop")

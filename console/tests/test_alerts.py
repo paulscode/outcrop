@@ -3,9 +3,10 @@ import json
 import time
 import types
 
+import httpx
 import pytest
 
-from outcrop.common import db
+from outcrop.common import db, policy
 from outcrop.console import alerts as A
 
 
@@ -170,6 +171,39 @@ def test_bursts_are_one_off_with_a_cooldown(eng):
     rows = [dict(r) for r in eng.con.execute("SELECT * FROM alerts WHERE rule='auth_burst'")]
     assert len(rows) == 1 and rows[0]["closed_at"] is not None           # sent once, nothing left open
     assert len(eng.sent) == 1 and "failed console sign-ins" in eng.sent[0]
+
+
+def test_a_valid_token_refused_for_its_own_limits_is_not_a_bad_token(stack, eng):
+    """A client over its own token's limits gets 429s (an app polling the status endpoint from several windows at once
+    too: the reviews' demonstration), and one outside its token's port, network or scopes 403s: however many, none of
+    them is a bad token.  Twenty requests with a key the gateway does not know are.  The gateway's own refusals, fed to
+    the alerts as the console does (live.py)."""
+    def get(key, path="/v1/models"):
+        return httpx.get(stack.url + path, headers={"Authorization": f"Bearer {key}"}).status_code
+
+    def refusals():
+        evs = [e for e in stack.gw.hub.recent if e["type"] == "auth.fail" and e["seq"] > seen[0]]
+        seen[0] = max([seen[0], *(e["seq"] for e in evs)])
+        return evs
+
+    seen = [0]
+    keys = [stack.token("busy", rpm=1), stack.token("ollama-only", listeners=["ollama"]),
+            stack.token("elsewhere", cidrs=["198.51.100.0/24"]), stack.token("telemetry-only", scopes=["telemetry"])]
+    codes = [get(k) for k in keys for _ in range(25)]
+    assert codes == [200] + [429] * 24 + [403] * 75
+    poller = stack.token("poller")
+    polls = [get(poller, "/v1/outcrop/status") for _ in range(30)]          # its own limit: five a second, ten at once
+    assert polls.count(429) >= 10
+    evs = refusals()
+    assert len(evs) == 99 + polls.count(429) and {e["reason"] for e in evs} == {"limit", "listener", "network", "scope"}
+    assert {e["reason"] for e in evs} == policy.NOT_BAD_CREDENTIAL
+    for ev in evs:
+        eng.observe_auth_fail(ev)
+    assert eng.sent == [] and not eng.con.execute("SELECT 1 FROM alerts WHERE rule='auth_burst'").fetchone()
+    assert {get("sk-not-a-key") for _ in range(20)} == {401}
+    for ev in refusals():
+        eng.observe_auth_fail(ev)
+    assert len(eng.sent) == 1 and "20 requests with no valid token" in eng.sent[0]
 
 
 def test_hardware_change_is_offered_once_and_a_move_told_once(eng, monkeypatch):

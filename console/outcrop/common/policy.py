@@ -318,6 +318,12 @@ class Decision:
     reserved: bool = False          # a concurrency slot was taken for it (Limits.check): the gateway gives it back
 
 
+# refusals (Decision.reason) that say nothing against the credential: a valid token over its own limits, or outside its
+# scopes, ports or networks, and anyone over the open mode's rate limit ("limit" too).  The console counts none of them as
+# a bad token: a client that asks too often must not set off the alert, nor a token show as a client without one
+NOT_BAD_CREDENTIAL = frozenset({"limit", "scope", "listener", "network"})
+
+
 def unknown_hint(presented: str | None) -> str:
     if not presented:
         return ""

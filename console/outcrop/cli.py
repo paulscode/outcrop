@@ -216,7 +216,7 @@ def cmd_auth(a):
         if a.action in (None, "status"):
             print(f"{B}Access:{X}   {auth_summary(c)}")
             rows = c.execute("SELECT client_ip, app, count(*) n, max(started_at) last, "
-                             "sum(auth='denied') denied FROM requests WHERE auth IN ('open','denied','tokenless') "
+                             f"sum(auth='denied') denied FROM requests WHERE {db.WITHOUT_A_VALID_TOKEN} "
                              "AND route_class != 'public' AND started_at > ? GROUP BY client_ip, app ORDER BY last DESC "
                              "LIMIT 20", (time.time() - 7 * 86400,)).fetchall()
             if rows:

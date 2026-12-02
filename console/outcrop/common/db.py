@@ -11,9 +11,15 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import config
+from . import config, policy
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
+
+# the request log's rows from callers without a valid token (the Access page's list, `outcrop auth`): let in without one
+# (open mode, the token-less Ollama option) or refused for want of one.  Not a valid token refused for its own limits,
+# scopes, ports or networks (policy.NOT_BAD_CREDENTIAL): that caller has a token
+WITHOUT_A_VALID_TOKEN = ("auth IN ('open', 'denied', 'tokenless') AND NOT (auth = 'denied' AND token_id IS NOT NULL AND "
+                         "auth_reason IN (" + ", ".join(f"'{r}'" for r in sorted(policy.NOT_BAD_CREDENTIAL)) + "))")
 
 
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
