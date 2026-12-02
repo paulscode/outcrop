@@ -1138,7 +1138,7 @@ class Gateway:
                        "preset": self.preset, "model": hl.get("model", self.net.model_id),
                        "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind},
             "speed": self.speeds.figures(self.preset, now),
-            "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met, self.parking),
+            "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met, self.parking, now),
                               "cache": status.cache_figures(met), "recent": self.recent.counts(tok.id, now)},
             "queue": status.queue(tel),
             "presets": [{"name": p["name"], "model": p["model"], "context": p["context"], "running": p["name"] == running,

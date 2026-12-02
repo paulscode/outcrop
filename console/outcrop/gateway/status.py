@@ -187,13 +187,14 @@ def queue(tel: dict | None) -> dict:
 
 class Parking:
     """What the engine's conversation cache did lately, from its own counters in /metrics at each reading the status
-    endpoint takes: the most conversations it held parked at once, and whether it evicted one, over the last WINDOW_S
-    seconds of the preset that runs.  A counter that goes back (the engine started again) starts the window over."""
+    endpoint takes: the most conversations it held parked at once, and whether it evicted one, over the readings of the
+    last WINDOW_S seconds of the preset that runs.  None older: nobody may have asked for hours, and what the cache did
+    then says nothing of now.  A counter that goes back (the engine started again) starts over."""
     WINDOW_S = 600
 
     def __init__(self):
         self.preset: str | None = None
-        self.seen: collections.deque = collections.deque()       # (at, parked, evictions), the last one before the window first
+        self.seen: collections.deque = collections.deque()       # (at, parked, evictions), the oldest first
 
     def note(self, preset: str | None, cc: dict, now: float) -> None:
         parked, evictions = _int(cc.get("parked")), _int(cc.get("evictions"))
@@ -203,17 +204,22 @@ class Parking:
             self.preset = preset
             self.seen.clear()
         self.seen.append((now, parked, evictions))
-        while len(self.seen) > 1 and self.seen[1][0] <= now - self.WINDOW_S:
+        self._trim(now)
+
+    def _trim(self, now: float) -> None:
+        while self.seen and self.seen[0][0] <= now - self.WINDOW_S:
             self.seen.popleft()
 
-    def lately(self) -> tuple[int, bool] | None:
-        """(the most parked at once, whether one was evicted), or None before the first reading."""
+    def lately(self, now: float) -> tuple[int, bool] | None:
+        """(the most parked at once, whether one was evicted) over the readings of the last WINDOW_S seconds, or None
+        without any.  An eviction shows as the counter going up between two of them."""
+        self._trim(now)
         if not self.seen:
             return None
         return max(p for _, p, _ in self.seen), self.seen[-1][2] > self.seen[0][2]
 
 
-def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None = None) -> int | None:
+def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None = None, now: float = 0.0) -> int | None:
     """How many conversations can take turns without their prompts being read again: an upper bound, met with short
     conversations.  A long conversation takes more of the cache's budget (8.5 GB for 500K tokens, docs/FINDINGS.md), so
     fewer of them fit.  llama.cpp keeps one per slot.
@@ -221,9 +227,10 @@ def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None 
     Strata keeps its conversation cache's slots plus the conversation in use, but on a server with little RAM it keeps
     no parked conversations (measured on a 32 GB server), and it decides that from figures a client cannot see.  So the
     base is a rule of thumb: cache slots + 1 with 40 GiB of RAM or more (hardware.ram_total; BIG_RAM), else 1.  What the
-    cache did lately (Parking) comes first: if it evicted a conversation while it held fewer than its slots, its budget
-    held no more than it had parked; if it kept conversations parked, it does so on this server, whatever its RAM.  Never
-    more than the cache's slots + 1; None when the engine cannot be asked, or neither its RAM nor its parking is known."""
+    cache did in the last ten minutes before `now` (Parking) comes first: if it evicted a conversation while it held
+    fewer than its slots, its budget held no more than the most it had parked; if it kept conversations parked, it does
+    so on this server, whatever its RAM.  Never more than the cache's slots + 1; None when the engine cannot be asked, or
+    neither its RAM nor its parking is known."""
     if kind == "llama.cpp":
         return slots
     if not isinstance(met, dict):
@@ -234,7 +241,7 @@ def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None 
         return 1
     ram = _num((met.get("hardware") or {}).get("ram_total"))
     base = None if ram is None else cache_slots + 1 if ram >= BIG_RAM else 1
-    lately = parking.lately() if parking is not None else None
+    lately = parking.lately(now) if parking is not None else None
     if lately is not None:
         most, evicted = lately
         if evicted and most < cache_slots:

@@ -1051,19 +1051,35 @@ def test_the_queue_is_the_engines_own_count():
 
 def test_parking_remembers_what_the_cache_did_lately():
     p = status.Parking()
-    assert p.lately() is None
+    assert p.lately(1000.0) is None
     p.note("speed", {"parked": 1, "evictions": 4}, 1000.0)
     p.note("speed", {"parked": 3, "evictions": 4}, 1100.0)
-    assert p.lately() == (3, False)
+    assert p.lately(1100.0) == (3, False)
     p.note("speed", {"parked": 2, "evictions": 5}, 1200.0)
-    assert p.lately() == (3, True)
-    p.note("speed", {"parked": 2, "evictions": 5}, 1900.0)             # ten minutes on: only the last one before counts
-    assert p.lately() == (2, False)
+    assert p.lately(1200.0) == (3, True)
+    assert p.lately(1750.0) == (2, False)                               # ten minutes on: only the readings since
+    assert p.lately(1800.0) is None and not p.seen                       # none in the last ten minutes: nothing known
+    p.note("speed", {"parked": 2, "evictions": 5}, 1900.0)
+    assert p.lately(1900.0) == (2, False)
     p.note("speed", {"parked": 0, "evictions": 0}, 1950.0)             # the counters went back: the engine started again
-    assert p.lately() == (0, False)
+    assert p.lately(1950.0) == (0, False)
     p.note("quality", {"parked": 1, "evictions": 0}, 1960.0)           # another preset: the last one's doings go
     p.note("quality", {"slots": 16}, 1970.0)                           # no counters: nothing noted
-    assert p.lately() == (1, False) and len(p.seen) == 1
+    assert p.lately(1970.0) == (1, False) and len(p.seen) == 1
+
+
+def test_what_the_cache_did_hours_ago_says_nothing_of_now():
+    """A small server's cache parked four conversations three hours ago, and nobody asked since: now it parks none, and
+    kept_ready is the rule's one, not five (the reviews' demonstration)."""
+    small = {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 31 << 30}}
+    p = status.Parking()
+    p.note("speed", {"parked": 4, "evictions": 0}, 0.0)
+    assert status.kept_ready("strata", 1, small, p, 60.0) == 5
+    p.note("speed", {"parked": 0, "evictions": 0}, 3 * 3600.0)
+    assert p.lately(3 * 3600.0) == (0, False) and status.kept_ready("strata", 1, small, p, 3 * 3600.0) == 1
+    # an eviction is seen only between two readings of the last ten minutes, not against one from hours before
+    p.note("speed", {"parked": 0, "evictions": 7}, 4 * 3600.0)
+    assert p.lately(4 * 3600.0) == (0, False)
 
 
 def test_kept_ready_prefers_what_the_cache_did_and_never_exceeds_its_slots():
@@ -1075,13 +1091,15 @@ def test_kept_ready_prefers_what_the_cache_did_and_never_exceeds_its_slots():
         for i, (parked, evictions) in enumerate(readings):
             p.note(None, {"parked": parked, "evictions": evictions}, float(i))
         return p
-    assert status.kept_ready("strata", 1, big, seen((0, 2), (3, 3))) == 4         # evicted with 3 of 16 parked
-    assert status.kept_ready("strata", 1, small, seen((5, 0))) == 6               # parks on a small server
-    assert status.kept_ready("strata", 1, big, seen((5, 0))) == 17                # the rule's upper bound stands
-    assert status.kept_ready("strata", 1, small, seen((16, 0), (16, 9))) == 17    # evicting with every slot full
-    assert status.kept_ready("strata", 1, big, seen((0, 0))) == 17                # nothing parked, nothing evicted
-    assert status.kept_ready("strata", 1, {**big, "hardware": {}}, status.Parking()) is None
-    assert status.kept_ready("llama.cpp", 2, big, seen((5, 9))) == 2
+    now = 10.0
+    assert status.kept_ready("strata", 1, big, seen((0, 2), (3, 3)), now) == 4         # evicted with 3 of 16 parked
+    assert status.kept_ready("strata", 1, small, seen((5, 0)), now) == 6               # parks on a small server
+    assert status.kept_ready("strata", 1, big, seen((5, 0)), now) == 17                # the rule's upper bound stands
+    assert status.kept_ready("strata", 1, small, seen((16, 0), (16, 9)), now) == 17    # evicting with every slot full
+    assert status.kept_ready("strata", 1, big, seen((0, 0)), now) == 17                # nothing parked, nothing evicted
+    assert status.kept_ready("strata", 1, {**big, "hardware": {}}, status.Parking(), now) is None
+    assert status.kept_ready("llama.cpp", 2, big, seen((5, 9)), now) == 2
+    assert status.kept_ready("strata", 1, small, seen((5, 0)), 3600.0) == 1             # an hour on: the rule again
 
 
 @pytest.mark.parametrize("key, want", [("abc", "abc"), ("é-ü-漢", "é-ü-漢"), ("x" * 120, "x" * 120), ("x" * 121, None),
