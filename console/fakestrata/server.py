@@ -329,8 +329,14 @@ def make_handler(st: State):
             last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)
             if last_user < 0 or not req.get("tools"):
                 return None
-            calls = re.findall(r"\[\[call (\w+) (\{.*?\})\]\]", text_of(msgs[last_user]))
-            done = [m for m in msgs[last_user + 1:] if m.get("role") == "tool"]
+            # An agent harness adds user messages of its own after the person's (the folder, the time, reminders), so
+            # the script is the last user message of this turn that has one: a turn starts after the last answer
+            turn = max((i for i, m in enumerate(msgs) if m.get("role") == "assistant" and not m.get("tool_calls")),
+                       default=-1) + 1
+            cue = max((i for i in range(turn, len(msgs)) if msgs[i].get("role") == "user"
+                       and "[[call " in (text_of(msgs[i]) or "")), default=last_user)
+            calls = re.findall(r"\[\[call (\w+) (\{.*?\})\]\]", text_of(msgs[cue]) or "")
+            done = [m for m in msgs[cue + 1:] if m.get("role") == "tool"]
             if req.get("tool_choice") != "none" and len(done) < len(calls):
                 name, args = calls[len(done)]                     # hxxp: a link the user did not write as a link
                 return {"call": {"name": name, "arguments": args.replace("hxxp", "http")}, "text": None}
