@@ -256,6 +256,66 @@ def test_the_engine_is_read_at_most_once_a_second_whatever_the_callers(stack):
     assert hits["/metrics"] - m0 <= int(took) + 1 and hits["/v1/telemetry"] - t0 <= int(took) + 1, (took, hits)
 
 
+@pytest.mark.parametrize("engine", ["slow", "hung"])
+def test_callers_share_one_reading_and_wait_two_seconds_at_most(stack, engine):
+    """The engine takes 3 s to answer /metrics (busy), or does not answer at all, while /health still does: the callers
+    share the one reading under way, and none waits more than the limit (2 s) for it, however many ask (the reviews'
+    demonstration had the k-th caller wait k readings)."""
+    ts = [stack.token(f"c{i}") for i in range(6)]
+    assert ask(stack, ts[0])["conversations"]["cache"]["slots"] == 16
+    real, release = stack.fake.state.metrics, threading.Event()
+
+    def slow():
+        if engine == "slow":
+            time.sleep(3.0)
+        else:
+            release.wait(30)
+        return real()
+    stack.fake.state.metrics = slow
+    time.sleep(1.1)                                         # the last reading is more than a second old
+    hits = stack.fake.state.hits["/metrics"]
+    took: dict = {}
+
+    def one(i, t):
+        t0 = time.time()
+        st = ask(stack, t)
+        took[i] = (time.time() - t0, st)
+    threads = [threading.Thread(target=one, args=(i, t)) for i, t in enumerate(ts)]
+    for th in threads:
+        th.start()
+        time.sleep(0.05)
+    for th in threads:
+        th.join(30)
+    release.set()
+    stack.fake.state.metrics = real
+    assert len(took) == 6 and max(s for s, _ in took.values()) < 2.6, took
+    assert stack.fake.state.hits["/metrics"] - hits == 1                      # one reading for all of them
+    # it did not come in time: each got the last reading or nothing, never a wait for it
+    assert {st["conversations"]["cache"]["slots"] for _, st in took.values()} <= {16, None}
+    assert None in {st["conversations"]["cache"]["slots"] for _, st in took.values()}
+    time.sleep(1.1)
+    assert ask(stack, ts[1])["conversations"]["cache"]["slots"] == 16          # and the next reading is a good one
+
+
+def test_one_caller_asking_through_a_slow_engine(stack):
+    t = stack.token("poller")
+    real = stack.fake.state.metrics
+
+    def slow():
+        time.sleep(3.0)
+        return real()
+    stack.fake.state.metrics = slow
+    time.sleep(1.1)
+    took = []
+    for _ in range(4):
+        t0 = time.time()
+        ask(stack, t)
+        took.append(time.time() - t0)
+        time.sleep(1.0)
+    stack.fake.state.metrics = real
+    assert max(took) < 2.6, took
+
+
 def test_the_answer_comes_when_the_engine_cannot_be_reached(stack):
     t = stack.token()
     stack.fake.stop()

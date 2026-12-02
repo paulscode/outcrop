@@ -186,8 +186,8 @@ class Gateway:
         # /v1/telemetry as last read (at most once a second), and what is kept between requests
         self._state = ("", self.started_at)
         self._view: tuple = (None, None)
-        self._view_at = float("-inf")
-        self._view_lock = asyncio.Lock()
+        self._view_at = float("-inf")                   # when the last reading finished (monotonic)
+        self._view_task: asyncio.Task | None = None     # the reading under way, shared by every caller
         self.speeds = status.Speeds()
         self.recent = status.Recent()
         self.presets = status.Presets()
@@ -1076,20 +1076,32 @@ class Gateway:
         return d if isinstance(d, dict) else None
 
     async def _engine_view(self) -> tuple:
-        """The engine's /metrics and /v1/telemetry for the status endpoint, read with the gateway's own key at most once a
-        second whatever the number of callers (the others get the last reading), with a short timeout; (None, None) when
-        the engine is down or does not answer."""
-        async with self._view_lock:
-            if time.monotonic() - self._view_at >= 1.0:
-                self._view_at = time.monotonic()        # from the start: a slow answer does not bring the next one closer
-                if self.hold.strata_up:
-                    self._view = tuple(await asyncio.gather(self._engine_json("/metrics"),
-                                                            self._engine_json("/v1/telemetry")))
-                    if self._view[0] is not None:
-                        self.parking.note(self.preset, self._view[0].get("conversation_cache") or {}, time.time())
-                else:
-                    self._view = (None, None)
+        """The engine's /metrics and /v1/telemetry for the status endpoint, read with the gateway's own key.  One reading
+        at a time, shared by every caller that asks while it runs, and fresh for a second after it finished: so the engine
+        is read at most once a second whatever the number of callers.  No caller waits more than STATUS_FETCH_S: past
+        that it gets the last reading, or (None, None)."""
+        if time.monotonic() - self._view_at < 1.0:
             return self._view
+        if self._view_task is None:
+            self._view_task = asyncio.create_task(self._read_engine())
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(asyncio.shield(self._view_task), STATUS_FETCH_S)
+        return self._view
+
+    async def _read_engine(self) -> None:
+        """One reading of the engine for _engine_view, all of it within STATUS_FETCH_S; (None, None) when the engine is
+        down or does not answer in time."""
+        try:
+            view: tuple = (None, None)
+            if self.hold.strata_up:
+                with contextlib.suppress(asyncio.TimeoutError):
+                    view = tuple(await asyncio.wait_for(asyncio.gather(self._engine_json("/metrics"),
+                                                                       self._engine_json("/v1/telemetry")), STATUS_FETCH_S))
+            if view[0] is not None:
+                self.parking.note(self.preset, view[0].get("conversation_cache") or {}, time.time())
+            self._view, self._view_at = view, time.monotonic()
+        finally:
+            self._view_task = None
 
     async def _status(self, send, rid: str, h: dict, tok, ip: str, app: str) -> None:
         """GET /v1/outcrop/status (gateway/status.py, docs/CHAT-API.md): the server's state, its queue and capacity, and
