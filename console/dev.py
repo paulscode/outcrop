@@ -6,6 +6,10 @@ with a few tokens and a traffic generator, so the UI has live data.
 
 State goes to /tmp/outcrop-dev (deleted with --fresh).  Sign in as `dev` with the password printed at start.
 Ports: fake Strata 18090, bridge 11445, gateway 18088 (OpenAI/Anthropic) and 11444 (Ollama), console 8800.
+
+A second copy beside the first (another checkout, a test run): its own state and its own ports.
+
+    OUTCROP_DEV_STATE=/tmp/outcrop-dev-2 uv run python dev.py --port-offset 100 --no-traffic --profile m6000-32g
 """
 from __future__ import annotations
 
@@ -29,11 +33,16 @@ PORTS = {"strata": 18090, "bridge": 11445, "gw": 18088, "gw_ollama": 11444, "con
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--fresh", action="store_true", help="start from an empty state")
+ap.add_argument("--port-offset", type=int, default=0, help="add this to every port, to run a second copy beside the first")
+ap.add_argument("--profile", default="m6000-256g", help="the hardware profile the presets come from (lib/profiles.py); "
+                "it applies when the state is new")
+ap.add_argument("--fast", action="store_true", help="the fake engine at its test speeds, not the realistic slow ones")
 ap.add_argument("--dense", action="store_true", help="a two-card profile's dense preset: lib/llama_adapter.py in front of a "
                 "stand-in llama-server (tests/fixtures/fake_llama.py), this machine's first two GPUs as the two cards")
 ap.add_argument("--no-traffic", action="store_true")
 ap.add_argument("--rate", type=float, default=0.25, help="requests a second from the traffic generator")
 a = ap.parse_args()
+PORTS = {k: v + a.port_offset for k, v in PORTS.items()}
 
 if a.fresh and STATE.exists():
     shutil.rmtree(STATE)
@@ -53,7 +62,7 @@ if not (STATE / "home" / "presets.json").exists():         # as ./setup.sh makes
         (STATE / "home" / "presets.json").write_text(json.dumps(cfg, indent=2) + "\n")
         (STATE / "state" / "default_preset").write_text("dense\n")
     else:
-        (STATE / "home" / "presets.json").write_text(json.dumps(profiles.render("m6000-256g"), indent=2) + "\n")
+        (STATE / "home" / "presets.json").write_text(json.dumps(profiles.render(a.profile), indent=2) + "\n")
 env = {**os.environ, "OUTCROP_STATE": str(STATE / "state"), "OUTCROP_RUN": str(STATE / "run"), "OUTCROP_HOME": str(STATE / "home"),
        "PYTHONPATH": str(HERE), "PYTHONUNBUFFERED": "1"}
 os.environ.update({k: env[k] for k in ("OUTCROP_STATE", "OUTCROP_RUN", "OUTCROP_HOME")})
@@ -102,7 +111,8 @@ if a.dense:
     (STATE / "dense.json").write_text(json.dumps(dcfg))
     start("strata", [py, str(HERE.parent / "lib" / "llama_adapter.py"), "--config", str(STATE / "dense.json")])
 else:
-    start("strata", [py, "-m", "fakestrata.server", "--port", str(PORTS["strata"]), "--api-key", key, "--slow"])
+    start("strata", [py, "-m", "fakestrata.server", "--port", str(PORTS["strata"]), "--api-key", key]
+          + ([] if a.fast else ["--slow"]))
 start("web", [py, "-m", "fakestrata.fakeweb", "--searx-port", str(PORTS["searx"]), "--fetch-sock",
               str(STATE / "run" / "fetch.sock")])
 start("bridge", [py, str(ROOT / "bin" / "outcrop-ollama-bridge"), "--listen", "127.0.0.1", "--port", str(PORTS["bridge"]),
