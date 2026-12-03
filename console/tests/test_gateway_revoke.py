@@ -241,12 +241,12 @@ def test_revoked_meanwhile_by_the_console_is_a_401(stack, monkeypatch):
     monkeypatch.setattr(stack.gw, "_poll_once", no_poll)            # the gateway has not noticed yet
     t = stack.token("laptop")
     other = db.connect(stack.db_path)                               # as the console would
-    tokens.revoke(other, "laptop", by="paul", reason="lost")
+    tokens.revoke(other, "laptop", by="dev", reason="lost")
     other.close()
     r = revoke(stack, t)
     assert r.status_code == 401 and "revoked" in r.json()["error"]["message"]
     assert not works(stack, t)                                      # and now the gateway knows
-    assert [e["actor"] for e in db.events(stack.con, 10, kinds=["token.revoke"])] == ["paul"]
+    assert [e["actor"] for e in db.events(stack.con, 10, kinds=["token.revoke"])] == ["dev"]
 
 
 def test_a_database_that_cannot_be_written_is_a_503_and_the_token_still_works(stack, monkeypatch):
