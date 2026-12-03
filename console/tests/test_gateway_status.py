@@ -279,10 +279,13 @@ def test_the_engine_is_read_at_most_once_a_second_whatever_the_callers(stack):
 @pytest.mark.parametrize("engine", ["slow", "hung"])
 def test_callers_share_one_reading_and_wait_two_seconds_at_most(stack, engine):
     """The engine takes 3 s to answer /metrics (busy), or does not answer at all, while /health still does: the callers
-    share the one reading under way, and none waits more than the limit (2 s) for it, however many ask (the reviews'
-    demonstration had the k-th caller wait k readings)."""
+    share the one reading under way, and none waits much more than its limit (2 s) for it, however many ask (the reviews'
+    demonstration had the k-th caller wait k readings).  Every one of them gets that reading, empty: none gets the last
+    reading's figures in its place (the final review's demonstration: the first caller got figures eight seconds old,
+    from before the engine had changed)."""
     ts = [stack.token(f"c{i}") for i in range(6)]
     assert ask(stack, ts[0])["conversations"]["cache"]["slots"] == 16
+    stack.fake.set(cache_slots=8)                           # the engine changes after that reading
     real, release = stack.fake.state.metrics, threading.Event()
 
     def slow():
@@ -310,11 +313,10 @@ def test_callers_share_one_reading_and_wait_two_seconds_at_most(stack, engine):
     stack.fake.state.metrics = real
     assert len(took) == 6 and max(s for s, _ in took.values()) < 2.6, took
     assert stack.fake.state.hits["/metrics"] - hits == 1                      # one reading for all of them
-    # it did not come in time: each got the last reading or nothing, never a wait for it
-    assert {st["conversations"]["cache"]["slots"] for _, st in took.values()} <= {16, None}
-    assert None in {st["conversations"]["cache"]["slots"] for _, st in took.values()}
+    # it did not come in time: each got it empty, none the last one's 16 slots
+    assert {st["conversations"]["cache"]["slots"] for _, st in took.values()} == {None}
     time.sleep(1.1)
-    assert ask(stack, ts[1])["conversations"]["cache"]["slots"] == 16          # and the next reading is a good one
+    assert ask(stack, ts[1])["conversations"]["cache"]["slots"] == 8           # and the next reading is a good one
 
 
 def test_one_caller_asking_through_a_slow_engine(stack):

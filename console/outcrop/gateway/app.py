@@ -40,6 +40,8 @@ SMALL_BODY = 1 << 20        # the body limit for routes that do not take a conve
 INLINE_PARSE = 1 << 20      # bodies up to this size are read on the event loop; larger ones on a thread, one at a time
 BIG_BODY_KINDS = policy.GENERATING | {"count", "images"}
 STATUS_FETCH_S = 2.0        # the status endpoint's reading of the engine's /metrics and /v1/telemetry gives up after this
+STATUS_WAIT_S = STATUS_FETCH_S + 0.5    # its callers wait for it this long at most: longer than the reading may take, so
+                                        # that it always lands first, fresh or empty, and none gets an older one instead
 STATUS_USE_S = 60.0         # asking for the status is noted as a use of the token at most this often
 
 
@@ -1122,14 +1124,18 @@ class Gateway:
     async def _engine_view(self) -> status.Reading:
         """The engine's /metrics and /v1/telemetry for the status endpoint, read with the gateway's own key.  One reading
         at a time, shared by every caller that asks while it runs, and fresh for a second after it finished: so the engine
-        is read at most once a second whatever the number of callers.  No caller waits more than STATUS_FETCH_S: past
-        that it gets the last reading, or an empty one."""
+        is read at most once a second whatever the number of callers.  A caller waits for the reading under way, which
+        gives up on the engine after STATUS_FETCH_S, and so gets it fresh, or empty when the engine did not answer in
+        time: never the last reading in its place (a caller that stopped waiting at the same moment as the reading got
+        figures from long before).  None waits more than STATUS_WAIT_S."""
         if time.monotonic() - self._view_at < 1.0:
             return self._view
         if self._view_task is None:
             self._view_task = asyncio.create_task(self._read_engine())
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(asyncio.shield(self._view_task), STATUS_FETCH_S)
+        try:
+            await asyncio.wait_for(asyncio.shield(self._view_task), STATUS_WAIT_S)
+        except asyncio.TimeoutError:
+            return status.Reading()             # not even then (an event loop held up): nothing rather than old figures
         return self._view
 
     async def _read_engine(self) -> None:

@@ -210,14 +210,17 @@ agent can show honest progress ("queued: 1 request ahead of you", "reading the p
 **Rules:**
 - Any valid token may ask, whatever its scopes. The token's ports and allowed addresses still apply (403). Without a
   usable token it is a 401, also while the API is open and with the token-less Ollama option.
-- It is answered at once, also during a switch. It does not count against the token's own limits: a token allowed one
-  request at a time can ask about that request. It has a limit of its own, five a second per token (ten at once); beyond
-  it the answer is a 429 with `Retry-After`.
+- It is never held during a switch: it waits only for the engine's figures (below). It does not count against the
+  token's own limits: a token allowed one request at a time can ask about that request. It has a limit of its own, five
+  a second per token (ten at once); beyond it the answer is a 429 with `Retry-After`.
 - Asking is a use of the token (the console shows when it was last used, from where and by which app), noted at most
   once a minute; no row goes in the request log.
 - A token sees its own requests in detail, and everyone else's only as counts.
-- The engine's figures in it are at most a second old: the gateway asks the engine at most once a second, however many
-  apps ask it.
+- The engine's figures in it come from the gateway's last reading of the engine while that is at most a second old;
+  after that, from a new reading, which every app asking meanwhile waits for. So the gateway asks the engine at most
+  once a second, however many apps ask. A reading the engine does not answer within two seconds is empty, and the
+  engine's figures are then null: no app gets an older reading in its place, nor waits more than about two and a half
+  seconds.
 
 **How often:** once a second while one of your requests is in flight. Not at all while you have none: `/health`, which
 needs no token, says whether the server is up.
