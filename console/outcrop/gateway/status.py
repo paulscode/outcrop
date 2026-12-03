@@ -197,15 +197,15 @@ def engine_kind(health: dict, met: dict | None) -> str:
 
 
 def at_once(met: dict | None, tel: dict | None) -> int | None:
-    """How many requests the engine works on at the same moment: Strata's work.slots_effective, the adapter's
-    engine.slots, else 1 when /metrics answered without either.  None when it is not known: the engine cannot be asked
-    (starting, switching or down: a guess then could be another preset's), or /metrics did not answer and
-    /v1/telemetry does not say (the dense preset's adapter says it in /metrics only)."""
+    """How many requests the engine works on at the same moment: Strata's work.slots_effective (in /v1/telemetry only),
+    the dense preset's adapter's engine.slots (in /metrics only).  None when the engine does not say, never a guess: it
+    cannot be asked (starting, switching or down: a guess then could be another preset's), or the answer that says it
+    is late, failed or malformed (a guess of 1 for a server that answers four at once: the review)."""
     for v in (((tel or {}).get("work") or {}).get("slots_effective"), ((met or {}).get("engine") or {}).get("slots")):
         n = _int(v)
         if n and n > 0:
             return n
-    return 1 if met is not None else None
+    return None
 
 
 def cache_figures(met: dict | None) -> dict:
@@ -270,14 +270,19 @@ def kept_ready(kind: str, slots: int | None, met: dict | None, parking: Parking 
     base is a rule of thumb: cache slots + 1 with 40 GiB of RAM or more (hardware.ram_total; BIG_RAM), else 1.  What the
     cache did in the last ten minutes before `now` (Parking) comes first: if it evicted a conversation while it held
     fewer than its slots, its budget held no more than the most it had parked; if it kept conversations parked, it does
-    so on this server, whatever its RAM.  Never more than the cache's slots + 1; None when the engine cannot be asked, or
-    neither its RAM nor its parking is known."""
+    so on this server, whatever its RAM.  Never more than the cache's slots + 1; None when the engine cannot be asked,
+    its cache's figures are missing or malformed (1, the rule for an engine without a cache, was then a guess: the
+    review), or neither its RAM nor its parking is known."""
     if kind == "llama.cpp":
         return slots
-    if not isinstance(met, dict):
+    cc = met.get("conversation_cache") if isinstance(met, dict) else None
+    if not isinstance(cc, dict):
         return None
-    cc = met.get("conversation_cache") or {}
-    cache_slots = (_int(cc.get("slots")) or 0) if cc.get("enabled", True) else 0
+    if not cc.get("enabled", True):
+        return 1                                # the cache is off: the conversation in use, and no other
+    cache_slots = _int(cc.get("slots"))
+    if cache_slots is None:
+        return None
     if cache_slots <= 0:
         return 1
     ram = _num((met.get("hardware") or {}).get("ram_total"))

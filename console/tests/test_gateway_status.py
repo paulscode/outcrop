@@ -391,10 +391,26 @@ def test_a_malformed_engine_answer_gives_nulls_not_errors(stack, answer, part, v
         setattr(stack.fake.state, answer, real)
     assert [r.status_code for r in answers] == [200] * 5 and stack.fake.state.hits["/metrics"] - hits == 1
     st = answers[0].json()
-    if part == "conversation_cache":
+    if part == "conversation_cache":                # null, not the 1 of an engine without a cache (the review)
         assert st["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None}
-    if part == "work":
-        assert st["queue"] == {"running": None, "waiting": None}
+        assert st["conversations"]["kept_ready"] is None
+    if part == "work":                              # Strata says how many at once only there
+        assert st["queue"] == {"running": None, "waiting": None} and st["conversations"]["at_once"] is None
+
+
+def test_at_once_is_null_while_strata_does_not_say_it(stack):
+    """A four-slot Strata whose /v1/telemetry does not answer as an object: at_once is null, not 1 (the review)."""
+    t = stack.token()
+    stack.fake.set(slots=4)
+    until(stack, t, lambda s: s["conversations"]["at_once"] == 4)
+    real = stack.fake.state.telemetry
+    stack.fake.state.telemetry = lambda: ["not", "an", "object"]
+    try:
+        time.sleep(1.1)
+        c = ask(stack, t)["conversations"]
+    finally:
+        stack.fake.state.telemetry = real
+    assert c["at_once"] is None and c["kept_ready"] == 17
 
 
 def test_an_engine_reading_that_cannot_be_read_is_an_empty_one(stack, monkeypatch):
@@ -1083,7 +1099,9 @@ def test_ollama_answers_count_for_writing_only_and_anthropic_ones_not_at_all(sta
     ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 40 << 30}}, 17),
     ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": (40 << 30) - 1}}, 1),
     ("strata", 2, {"conversation_cache": {"enabled": False, "slots": 16}, "hardware": {"ram_total": 64 << 30}}, 1),
-    ("strata", 1, {"conversation_cache": {}, "hardware": {"ram_total": 64 << 30}}, 1),
+    ("strata", 1, {"conversation_cache": {"enabled": False}, "hardware": {"ram_total": 64 << 30}}, 1),     # no cache
+    ("strata", 1, {"conversation_cache": {}, "hardware": {"ram_total": 64 << 30}}, None),     # its figures missing
+    ("strata", 1, {"hardware": {"ram_total": 64 << 30}}, None),
     ("strata", 1, {"conversation_cache": {"slots": 4}, "hardware": {}}, None),
 ])
 def test_kept_ready_rule(kind, slots, met, want):
@@ -1255,15 +1273,15 @@ def test_the_queue_is_the_engines_own_count():
 
 
 def test_at_once_is_null_when_it_is_not_known():
-    """The engine's own figure when it gives one; 1 when /metrics answered without one (Strata, one at a time); otherwise
-    null, never a guess: /metrics did not answer and /v1/telemetry does not say, as with the dense preset's adapter,
-    which says it in /metrics only (the final review), or the engine cannot be asked at all."""
+    """The engine's own figure when it gives one, and otherwise null, never a guess: the answer that says it is missing
+    (the dense preset's adapter says it in /metrics only, Strata in /v1/telemetry only: the reviews), or the engine
+    cannot be asked at all."""
     import llama_adapter as LA  # lib/, on the path with status.py's strata_presets
     st = LA.State({"slots": 4, "model_name": "qwen3.8-27b"})
     assert status.at_once({"engine": st.engine()}, st.telemetry()) == 4
     assert status.at_once(None, st.telemetry()) is None                        # its /metrics did not answer
     assert status.at_once(None, {"work": {"slots_effective": 2}}) == 2           # Strata says it in both
-    assert status.at_once({"engine": {}}, {"work": {}}) == status.at_once({}, None) == 1
+    assert status.at_once({"engine": {}}, {"work": {}}) is None and status.at_once({}, None) is None
     assert status.at_once(None, None) is None
 
 

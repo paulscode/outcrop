@@ -245,7 +245,9 @@ interface Status {
   }
   conversations: {
     at_once: number | null // requests the engine works on at the same moment; null: not known right now, assume 1
-    kept_ready: number | null // at most this many conversations can take turns without their prompts being read again
+    // at most this many conversations can take turns without their prompts being read again; null: not known right
+    // now (the engine's cache figures are missing), assume 1
+    kept_ready: number | null
     cache: { slots: number | null; parked: number | null; budget_mib: number | null } // the engine's own figures
     recent: { yours: number; others: number; window_s: 300 } // conversations answered lately (see Conversations)
   }
