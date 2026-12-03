@@ -1113,6 +1113,14 @@ def test_pairing_stays_cheap_with_many_requests():
         t0 = time.monotonic()
         got = status.pairs(flights, tel(*reqs, sampled=10_000.0))
         assert len(got) == want and time.monotonic() - t0 < 1.0
+        if gap < 1:
+            # five thousand passed on within a quarter of a second, each window over all of them: counting who could be
+            # each of the engine's requests took 0.46 s a reading going through every window's (the final review), and
+            # takes two bisects a window now (0.01 s)
+            many = [fl(str(i), fwd=10.0 + gap / 10 * i) for i in range(5000)]
+            t0 = time.monotonic()
+            assert status.pairs(many, tel(*(er(10.001 + gap / 10 * i) for i in range(5000)), sampled=10_000.0)) == {}
+            assert time.monotonic() - t0 < 0.1
         reading = status.Reading(None, tel(*reqs, sampled=10_000.0), flights)
         t0 = time.monotonic()
         for f in flights:                                    # one token with all of them in flight

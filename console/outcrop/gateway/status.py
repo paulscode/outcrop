@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import bisect
 import collections
+import itertools
 import json
 import statistics
 import sys
@@ -344,10 +345,14 @@ def pairs(forwarded: list, tel: dict | None) -> dict:
         """The engine's requests queued between t and end, as indexes into eng."""
         return range(bisect.bisect_left(qs, t), bisect.bisect_right(qs, end))
 
-    owners = [0] * len(eng)                     # for each of the engine's requests, how many passed on could be it
+    # for each of the engine's requests, how many passed on could be it: each window adds one to a run of the engine's
+    # requests, kept as where runs start and end (two bisects a window) and added up once
+    edges = [0] * (len(eng) + 1)
     for _, t, end in sent:
-        for i in inside(t, end):
-            owners[i] += 1
+        r = inside(t, end)
+        edges[r.start] += 1
+        edges[r.stop] -= 1
+    owners = list(itertools.accumulate(edges[:-1]))
     stray = max((qs[i] for i, n in enumerate(owners) if n == 0), default=float("-inf"))
     missing = min((end for f, t, end in sent if end <= sampled and not answered(f) and not inside(t, end)),
                   default=float("inf"))
