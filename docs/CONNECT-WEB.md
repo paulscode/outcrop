@@ -51,19 +51,29 @@ the server's CA, add `"--ca", "/path/to/outcrop-ca.crt"` to `args`; the certific
 Python from python.org on macOS ignores the system's trusted certificates, so it always needs `--ca`.
 
 **DeepSeek Harness** connects to the endpoint directly. Its MCP client (`@deepseek-ai/dsh-mcp-client`) supports
-`streamable-http` with headers. Add an entry like this to the harness's plugin list:
+`streamable-http` with headers. Add this row to the profile's own patch layer, `~/.dsh/profiles/web/cordis.patch.yml`
+for `dsh web` (in place of the `[]` it starts with, or after the rows it already has). The harness writes the
+profile's `cordis.yml` again at every start, so a row put there is lost.
 
 ```yaml
-- id: mcp-web
-  name: '@deepseek-ai/dsh-mcp-client'
-  config:
-    serverName: web
-    transport: streamable-http
-    url: https://YOUR-SERVER.local:8443/tools/mcp
-    expandTemplates: true
-    headers:
-      Authorization: 'Bearer ${credential:OUTCROP_WEB_TOKEN}'
+- insert:
+    - id: mcp-web
+      name: '@deepseek-ai/dsh-mcp-client'
+      inject: [credentials]
+      config:
+        serverName: web
+        transport: streamable-http
+        url: https://YOUR-SERVER.local:8443/tools/mcp
+        expandTemplates: true
+        headers:
+          Authorization: 'Bearer ${credential:OUTCROP_WEB_TOKEN}'
 ```
+
+- **`insert:`** adds the row. A row without it changes a row the harness already has, and the harness has no
+  `mcp-web`: it would be skipped with a warning.
+- **`inject: [credentials]`** makes the client start after the harness's credentials provider, as the harness's own
+  `mcp-manager` row does. The client looks the provider up once, when it starts, and fails ("MCP credential
+  templates require a credentials provider") if that has not started yet.
 
 and put the token in the harness's credentials file, `~/.dsh/.credentials.yaml`, under `refs:`, adding `refs:` if it is
 missing. Keep what is there already, and do not repeat `version:` or `refs:`: the harness refuses a file with a key
