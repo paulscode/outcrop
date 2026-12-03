@@ -209,7 +209,8 @@ agent can show honest progress ("queued: 1 request ahead of you", "reading the p
 
 **Rules:**
 - Any valid token may ask, whatever its scopes. The token's ports and allowed addresses still apply (403). Without a
-  usable token it is a 401, also while the API is open and with the token-less Ollama option.
+  usable token it is a 401, also while the API is open and with the token-less Ollama option, and so is a request
+  that carries a key that is no token beside a valid one.
 - It is never held during a switch: it waits only for the engine's figures (below). It does not count against the
   token's own limits: a token allowed one request at a time can ask about that request. It has a limit of its own, five
   a second per token (ten at once); beyond it the answer is a 429 with `Retry-After`.
@@ -366,8 +367,9 @@ removed from a computer (`fieldbook uninstall` uses it), so that it leaves no wo
 
 **Rules:**
 - Any valid token may revoke itself, whatever its scopes. The token's ports and allowed addresses still apply (403).
-  Without a usable token it is a 401, also while the API is open and with the token-less Ollama option. A request with
-  two different valid tokens (one in `Authorization`, one in `x-api-key`) is a 400, and neither is revoked.
+  Without a usable token it is a 401, also while the API is open and with the token-less Ollama option, and so is a
+  request that carries a key that is no token beside a valid one. A request with two different valid tokens (one in
+  `Authorization`, one in `x-api-key`) is a 400, and neither is revoked.
 - It is the revocation `outcrop token revoke NAME` makes: the console and `outcrop token list` show the token revoked,
   and the audit log says that it revoked itself, and from which address. It takes effect at once: the token's requests
   in flight are cancelled, and every later request with it gets a 401, another call to revoke it included.

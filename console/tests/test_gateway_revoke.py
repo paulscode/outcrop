@@ -242,14 +242,16 @@ def test_only_where_the_token_may_be_used(stack):
 
 def test_two_valid_tokens_in_one_request_revoke_neither(stack):
     """Authorization and x-api-key with two different valid tokens: which one is calling is not clear, so neither is
-    revoked.  The same token twice, a token beside a value that is no token, or two secrets of one rotated token: that
-    token."""
+    revoked.  The same token twice, or two secrets of one rotated token: that token.  A token beside a value that is no
+    token: a 401, as on the status endpoint (a guess beside one's own token must not say whether it hit: the reviews)."""
     a, b, c = stack.token("a"), stack.token("b"), stack.token("c")
     r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {a}", "x-api-key": b})
     assert r.status_code == 400 and "two different API keys" in r.json()["error"]["message"]
     assert works(stack, a) and works(stack, b)
     assert httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {a}", "x-api-key": a}).json()["name"] == "a"
-    assert httpx.delete(stack.url + PATH, headers={"Authorization": "Bearer sk-no-token", "x-api-key": b}).json()["name"] == "b"
+    for pair in (("sk-no-token-at-all", b), (b, "sk-no-token-at-all")):
+        r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {pair[0]}", "x-api-key": pair[1]})
+        assert r.status_code == 401 and works(stack, b)
     _, c2 = tokens.rotate(stack.con, stack.pepper, "c", grace_s=60)
     stack.reload()
     r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {c2}", "x-api-key": c})   # the current one first

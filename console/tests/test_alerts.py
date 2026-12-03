@@ -245,30 +245,58 @@ def test_a_token_used_where_it_may_not_be_counts(stack, eng, where):
     assert len(alerted(eng, evs)) == 1 and access_list(stack) == [("127.0.0.1", where)]
 
 
-@pytest.mark.parametrize("case", ["guesses beside a token without the scope", "a revoked key beside one",
-                                  "guesses beside a token over its rate limit"])
-def test_a_bad_key_counts_whatever_else_the_request_carried(stack, eng, case):
-    """Each request carries a key that is no token (guessed, or revoked) beside a valid token that is refused for a reason
-    of its own (no scope, its rate limit), which decide() reports: the bad key still counts, on the event
-    (bad_credential), in the reason the request log keeps, in the alert and on the Access page (the final review)."""
-    tel, busy = stack.token("tel-only", scopes=["telemetry"]), stack.token("busy", rpm=1)
+@pytest.mark.parametrize("bad, first, token, want, why", [
+    ("guess", True, "tel", 403, "scope"), ("revoked", False, "tel", 403, "scope"),
+    ("guess", True, "busy", 429, "limit"), ("guess", False, "busy", 429, "limit"),
+    ("guess", True, "mine", 200, "token"), ("guess", False, "mine", 200, "token")])
+def test_a_bad_key_counts_whatever_else_the_request_carried(stack, eng, bad, first, token, want, why):
+    """Each request carries a key that is no token (guessed, or revoked), before or after a valid token that is refused
+    for a reason of its own (no scope, its rate limit) or let in.  The bad key still counts: on the event
+    (bad_credential), in the reason the request log keeps, and in the alert; a refused one on the Access page too (the
+    final review; the reviews: a guess after a token over its rate limit, or beside a token let in, left no trace)."""
+    keys = {"tel": stack.token("tel-only", scopes=["telemetry"]), "busy": stack.token("busy", rpm=1),
+            "mine": stack.token("mine")}
     old = stack.token("old-laptop")
     tokens.revoke(stack.con, "old-laptop", by="test")
     stack.reload()
-    if case.startswith("guesses beside a token without"):
-        heads, want, why = [{"Authorization": f"Bearer {unknown_key()}", "x-api-key": tel} for _ in range(22)], 403, "scope"
-    elif case.startswith("a revoked"):
-        heads, want, why = [{"Authorization": f"Bearer {tel}", "x-api-key": old}] * 22, 403, "scope"
-    else:
-        heads, want, why = [{"Authorization": f"Bearer {unknown_key()}", "x-api-key": busy} for _ in range(23)], 429, "limit"
-    codes = [httpx.post(stack.url + "/v1/chat/completions", json={"model": "m", "messages": []}, headers=h).status_code
-             for h in heads]
-    assert set(codes[-22:]) == {want}
+    if token == "busy":
+        assert httpx.get(stack.url + "/v1/models", headers={"Authorization": f"Bearer {keys['busy']}"}).status_code == 200
+    rids = []
+    for _ in range(22):
+        k = unknown_key() if bad == "guess" else old
+        pair = (k, keys[token]) if first else (keys[token], k)
+        r = httpx.get(stack.url + "/v1/models", headers={"Authorization": f"Bearer {pair[0]}", "x-api-key": pair[1]})
+        assert r.status_code == want
+        rids.append(r.headers["x-request-id"])
     evs = refusals(stack)
-    assert len(evs) == 22 and all(e["bad_credential"] for e in evs)
-    assert {e["reason"].split(" lls_")[0] for e in evs} == {f"{why}; revoked" if "revoked" in case else f"{why}; unknown key"}
+    named = {f"{why}; revoked" if bad == "revoked" else f"{why}; unknown key"}
+    assert len(evs) == 22 and all(e["bad_credential"] for e in evs) and {e["reason"].split(" lls_")[0] for e in evs} == named
     assert len(alerted(eng, evs)) == 1
-    assert {r.split(" lls_")[0] for _, r in access_list(stack)} == {e["reason"].split(" lls_")[0] for e in evs}
+    for rid in rids:
+        stack.recorded(rid)
+    logged = {r[0].split(" lls_")[0] for r in stack.con.execute(
+        "SELECT auth_reason FROM requests WHERE rid IN (%s)" % ",".join("?" * len(rids)), rids)}
+    assert logged == named
+    if want == 200:                     # let in: they ran, so the console shows none of them as refused
+        assert all(e["allowed"] for e in evs) and access_list(stack) == []
+    else:
+        assert {r.split(" lls_")[0] for _, r in access_list(stack)} == named
+
+
+def test_the_console_shows_no_request_let_in_as_refused(eng):
+    """The gateway tells the console of a request let in beside a bad key (allowed): the alert counts it, the live views
+    do not show it as a refused request."""
+    from outcrop.console import live as L
+    lv = L.Live(types.SimpleNamespace())
+    lv.alerts, shown = eng, []
+    lv.publish = lambda topic, data, keep=True: shown.append(topic)
+    ev = {"type": "auth.fail", "ip": "192.0.2.5", "reason": "token; unknown key lls_…", "token": "mine",
+          "bad_credential": True}
+    for _ in range(20):
+        lv._gateway_event({**ev, "allowed": True})
+    assert shown == [] and len(eng.sent) == 1
+    lv._gateway_event({**ev, "reason": "unknown key lls_…", "token": None})
+    assert shown == ["auth"]
 
 
 def test_requests_without_a_token_over_the_open_modes_limit_count(stack, eng):

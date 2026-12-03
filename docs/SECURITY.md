@@ -88,7 +88,7 @@ outcrop token import NAME < value.txt       # keep a key your apps already use
 | Class | Routes | Needs |
 | --- | --- | --- |
 | public | `GET /` and Strata's page assets (`/web/*`, `/fonts/*`); `GET /health`; `OPTIONS` | nothing |
-| self | `GET /v1/outcrop/status`, `DELETE /v1/outcrop/token` (both ports) | any valid token, whatever its scopes; never without one, not even while open or with the token-less option |
+| self | `GET /v1/outcrop/status`, `DELETE /v1/outcrop/token` (both ports) | any valid token, whatever its scopes; never without one, not even while open or with the token-less option, nor beside a key that is no token |
 | inference | `POST /v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/responses` (and sub-paths), `/v1/images/generations`; `GET /v1/models`, `/models`, `/v1/images/files/*`; on 11434: `/api/tags`, `/api/show`, `/api/chat`, `/api/generate`, `/api/version`, `/api/ps` and the `/v1` chat routes | `inference` or `admin` |
 | telemetry | `GET /metrics`, `/metrics/prometheus`, `/v1/telemetry`, `/v1/status`, `/slots`, `/props` | `telemetry` or `admin` |
 | admin | `POST /load`, `/unload`, `/v1/load`, `/v1/unload`, `/v1/vram`, `/settings`, `/config`, `/slots/*`; `GET /status`, `/config`, `/settings`, `/mcp`, `/api/requests`, `/tool-media/*` | `admin` |

@@ -144,6 +144,18 @@ def test_expired_revoked_and_unknown_tokens_are_refused(stack):
         assert r.status_code == 401 and why in r.json()["error"]["message"], (why, r.text)
 
 
+def test_a_key_that_is_no_token_beside_a_valid_one_is_a_401(stack):
+    """The status names the token a request was taken as: with a guessed key beside one's own token, a hit would show
+    as the guessed token, a miss as one's own (the reviews).  Any key that is no token makes it a 401, whichever comes
+    first; two valid keys are taken as the first, as on every route."""
+    mine, other = stack.token("mine"), stack.token("other")
+    guess = "lls_AAAAAAAA_" + "b" * 32
+    for pair in ((guess, mine), (mine, guess)):
+        r = httpx.get(stack.url + PATH, headers={"Authorization": f"Bearer {pair[0]}", "x-api-key": pair[1]})
+        assert r.status_code == 401 and r.json()["error"]["message"] == "unknown API key"
+    assert ask(stack, mine, **{"x-api-key": other})["you"]["token"]["name"] == "mine"
+
+
 def test_a_token_is_asked_about_only_where_it_may_be_used(stack):
     only_ollama = stack.token("ol", listeners=["ollama"])
     r = httpx.get(stack.url + PATH, headers=auth(only_ollama))

@@ -424,7 +424,8 @@ class Live:
             self.publish("requests", ev, keep=False)
             return
         if t == "auth.fail":
-            self.publish("auth", ev, keep=False)
+            if not ev.get("allowed"):           # one let in beside a bad key ran: it is not a refused request to show
+                self.publish("auth", ev, keep=False)
             if self.alerts is not None:
                 self.alerts.observe_auth_fail(ev)
             return

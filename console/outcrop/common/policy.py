@@ -319,8 +319,8 @@ class Decision:
     token: object | None = None     # tokens.Token
     retry_after: float | None = None
     reserved: bool = False          # a concurrency slot was taken for it (Limits.check): the gateway gives it back
-    # refused, and a credential it carried is no token: unknown, revoked, expired or past its rotation's grace (or not a
-    # well-formed one), whatever the refusal's own reason
+    # a credential it carried is no token: unknown, revoked, expired or past its rotation's grace (or not a well-formed
+    # one), whatever else decided it: refused for another reason, or let in on another key it carried
     bad_credential: bool = False
     secret: str | None = None       # let in on a token: the HMAC of the secret it came with (tokens.TokenCache.check)
 
@@ -329,8 +329,9 @@ class Decision:
 # clients without a valid token: a valid token over its own rate limit (an app polling the status from several windows,
 # say), with no bad credential beside it.  Every other refusal counts.  A valid token used from outside its networks or
 # ports, or for a scope it lacks, may be a stolen one; a guessed, revoked or expired key counts whatever else the request
-# carried (Decision.bad_credential: a refusal for a valid token's reason then names it too, as "limit; unknown key lls_…");
-# and requests without a token over the open mode's or the token-less option's limit count as they always did
+# carried, also when it is let in on a valid token beside it (Decision.bad_credential: the logged reason then names the
+# key too, as "limit; unknown key lls_…" or "token; unknown key lls_…"); and requests without a token over the open
+# mode's or the token-less option's limit count as they always did
 OWN_LIMIT = "limit"
 
 

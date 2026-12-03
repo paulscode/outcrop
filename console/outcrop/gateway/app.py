@@ -385,13 +385,23 @@ class Gateway:
             presented_all = policy.credentials(raw_headers)
         except policy.BadCredential as e:
             return policy.Decision(False, "denied", 401, str(e), "bad credential", bad_credential=True)
-        fail: tuple | None = None
-        bad = ""            # the reason of a credential looked at that is no token (or no longer one): a refusal counts
+        # every key presented (two at most) is looked at first, so that one that is no token counts whatever else the
+        # request carries: beside a token over its rate limit, or let in (the reviews)
+        looks = []
         for cand in presented_all:
             secret = tokens.digest(self.pepper, cand)
-            lk = self.tokens.check(secret, now)
+            looks.append((cand, secret, self.tokens.check(secret, now)))
+        unusable = [self._unusable(cand, lk) for cand, _, lk in looks if lk.status != "ok"]
+        bad = unusable[0][2] if unusable else ""       # the reason of the first: the request then counts as a bad key's
+        if route.cls == SELF and unusable:
+            # asking about itself, or revoking itself, takes only valid keys: beside another key, a guess would say
+            # whether it hit (the status names the token it was taken as: the reviews)
+            u = next((u for u in unusable if u[3] is not None), unusable[0])
+            return self._refused(u[0], u[1], u[2], u[3], bad=bad)
+        fail: tuple | None = None
+        for cand, secret, lk in looks:
             t = lk.token
-            this: tuple | None
+            this: tuple
             if lk.status == "ok":
                 if listener not in t.listeners:
                     port = self.net.ollama_port if listener == OLLAMA else self.net.openai_port
@@ -405,10 +415,10 @@ class Gateway:
                     # is done once, and the token is refused from then on
                     if route.kind == "revoke" and self._another_token(presented_all, t, now):
                         return self._refused(400, "two different API keys were sent (Authorization and x-api-key): "
-                                             "send only the one to revoke", "two keys", t, bad=bad)
+                                             "send only the one to revoke", "two keys", t)
                     lim = self.limits.check_status(t, now) if route.kind == "status" else None
                     if lim:
-                        return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1], bad)
+                        return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1])
                     return policy.Decision(True, "token", reason="token", token=t, secret=secret)
                 elif not t.allows_scope(route.cls):
                     this = (403, f"token {t.name!r} does not have the {route.cls} scope", "scope", t)
@@ -416,17 +426,12 @@ class Gateway:
                     lim = self.limits.check(t, now)         # reserves a concurrency slot: handle() gives it back
                     if lim:
                         return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1], bad)
-                    return policy.Decision(True, "token", reason="token", token=t, reserved=True, secret=secret)
-            elif lk.status == "unknown":
-                this = (401, "unknown API key", f"unknown key {policy.unknown_hint(cand)}", None)
-            elif lk.status == "revoked":
-                this = (401, "this API key was revoked", "revoked", t)
-            elif lk.status == "expired":
-                this = (401, "this API key has expired", "expired", t)
+                    # let in on this token, beside a key that is no token: the reason says so, and handle() tells the
+                    # console, which counts it for the bad-token alert
+                    return policy.Decision(True, "token", reason="token" + (f"; {bad}" if bad else ""), token=t,
+                                           reserved=True, secret=secret, bad_credential=bool(bad))
             else:
-                this = (401, "this API key was replaced by a new one (rotated)", "rotated", t)
-            if lk.status != "ok":
-                bad = bad or this[2]
+                this = self._unusable(cand, lk)
             # keep the most telling refusal: a known token's reason over "unknown"
             if fail is None or (fail[3] is None and this[3] is not None):
                 fail = this
@@ -450,6 +455,15 @@ class Gateway:
             return self._refused(fail[0], fail[1], fail[2], fail[3], bad=bad)
         return policy.Decision(False, "denied", 401, "an API key is required: send it as Authorization: Bearer <token>",
                                "missing")
+
+    @staticmethod
+    def _unusable(cand: str, lk: tokens.Lookup) -> tuple:
+        """The refusal for a key that is no token, or no longer one: (status, message, reason, its token or None)."""
+        if lk.status == "unknown":
+            return (401, "unknown API key", f"unknown key {policy.unknown_hint(cand)}", None)
+        return {"revoked": (401, "this API key was revoked", "revoked", lk.token),
+                "expired": (401, "this API key has expired", "expired", lk.token)}.get(
+            lk.status, (401, "this API key was replaced by a new one (rotated)", "rotated", lk.token))
 
     @staticmethod
     def _refused(status: int, message: str, reason: str, token=None, retry_after: float | None = None,
@@ -546,6 +560,12 @@ class Gateway:
         app = apps.recognize(ua, h)
         local_ip = norm_ip(server[0]) if server and server[0] else ""
         decision = self.decide(listener, route, ip, method, raw_headers, h, now, local_ip)
+        if decision.allowed and decision.bad_credential:
+            # let in on a valid token, beside a key that is no token: the console counts it for the bad-token alert, so
+            # keys cannot be guessed unseen beside one's own token (allowed: not shown as a refused request)
+            self.hub.publish("auth.fail", rid=rid, ip=ip, app=app, path=raw_path.split("?")[0], listener=listener,
+                             status=None, reason=decision.reason, token=getattr(decision.token, "name", None),
+                             bad_credential=True, allowed=True)
         if not decision.allowed:
             self.counts["denied"] += 1
             tok = decision.token
