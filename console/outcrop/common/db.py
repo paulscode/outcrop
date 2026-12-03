@@ -24,23 +24,18 @@ WITHOUT_A_VALID_TOKEN = ("auth IN ('open', 'denied', 'tokenless') AND NOT (auth 
 
 def refused_clients(con: sqlite3.Connection, since: float, limit: int) -> list[dict]:
     """The Access page's list and `outcrop auth`'s: requests refused or let in without a valid token since `since`, one row
-    per address, an IPv6 address's /64 as one (policy.addr_key), the latest first.  A client that changes its
-    User-Agent, or its address within its /64, at every request stays one row, so it cannot push others off the list
-    (rows were per address and app: the review).  Each row: client_ip (the address, or the /64), n, denied, last, and
-    the latest request's app, reason and token (token_id and its name), when it carried one."""
+    per client, the latest first: an address, or an IPv6 address's /64 (requests.client_key, policy.addr_key; a row
+    written before that column counts under its address).  A client that changes its User-Agent, or its address within
+    its /64, at every request stays one row, so it cannot push others off the list.  SQLite groups and sorts, so a week
+    of a busy log costs a pass over its rows and no more memory than the groups.  Each row: client_ip (the address, or
+    the /64), n, denied, last, and the latest request's app, reason and token (token_id and its name), when it carried
+    one."""
     # one max() in the query: the bare columns (app, auth_reason, token_id) are the latest request's (SQLite's rule)
-    rows = con.execute("SELECT client_ip, count(*) n, sum(auth = 'denied') denied, max(started_at) last, app, auth_reason, "
-                       f"token_id FROM requests WHERE {WITHOUT_A_VALID_TOKEN} AND route_class != 'public' "
-                       "AND started_at > ? GROUP BY client_ip", (since,)).fetchall()
-    by: dict[str, dict] = {}
-    for r in rows:
-        key = policy.addr_key(r["client_ip"]) or (r["client_ip"] or "")
-        c = by.setdefault(key, {"client_ip": key, "n": 0, "denied": 0, "last": 0.0})
-        c["n"] += r["n"]
-        c["denied"] += r["denied"] or 0
-        if r["last"] >= c["last"]:
-            c.update(last=r["last"], app=r["app"], reason=r["auth_reason"], token_id=r["token_id"])
-    out = sorted(by.values(), key=lambda c: c["last"], reverse=True)[:limit]
+    out = [dict(r) for r in con.execute(
+        "SELECT coalesce(client_key, client_ip, '') AS client_ip, count(*) n, sum(auth = 'denied') denied, "
+        "max(started_at) last, app, auth_reason reason, token_id FROM requests "
+        f"WHERE {WITHOUT_A_VALID_TOKEN} AND route_class != 'public' AND started_at > ? "
+        "GROUP BY 1 ORDER BY last DESC LIMIT ?", (since, limit))]
     ids = sorted({c["token_id"] for c in out if c["token_id"]})
     names = dict(con.execute(f"SELECT id, name FROM tokens WHERE id IN ({', '.join('?' for _ in ids)})", ids).fetchall()
                  ) if ids else {}

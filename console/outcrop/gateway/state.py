@@ -294,7 +294,7 @@ REQ_COLS = ("rid", "started_at", "first_byte_at", "ended_at", "listener", "clien
             "auth_reason", "method", "path", "route_class", "model", "stream", "status", "outcome", "held_ms", "bytes_in",
             "bytes_out", "prompt_tokens", "output_tokens", "reused_tokens", "ttft_ms", "think_ms", "prefill_tok_s",
             "decode_tok_s", "hit_rate", "pcie_share", "drafts_offered", "drafts_accepted", "finish", "preset", "strata_id",
-            "error")
+            "error", "client_key")
 
 
 class Recorder:
@@ -436,6 +436,8 @@ class Recorder:
         con = self.store.open()
         with db.tx(con):
             if rows:
+                for r in rows:          # the client the Access page counts it under: its address, or its IPv6 /64
+                    r.setdefault("client_key", policy.addr_key(r.get("client_ip")) or None)
                 con.executemany(f"INSERT INTO requests({', '.join(REQ_COLS)}) VALUES({', '.join('?' for _ in REQ_COLS)})",
                                 [tuple(r.get(c) for c in REQ_COLS) for r in rows])
                 daily: dict = {}

@@ -7,7 +7,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from conftest import UPSTREAM_KEY
 from fakestrata.server import FakeStrata
-from outcrop.common import db, tokens
+from outcrop.common import db, policy, tokens
 from outcrop.console import auth
 from outcrop.console.app import create_app
 from outcrop.console.ctx import Options
@@ -189,14 +189,15 @@ def test_events_and_access_view(console):
     assert a["mode"]["mode"] == "enforced" and a["tokenless"]["enabled"] is False
 
 
-def refused(console, rows) -> None:
-    """Refused requests in the request log, as the gateway writes them: (address, app, token ID, reason, seconds ago)."""
+def refused(console, rows, keyed: bool = True) -> None:
+    """Refused requests in the request log, as the gateway writes them: (address, app, token ID, reason, seconds ago).
+    keyed: with the client key the gateway stores (policy.addr_key); without it, as rows written before that column."""
     now = time.time()
     for i, (ip, app, tid, why, ago) in enumerate(rows):
-        console.con.execute("INSERT INTO requests (rid, started_at, listener, client_ip, app, token_id, auth, auth_reason, "
-                            "method, path, route_class, status, outcome) VALUES (?, ?, 'openai', ?, ?, ?, 'denied', ?, "
-                            "'POST', '/v1/chat/completions', 'inference', 403, 'denied')",
-                            (f"req_{i}_{now}", now - ago, ip, app, tid, why))
+        console.con.execute("INSERT INTO requests (rid, started_at, listener, client_ip, client_key, app, token_id, auth, "
+                            "auth_reason, method, path, route_class, status, outcome) VALUES (?, ?, 'openai', ?, ?, ?, ?, "
+                            "'denied', ?, 'POST', '/v1/chat/completions', 'inference', 403, 'denied')",
+                            (f"req_{i}_{now}_{keyed}", now - ago, ip, policy.addr_key(ip) if keyed else None, app, tid, why))
 
 
 def test_only_a_valid_tokens_own_rate_limit_is_not_listed(console):
@@ -232,6 +233,41 @@ def test_the_access_list_has_a_row_per_address_and_names_a_refused_token(console
     assert (anon["192.0.2.70"]["token_id"], anon["192.0.2.70"]["token"], anon["192.0.2.70"]["reason"]) == (
         tok["id"], "phone", "network")
     assert anon["192.0.2.66"]["token"] is None
+
+
+def test_rows_written_before_the_client_key_count_under_their_address(console):
+    """Rows from before requests.client_key have none: an IPv4 address's count with its new rows, an IPv6 one's alone."""
+    login(console)
+    refused(console, [("192.0.2.66", "requests", None, "missing", 30), ("2001:db8:1:2::1", "requests", None, "missing", 30)],
+            keyed=False)
+    refused(console, [("192.0.2.66", "requests", None, "missing", 20), ("2001:db8:1:2::2", "requests", None, "missing", 20)])
+    anon = {a["client_ip"]: a["n"] for a in console.get("/api/access").json()["anonymous"]}
+    assert anon == {"192.0.2.66": 2, "2001:db8:1:2::1": 1, "2001:db8:1:2::/64": 1}
+
+
+def test_the_access_list_reads_a_week_of_a_big_log_from_its_index(tmp_path):
+    """A week of refused requests, each from an address of its own (the most groups there can be), behind the 90 days the
+    log keeps: the list reads the week from the requests_access index alone, never the rows, and in well under the 15
+    seconds the Access page asks again in (it took 23 s for 1.2 million rows, through requests_started)."""
+    con = db.connect(tmp_path / "big.db")
+    now, week = time.time(), 7 * 86400
+    rows = ((f"req_{i}", now - (i % 90) * 86400 - 60, "openai", f"2001:db8:{i >> 16:x}:{i & 0xffff:x}::1",
+             f"2001:db8:{i >> 16:x}:{i & 0xffff:x}::/64", "requests", None, "denied", "unknown key lls_…", "GET",
+             "/v1/models", "inference", 401, "denied") for i in range(200_000))
+    with db.tx(con):
+        con.executemany("INSERT INTO requests (rid, started_at, listener, client_ip, client_key, app, token_id, auth, "
+                        "auth_reason, method, path, route_class, status, outcome) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    plan = " ".join(r[3] for r in con.execute(
+        "EXPLAIN QUERY PLAN SELECT coalesce(client_key, client_ip, '') AS client_ip, count(*) n, sum(auth = 'denied') "
+        "denied, max(started_at) last, app, auth_reason reason, token_id FROM requests WHERE "
+        f"{db.WITHOUT_A_VALID_TOKEN} AND route_class != 'public' AND started_at > ? GROUP BY 1 ORDER BY last DESC "
+        "LIMIT ?", (now - week, 50)))
+    assert "COVERING INDEX requests_access (started_at>?)" in plan
+    t0 = time.monotonic()
+    out = db.refused_clients(con, now - week, 50)
+    took = time.monotonic() - t0
+    assert len(out) == 50 and out[0]["n"] == 1 and took < 3.0, took
+    con.close()
 
 
 def test_the_engines_state_keeps_what_its_events_do_not_carry():

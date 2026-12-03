@@ -936,6 +936,11 @@ def test_one_ipv6_64_without_a_token_is_one_caller(tmp_path):
         r = httpx.post(url + "/v1/chat/completions", json=chat(max_tokens=1), headers={"X-Forwarded-For": "192.0.2.9"})
         assert r.status_code == 200
         assert ask(s, me, url)["conversations"]["recent"] == {"yours": 0, "others": 33, "window_s": 300}
+        s.recorded(r.headers["x-request-id"])     # the request log keeps the same client with each row, for the Access page
+        s.flush()
+        keys = dict(s.con.execute("SELECT client_ip LIKE '2001:%', group_concat(DISTINCT client_key) FROM requests "
+                                  "WHERE path = '/v1/chat/completions' GROUP BY 1").fetchall())
+        assert keys == {1: "2001:db8:1:2::/64", 0: "192.0.2.9"}
     finally:
         s.stop()
 
