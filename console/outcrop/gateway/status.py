@@ -43,9 +43,11 @@ class Speeds:
     engine's timings in each answer (streams.py).  Reading counts only requests that read at least 1,000 new tokens
     (tokens read / time reading), writing only those that wrote at least 50 (tokens written / time writing).  Not the
     engine's running means: those mix in requests that read a few dozen tokens after a reused beginning, which read
-    far fewer tokens a second.  Answers without the engine's timings (the Anthropic and Ollama formats) are not counted."""
+    far fewer tokens a second.  Answers without the engine's timings (the Anthropic and Ollama formats) are not counted.
+    Each figure shows only once MIN_SAMPLES such requests finished in the last hour: from one or two, any token could
+    tell another's request (how much it read, when it ran)."""
     MIN_READ, MIN_WRITTEN = 1000, 50
-    KEEP, MAX_AGE_S = 32, 3600
+    KEEP, MAX_AGE_S, MIN_SAMPLES = 32, 3600, 5
 
     def __init__(self):
         self.reads: collections.deque = collections.deque(maxlen=self.KEEP)     # (at, preset, tokens a second)
@@ -63,7 +65,7 @@ class Speeds:
     def figures(self, preset: str | None, now: float) -> dict:
         def median(q) -> float | None:
             xs = [v for at, p, v in q if p == preset and now - at <= self.MAX_AGE_S]
-            return round(statistics.median(xs), 1) if xs else None
+            return round(statistics.median(xs), 1) if len(xs) >= self.MIN_SAMPLES else None
         return {"reads_tok_s": median(self.reads), "writes_tok_s": median(self.writes)}
 
 

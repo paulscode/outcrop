@@ -859,21 +859,38 @@ def test_presets_as_the_console_lists_them(stack, tmp_path):
 
 
 def test_speeds_are_the_gateways_own_from_requests_big_enough(stack):
+    """Medians of the requests that read or wrote enough, shown once five of them have finished: from fewer, any token
+    could tell another's request."""
     t = stack.token()
     stack.fake.set(prefill_tps=8000)
     httpx.post(stack.url + "/v1/chat/completions", json=chat(stream=True), headers=auth(t))       # small: not counted
-    time.sleep(0.5)
-    assert ask(stack, t)["speed"] == {"reads_tok_s": None, "writes_tok_s": None}
     stack.fake.set(answer_tokens=60)
-    big = chat(stream=True, messages=[{"role": "user", "content": "x" * 8000}])                   # ~2,000 tokens read
-    httpx.post(stack.url + "/v1/chat/completions", json=big, headers=auth(t))
+    big = [chat(stream=True, messages=[{"role": "user", "content": c * 8000}]) for c in "abcde"]  # ~2,000 tokens read
+    for body in big[:4]:
+        httpx.post(stack.url + "/v1/chat/completions", json=body, headers=auth(t))
+    time.sleep(0.5)
+    assert len(stack.gw.speeds.reads) == len(stack.gw.speeds.writes) == 4
+    assert ask(stack, t)["speed"] == {"reads_tok_s": None, "writes_tok_s": None}                  # four: not yet
+    httpx.post(stack.url + "/v1/chat/completions", json=big[4], headers=auth(t))
     sp = until(stack, t, lambda s: s["speed"]["reads_tok_s"] is not None)["speed"]
     assert 7900 <= sp["reads_tok_s"] <= 8100 and sp["writes_tok_s"] > 0
     stack.fake.set(cache=True)
     for _ in range(3):           # the same prompt again: a reused beginning, a token or two read; not counted
-        httpx.post(stack.url + "/v1/chat/completions", json=big, headers=auth(t))
+        httpx.post(stack.url + "/v1/chat/completions", json=big[0], headers=auth(t))
     time.sleep(0.5)
-    assert len(stack.gw.speeds.reads) == 2                     # the first of them still read it all (nothing reused yet)
+    assert len(stack.gw.speeds.reads) == 6                     # the first of them still read it all (nothing reused yet)
+
+
+def test_speeds_need_five_requests_of_the_last_hour():
+    sp, s = status.Speeds(), types.SimpleNamespace(prompt_tokens=3000, reused_tokens=0, prompt_ms=1000.0,
+                                                    output_tokens=100, decode_tok_s=40.0)
+    for i in range(4):
+        sp.add("speed", s, 1000.0 + i)
+    assert sp.figures("speed", 1010.0) == {"reads_tok_s": None, "writes_tok_s": None}
+    sp.add("speed", s, 1004.0)
+    assert sp.figures("speed", 1010.0) == {"reads_tok_s": 3000.0, "writes_tok_s": 40.0}
+    assert sp.figures("quality", 1010.0) == {"reads_tok_s": None, "writes_tok_s": None}         # another preset's
+    assert sp.figures("speed", 1000.0 + 3600.5) == {"reads_tok_s": None, "writes_tok_s": None}  # one is over an hour old
 
 
 # ------------------------------------------------------------------------------------------------- the pieces

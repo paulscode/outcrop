@@ -313,7 +313,8 @@ interface Request {
   comes.
 - **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
   now (OpenAI chat and Responses answers; the Anthropic and Ollama formats carry no timings). Short requests are left out
-  because a request that reuses a conversation reads a few dozen tokens, far more slowly per token.
+  because a request that reuses a conversation reads a few dozen tokens, far more slowly per token. Each figure is null
+  until five such requests have finished in the last hour: from fewer, any app could tell another app's request.
 
 ```json
 {
