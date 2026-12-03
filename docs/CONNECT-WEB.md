@@ -75,7 +75,8 @@ refs:
 ```
 
 - **The token:** with `expandTemplates: true` the MCP client fills in `${credential:OUTCROP_WEB_TOKEN}` when it connects,
-  from that file (or, failing that, from an `OUTCROP_WEB_TOKEN` in the environment the harness starts with). The token
+  from that file, or failing that from an `OUTCROP_WEB_TOKEN` in the environment the harness starts with, then in a
+  `.env` in the folder it starts in, then in `~/.dsh/.env` (the credentials file comes first). The token
   stays out of the harness's configuration, and its error messages show `[redacted]` in its place. Checked in the
   source of dsh 0.2.2-rc.5, where the template works in a `streamable-http` entry's `url` and `headers`; it needs no
   `!!js` expression, which runs code when the configuration loads.

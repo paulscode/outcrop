@@ -5,8 +5,9 @@ import re
 
 # X-Outcrop-App: <name>/<version>, for an app that cannot choose the User-Agent of the requests made for it: Fieldbook
 # adds it to every request of the coding agent it runs (DeepSeek Harness's settings can add a header, not change its
-# User-Agent).  Only the names listed here are taken, so a client cannot put text of its own on the Requests page;
-# anything else in the header is ignored.  The header is a label, as a User-Agent is: it grants nothing, and what a
+# User-Agent).  Only the names listed here are taken from it, and anything else in the header is ignored, so the header
+# puts no text of the client's on the Requests page.  The User-Agent still can: one no pattern below knows is shown as
+# its first 32 characters before a "/".  The header is a label, as a User-Agent is: it grants nothing, and what a
 # request may do is decided by its token alone (gateway/app.py Gateway.decide).
 _NAMED = {"fieldbook": "Fieldbook"}
 
