@@ -9,6 +9,8 @@ export interface ConnectTarget {
   ollamaPort: number
   model: string
   token: string
+  /** the smallest context of the server's presets, in tokens: what one conversation can hold whichever preset runs */
+  context: number
 }
 
 export interface Snippet {
@@ -39,6 +41,10 @@ export interface ConnectApp {
   snippets: (t: ConnectTarget) => Snippet[]
   steps?: string[]
   note?: string
+  /** what the app is, in one sentence, for an app most people will not know yet */
+  about?: string
+  /** where to get the app */
+  link?: { label: string; href: string }
   /** what the QR code holds */
   qr: (t: ConnectTarget) => string
 }
@@ -52,6 +58,55 @@ const openaiFields = (t: ConnectTarget): AppField[] => [
   { label: 'API key', value: t.token, secret: true },
   { label: 'Model', value: t.model },
 ]
+
+/** The server as `fieldbook setup --server` takes it: the name alone when the API is on 8080, else name:port. */
+const fieldbookServer = (t: ConnectTarget) => (t.openaiPort === 8080 ? t.host : `${t.host}:${t.openaiPort}`)
+
+/** dsh 0.2.2's rows that reach DeepSeek's services: its API and account, telemetry, session logs, web search, plugin
+ * downloads.  Fieldbook switches the same ones off (its shared/src/rows.ts). */
+export const DSH_DEEPSEEK_ROWS = [
+  'llm-deepseek',
+  'llm-deepseek-account',
+  'deepseek-account',
+  'session-telemetry-otel',
+  'session-log-deepseek',
+  'plugin-package-inventory-deepseek',
+  'web-search-deepseek',
+  'web-deepseek-api',
+  'plugin-manager',
+]
+
+/** dsh 0.2.2's settings for this server: the only model provider (the token stays in dsh's credentials file, under
+ * the name OUTCROP_API_KEY), the default model, and DeepSeek's services off. */
+const dshPatch = (t: ConnectTarget) => `# The model: this server, as dsh's only provider
+- id: llm-pi-ai
+  config:
+    providers:
+      outcrop:
+        displayName: Outcrop
+        apiKeyEnv: OUTCROP_API_KEY            # the token's name in ~/.dsh/.credentials.yaml
+        api: openai-completions
+        baseURL: ${openaiBase(t)}
+        cacheRetention: long                  # sends the session's ID, so the server tells conversations apart
+        timeoutMs: 7200000                    # wait up to 2 hours for an answer to begin (a long prompt, a busy server)
+        streamIdleTimeoutMs: 7200000
+        compat:
+          supportsDeveloperRole: false
+          maxTokensField: max_tokens
+          supportsUsageInStreaming: true
+          thinkingFormat: qwen-chat-template
+          requiresReasoningContentOnAssistantMessages: true
+        models:
+          - id: ${t.model}
+            name: Outcrop
+            contextWindow: ${t.context}             # the smallest context of this server's presets
+            maxTokens: 16384
+            reasoningEfforts: {off: null, high: high}
+- id: agent-default-model
+  config: {provider: outcrop, model: ${t.model}}
+
+# Nothing goes to DeepSeek
+${DSH_DEEPSEEK_ROWS.map((id) => `- {id: ${id}, disabled: true}`).join('\n')}`
 
 export const APPS: ConnectApp[] = [
   {
@@ -110,6 +165,71 @@ claude`,
       },
     ],
     qr: (t) => `ANTHROPIC_BASE_URL=${anthropicBase(t)}\nANTHROPIC_AUTH_TOKEN=${t.token}\nANTHROPIC_MODEL=${t.model}`,
+  },
+  {
+    id: 'fieldbook',
+    name: 'Fieldbook',
+    recognizedAs: ['Fieldbook'],
+    dialect: 'openai',
+    blurb: 'Coding agent in VS Code',
+    tokenName: 'fieldbook',
+    listeners: ['openai'],
+    about: 'Fieldbook is a coding agent in a VS Code panel: it runs DeepSeek Harness on your computer, with this server as its only model.',
+    link: { label: 'Fieldbook on GitHub', href: 'https://github.com/paulscode/fieldbook' },
+    fields: (t) => [
+      { label: 'Server', value: fieldbookServer(t) },
+      { label: 'Token', value: t.token, secret: true },
+    ],
+    steps: [
+      'On the computer you code on, install Fieldbook (see its page) and run the setup command below; paste the token when it asks for one',
+      'Install the Fieldbook extension in VS Code; its panel finds what setup installed',
+    ],
+    snippets: (t) => [
+      {
+        id: 'setup',
+        label: 'Setup',
+        lang: 'sh',
+        where: 'In a terminal on that computer',
+        code: `fieldbook setup --server ${fieldbookServer(t)}`,
+      },
+    ],
+    qr: (t) => `${fieldbookServer(t)}\n${t.token}`,
+  },
+  {
+    id: 'dsh',
+    name: 'DeepSeek Harness',
+    recognizedAs: ['DeepSeek Harness'],
+    dialect: 'openai',
+    blurb: 'Coding agent (dsh 0.2.2)',
+    tokenName: 'deepseek-harness',
+    listeners: ['openai'],
+    fields: openaiFields,
+    steps: [
+      "Put the token in dsh's credentials file (Token, below), readable only by you",
+      "Add the rows under Settings to dsh's settings for dsh web: this server as its only model, and DeepSeek's services off",
+      'Start dsh web again',
+    ],
+    snippets: (t) => [
+      {
+        id: 'credentials',
+        label: 'Token',
+        lang: 'yaml',
+        where:
+          "~/.dsh/.credentials.yaml: add the line under refs:, and keep what is there already (dsh keeps entries of its own in it). Then chmod 600 ~/.dsh/.credentials.yaml: dsh refuses a file other users can read.",
+        code: `version: 1
+refs:
+  OUTCROP_API_KEY: ${t.token}`,
+      },
+      {
+        id: 'settings',
+        label: 'Settings',
+        lang: 'yaml',
+        where: '~/.dsh/profiles/web/cordis.patch.yml, in place of the [] it starts with, or after the rows it already has',
+        code: dshPatch(t),
+      },
+    ],
+    note: 'Fieldbook (in this list) does all of this by itself, and checks it every time it starts dsh.',
+    qr: (t) => `${openaiBase(t)}\n${t.token}`,
   },
   {
     id: 'open-webui',
@@ -433,6 +553,13 @@ print(r.message.content)`,
     qr: (t) => `${openaiBase(t)}\n${t.token}`,
   },
 ]
+
+/** What one conversation can hold whichever preset runs: the smallest context of the server's presets, or 262,144 (the
+ * Flash-Next presets' context) while they are not known. */
+export function smallestContext(contexts: number[] | undefined): number {
+  const known = (contexts ?? []).filter((c) => Number.isInteger(c) && c > 0)
+  return known.length ? Math.min(...known) : 262144
+}
 
 export function appById(id: string | undefined | null): ConnectApp | undefined {
   return APPS.find((a) => a.id === id)

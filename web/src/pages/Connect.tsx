@@ -2,10 +2,10 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, Check, CheckCircle2, ChevronRight, KeyRound, Plug, Radar, RotateCcw, ShieldAlert, Smartphone } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
-import { APPS, appById, matchesApp, monogram, type ConnectApp, type ConnectTarget } from '@/lib/apps'
+import { APPS, appById, matchesApp, monogram, smallestContext, type ConnectApp, type ConnectTarget } from '@/lib/apps'
 import { dur, int } from '@/lib/format'
 import { useLiveTopic, type LiveMsg } from '@/lib/live'
-import { qk, queryClient, useServerState, useTokens } from '@/lib/queries'
+import { qk, queryClient, usePresets, useServerState, useTokens } from '@/lib/queries'
 import type { TokenCreated } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -159,6 +159,7 @@ export default function Connect() {
   const navigate = useNavigate()
   const { data: st } = useServerState()
   const { data: tokens } = useTokens()
+  const { data: presets } = usePresets()
   const app = appById(search.app) ?? null
   const [step, setStep] = useState<Step>(app ? 'token' : 'pick')
   const [name, setName] = useState('')
@@ -190,6 +191,7 @@ export default function Connect() {
           ollamaPort: st.urls.ollama_port,
           model: st.server.model_id,
           token: made.plaintext,
+          context: smallestContext(presets?.presets.map((p) => p.context)),
         }
       : null
 
@@ -334,6 +336,16 @@ export default function Connect() {
             <Panel>
               <PanelHeader title={`${app.name} settings`} meta={DIALECT[app.dialect]} />
               <div className="grid gap-4 p-4">
+                {app.about || app.link ? (
+                  <p className="text-[13px] text-muted">
+                    {app.about}{' '}
+                    {app.link ? (
+                      <a href={app.link.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="link">
+                        {app.link.label}
+                      </a>
+                    ) : null}
+                  </p>
+                ) : null}
                 <ul className="grid gap-2">
                   {app.fields(target).map((f) => (
                     <li key={f.label} className="grid gap-1 sm:grid-cols-[13rem_1fr_auto] sm:items-center sm:gap-3">
