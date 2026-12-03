@@ -603,6 +603,12 @@ class Gateway:
             self.inflight[f.rid] = f
             self.counts["requests"] += 1
             try:
+                if self._revoked_meanwhile(f):
+                    # its token was revoked while the body arrived, when cancelling the token's requests could not
+                    # find this one yet: refused, as it would be now (from here on a cancel reaches it)
+                    f.outcome, f.status, f.error = "refused", 401, "this API key was revoked"
+                    return await self._error(send, route.dialect, 401, f.error, rid, h,
+                                             [(b"www-authenticate", b'Bearer realm="outcrop"')])
                 if method == "POST" and route.kind != "mcp" and body:
                     try:
                         seen = await self._inspect(body, route)
@@ -632,6 +638,11 @@ class Gateway:
             self.body_inflight -= held_bytes
             if reserved:
                 self.limits.end(reserved)
+
+    def _revoked_meanwhile(self, f: Flight) -> bool:
+        """The request's token is revoked now, though it was not when decide() let the request in."""
+        t = self.tokens.by_id.get(f.token_id) if f.token_id else None
+        return t is not None and t.revoked_at is not None
 
     def _drop_body(self, f: Flight) -> None:
         """The body has been passed on (or the request ended): give its bytes back to the budget and let it go."""

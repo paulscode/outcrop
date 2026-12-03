@@ -138,6 +138,46 @@ def test_revocation_within_a_second(stack):
     assert r.status_code == 401 and "revoked" in r.json()["error"]["message"]
 
 
+def answer_of(s: socket.socket, timeout: float = 5.0) -> bytes:
+    """The whole response on a raw connection (its head and a body of Content-Length bytes)."""
+    s.settimeout(timeout)
+    data = b""
+    while True:
+        head, sep, rest = data.partition(b"\r\n\r\n")
+        if sep and len(rest) >= int(head.lower().split(b"content-length:", 1)[1].split(b"\r\n", 1)[0]):
+            return data
+        chunk = s.recv(65536)
+        if not chunk:
+            return data
+        data += chunk
+
+
+def test_a_request_whose_token_is_revoked_while_its_body_arrives_is_refused(stack):
+    """Revoking a token can cancel its requests in flight (`--disconnect`), but not one still sending its body: the
+    gateway has let it in, and does not list it as in flight yet.  It is refused once its body is in, and never reaches
+    Strata."""
+    t = stack.token("slow")
+    body = json.dumps(chat()).encode()
+    s = socket.create_connection(("127.0.0.1", stack.openai_port))
+    s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + t.encode() +
+              b"\r\nContent-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body[:10])
+    time.sleep(0.3)                                 # let in; the rest of its body has not come
+    other = db.connect(stack.db_path)               # as the console or outcrop would
+    tokens.revoke(other, "slow", by="test")
+    other.close()
+    stack.reload()                                  # outcrop tells the gateway at once
+    assert stack.control("POST", "/cancel", {"token_id": tokens.find(stack.con, "slow", True)["id"]})["cancelled"] == 0
+    s.sendall(body[10:])
+    out = answer_of(s)
+    s.close()
+    assert out.startswith(b"HTTP/1.1 401") and b"this API key was revoked" in out
+    assert not [x for x in stack.fake.state.seen if x["path"] == "/v1/chat/completions"]
+    rid = out.split(b"x-request-id: ", 1)[1].split(b"\r\n", 1)[0].decode()
+    stack.recorded(rid)
+    row = stack.con.execute("SELECT status, outcome, error FROM requests WHERE rid=?", (rid,)).fetchone()
+    assert tuple(row) == (401, "refused", "this API key was revoked")
+
+
 def test_rotation_grace(stack):
     t = stack.token("rot")
     _, new = tokens.rotate(stack.con, stack.pepper, "rot", grace_s=1.5)
