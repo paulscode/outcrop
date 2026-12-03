@@ -559,9 +559,13 @@ def make_handler(st: State):
                               "choices": [{"index": 0, "delta": d, "finish_reason": None}]})
 
         def _timings(self, ptoks, out, rec):
+            """The engine's timings at the end of an answer, every field the recorded engine sends (fixtures/*.txt):
+            the Ollama bridge makes eval_duration of predicted_ms."""
             read = ptoks - rec["reused"]
             return {"cache_n": rec["reused"], "prompt_n": read, "prompt_ms": rec["prompt_ms"],
+                    "prompt_per_token_ms": round(rec["prompt_ms"] / max(1, read), 3),
                     "prompt_per_second": round(read / max(1e-6, rec["prompt_ms"] / 1000), 1), "predicted_n": out,
+                    "predicted_ms": rec["decode_ms"], "predicted_per_token_ms": round(rec["decode_ms"] / max(1, out), 3),
                     "predicted_per_second": rec["decode_tok_s"], "draft_n": rec["drafts_offered"],
                     "draft_n_accepted": rec["drafts_accepted"]}
 

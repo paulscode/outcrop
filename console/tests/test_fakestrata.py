@@ -165,6 +165,13 @@ def test_requests_are_counted_by_path(fake):
     assert fake.state.hits["/metrics"] == 3 and fake.state.hits["/v1/telemetry"] == 1
 
 
+def test_an_answer_ends_with_the_timings_the_recorded_engine_sends(fake):
+    recorded = json.loads(next(ln[6:] for ln in reversed((FIX / "long_stream.txt").read_text().splitlines())
+                               if '"timings"' in ln))["timings"]
+    t = last_chunk(stream_chat(fake, [{"role": "user", "content": "hi"}]))["timings"]
+    assert set(t) == set(recorded) and t["predicted_ms"] > 0 and t["predicted_n"] == 12
+
+
 # ------------------------------------------------------------------------------------------------ prefix reuse
 
 def test_no_reuse_by_default(fake):

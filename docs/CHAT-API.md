@@ -227,8 +227,9 @@ interface Status {
   engine: {
     state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
     reason: string // why it is not ready, in words; '' when it is
-    since: number // unix seconds: when this state began (to within a second)
+    since: number // unix seconds: when this state began (to within a second), or when the gateway started, if later
     preset: string | null // the preset that runs (that ran last, while it is not ready)
+    // model, context and images: the engine's own, as last known while it is not ready
     model: string
     context: number | null // the tokens one conversation can hold
     images: boolean | null // it reads pictures
@@ -239,7 +240,7 @@ interface Status {
     writes_tok_s: number | null // tokens written a second: the median of recent requests that wrote 50 or more
   }
   conversations: {
-    at_once: number // requests the engine works on at the same moment
+    at_once: number | null // requests the engine works on at the same moment; null while it cannot be asked
     kept_ready: number | null // at most this many conversations can take turns without their prompts being read again
     cache: { slots: number | null; parked: number | null; budget_mib: number | null } // the engine's own figures
     recent: { yours: number; others: number; window_s: 300 } // conversations answered lately (see Conversations)
@@ -255,7 +256,9 @@ interface Status {
     // this token's public ID, name and limits (never the token itself); networks: the addresses it may be used from
     token: { id: string; name: string; scopes: string[]; expires_at: number | null; networks: string[];
              rpm: number | null; concurrency: number | null }
-    requests: Request[] // yours in flight, the oldest first
+    // your generations in flight (chat, messages, responses, Ollama chat and generate), the oldest first; not a count
+    // of tokens, the model list or a web tool call
+    requests: Request[]
   }
   web: { enabled: boolean } // this token may use the web tools (CONNECT-WEB.md) and Internet access is on
 }
@@ -270,7 +273,9 @@ interface Request {
   // the engine's figures for this request, filled only when the server can tell which of the engine's requests is yours
   reading_for_s: number | null // reading: for how long
   prompt_tokens: number | null // the prompt's size, in tokens
-  prompt_read: number | null // reading: what the engine has read; null until it finishes its first chunk (8,192 tokens)
+  // reading: what the engine has read; null until it finishes its first chunk (its prefill_cap: 8,192 tokens on the
+  // measured server, it varies) and while it reads another prompt at the same time
+  prompt_read: number | null
   written: number // tokens written so far, thinking included
 }
 ```
@@ -307,14 +312,15 @@ interface Request {
   a server with little RAM it keeps no parked conversations (measured with 32 GB), and it decides that from figures an
   app cannot see. So the base is a rule of thumb: the cache's slots + 1 with 40 GiB of RAM or more (a 32 GB server
   reports about 31 GiB, a "48 GB" one a little under 48), else just the one in use. What the cache did in the last ten
-  minutes comes first: if it let a conversation go while it held fewer than its slots, it says how many it held then,
-  plus the one in use; if it kept conversations parked on a small server, it counts them. Never more than the cache's
-  slots + 1; llama.cpp keeps `at_once`. Conversations beyond it have their whole prompt read again when their turn
-  comes.
+  minutes comes first: if it let a conversation go while it held fewer than its slots, it says the most it held parked
+  in those ten minutes, plus the one in use; if it kept conversations parked on a small server, it counts them. Never
+  more than the cache's slots + 1; llama.cpp keeps `at_once`. Conversations beyond it have their whole prompt read
+  again when their turn comes.
 - **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
-  now (OpenAI chat and Responses answers; the Anthropic and Ollama formats carry no timings). Short requests are left out
-  because a request that reuses a conversation reads a few dozen tokens, far more slowly per token. Each figure is null
-  until five such requests have finished in the last hour: from fewer, any app could tell another app's request.
+  now: OpenAI chat and Responses answers for both; Ollama answers for writing only (they do not say how much of the
+  prompt was reused); Anthropic answers carry no timings. Short requests are left out because a request that reuses a
+  conversation reads a few dozen tokens, far more slowly per token. Each figure is null until five such requests have
+  finished in the last hour: from fewer, any app could tell another app's request.
 
 ```json
 {

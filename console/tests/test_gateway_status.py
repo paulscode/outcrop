@@ -338,12 +338,17 @@ def test_one_caller_asking_through_a_slow_engine(stack):
 
 def test_the_answer_comes_when_the_engine_cannot_be_reached(stack):
     t = stack.token()
+    up = ask(stack, t)["engine"]
+    stopped = time.time()
     stack.fake.stop()
     st = until(stack, t, lambda s: s["engine"]["state"] == "unavailable")
     assert set(st) == FIELDS and st["engine"]["reason"] == "the model server is not running"
+    e = st["engine"]                                    # what was last known of the model, and since when it is down
+    assert (e["model"], e["context"], e["images"]) == (up["model"], up["context"], up["images"]) and e["since"] >= stopped
     assert st["speed"] == {"reads_tok_s": None, "writes_tok_s": None}
     c = st["conversations"]
-    assert c["at_once"] == 1 and c["kept_ready"] is None and c["cache"] == {"slots": None, "parked": None, "budget_mib": None}
+    assert c["at_once"] is None and c["kept_ready"] is None and c["cache"] == {"slots": None, "parked": None,
+                                                                               "budget_mib": None}
     assert st["queue"] == {"running": None, "waiting": None}
     assert st["presets"] and not any(p["running"] for p in st["presets"])
     assert httpx.get(stack.url + "/health").json()["status"] == "unavailable"
@@ -891,6 +896,22 @@ def test_speeds_need_five_requests_of_the_last_hour():
     assert sp.figures("speed", 1010.0) == {"reads_tok_s": 3000.0, "writes_tok_s": 40.0}
     assert sp.figures("quality", 1010.0) == {"reads_tok_s": None, "writes_tok_s": None}         # another preset's
     assert sp.figures("speed", 1000.0 + 3600.5) == {"reads_tok_s": None, "writes_tok_s": None}  # one is over an hour old
+
+
+def test_ollama_answers_count_for_writing_only_and_anthropic_ones_not_at_all(stack):
+    """As the docs say: an Ollama answer carries eval_count and eval_duration but no count of reused tokens; an Anthropic
+    answer carries no timings."""
+    t = stack.token()
+    stack.fake.set(answer_tokens=60)
+    msgs = [{"role": "user", "content": "o" * 8000}]                                             # ~2,000 tokens read
+    r = httpx.post(stack.ollama_url + "/api/chat", json={"model": "qwen3.8-flash-next", "messages": msgs, "stream": True},
+                   headers=auth(t), timeout=30)
+    assert r.status_code == 200
+    r = httpx.post(stack.url + "/v1/messages", json={"model": "m", "max_tokens": 100, "stream": True, "messages": msgs},
+                   headers=auth(t), timeout=30)
+    assert r.status_code == 200
+    time.sleep(0.5)
+    assert (len(stack.gw.speeds.reads), len(stack.gw.speeds.writes)) == (0, 1)
 
 
 # ------------------------------------------------------------------------------------------------- the pieces

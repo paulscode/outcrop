@@ -43,7 +43,8 @@ class Speeds:
     engine's timings in each answer (streams.py).  Reading counts only requests that read at least 1,000 new tokens
     (tokens read / time reading), writing only those that wrote at least 50 (tokens written / time writing).  Not the
     engine's running means: those mix in requests that read a few dozen tokens after a reused beginning, which read
-    far fewer tokens a second.  Answers without the engine's timings (the Anthropic and Ollama formats) are not counted.
+    far fewer tokens a second.  Anthropic answers carry no timings and are not counted; Ollama answers count for
+    writing only (eval_count and eval_duration), as they do not say how much of the prompt was reused.
     Each figure shows only once MIN_SAMPLES such requests finished in the last hour: from one or two, any token could
     tell another's request (how much it read, when it ran)."""
     MIN_READ, MIN_WRITTEN = 1000, 50
@@ -165,9 +166,12 @@ def engine_kind(health: dict, met: dict | None) -> str:
     return "llama.cpp" if "llama.cpp" in (health.get("engine"), e.get("engine_kind")) else "strata"
 
 
-def at_once(met: dict | None, tel: dict | None) -> int:
+def at_once(met: dict | None, tel: dict | None) -> int | None:
     """How many requests the engine works on at the same moment: Strata's work.slots_effective, the adapter's
-    engine.slots, else 1."""
+    engine.slots, else 1; None when the engine cannot be asked (starting, switching or down): a guess then could be
+    another preset's."""
+    if met is None and tel is None:
+        return None
     for v in (((tel or {}).get("work") or {}).get("slots_effective"), ((met or {}).get("engine") or {}).get("slots")):
         n = _int(v)
         if n and n > 0:
@@ -226,7 +230,8 @@ class Parking:
         return max(p for _, p, _ in self.seen), self.seen[-1][2] > self.seen[0][2]
 
 
-def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None = None, now: float = 0.0) -> int | None:
+def kept_ready(kind: str, slots: int | None, met: dict | None, parking: Parking | None = None,
+               now: float = 0.0) -> int | None:
     """How many conversations can take turns without their prompts being read again: an upper bound, met with short
     conversations.  A long conversation takes more of the cache's budget (8.5 GB for 500K tokens, docs/FINDINGS.md), so
     fewer of them fit.  llama.cpp keeps one per slot.
@@ -265,9 +270,10 @@ def kept_ready(kind: str, slots: int, met: dict | None, parking: Parking | None 
 # with the first queued_at, admitted 15 us later).  Measured on both test servers, the GB10 and the two-card M6000
 # machine alike, through their gateways, from sending a request to the engine's queued_at: 0.012 to 0.022 s at 2,500
 # prompt tokens, 0.03 s at 25,000, 0.07 to 0.08 s at 75,000, 0.11 to 0.12 s at 150,000 and 0.18 to 0.19 s at 250,000
-# (a 1 MB body).  The fake engine notes it about a millisecond after the gateway sends.  The window is a second plus a
-# second for every 4 MiB of body, several times what was measured, so that a deliberately large body cannot make a
-# request's own entry late; requests passed on further apart than that are paired each on its own.
+# (a 1 MB body); both cancelled the requests the measurement gave up on, so none stayed in their lists.  The fake
+# engine notes it about a millisecond after the gateway sends.  The window is a second plus a second for every 4 MiB of
+# body, several times what was measured, so that a deliberately large body cannot make a request's own entry late;
+# requests passed on further apart than that are paired each on its own.
 PAIR_WINDOW_S = 1.0
 PAIR_BODY_BYTES_PER_S = 4 << 20
 

@@ -7,7 +7,8 @@ How the server keeps its API and its console to the people meant to use them. Th
 - Any device on the LAN or Wi-Fi (guests, IoT, a compromised laptop) using the model or the console without permission.
 - Web pages in your own browser attacking the server: CSRF, DNS rebinding, cross-site WebSocket.
 - A leaked token. Scope, expiry, allowed networks and the listener limit what it can do, revocation takes effect within a
-  second, and the request log shows where it is used.
+  second, and the request log shows where it is used (a token used only to ask for the server's status shows in its
+  last use and address instead: see "Route classes" below).
 - Password guessing against the console.
 - A bug in the gateway or the console turning into root.
 - A web page the chat's model reads, trying to make it leak your conversation or reach into your network (see "Web access
