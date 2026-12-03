@@ -236,17 +236,18 @@ claude`,
         id: 'file',
         label: 'File',
         lang: 'sh',
-        where: 'Once, in a terminal: it makes the file empty and readable only by you, unless it is there already',
-        code: `mkdir -p ~/.dsh && test -e ~/.dsh/.credentials.yaml || install -m 600 /dev/null ~/.dsh/.credentials.yaml
+        where: "Once, in a terminal: it makes the file readable only by you and, unless it has something in it already, starts it as dsh does, with version: 1",
+        code: `mkdir -p -m 700 ~/.dsh
+test -s ~/.dsh/.credentials.yaml || (umask 077 && echo 'version: 1' > ~/.dsh/.credentials.yaml)
 chmod 600 ~/.dsh/.credentials.yaml`,
       },
       {
         id: 'credentials',
         label: 'Token',
         lang: 'yaml',
-        where: "~/.dsh/.credentials.yaml: add the line under refs:, and keep what is there already (dsh keeps entries of its own in it)",
-        code: `version: 1
-refs:
+        where:
+          "~/.dsh/.credentials.yaml: add the line under refs:, and refs: itself if it is missing. Keep what is there already, and do not repeat version: or refs: (dsh refuses a file with a key twice)",
+        code: `refs:
   OUTCROP_API_KEY: ${t.token}`,
       },
       {

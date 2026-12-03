@@ -29,7 +29,8 @@ describe('DeepSeek Harness', () => {
 
   it("keeps the token in dsh's credentials file, never in its settings", () => {
     const t = target()
-    expect(code('credentials')).toBe(`version: 1\nrefs:\n  OUTCROP_API_KEY: ${t.token}`)
+    // the line and its section only: dsh's file has version: 1 (and records:) already, and it refuses a key written twice
+    expect(code('credentials')).toBe(`refs:\n  OUTCROP_API_KEY: ${t.token}`)
     expect(code('settings')).not.toContain(t.token)
     expect(code('settings')).toContain('apiKeyEnv: OUTCROP_API_KEY ')
   })
@@ -91,7 +92,7 @@ describe('DeepSeek Harness', () => {
     const s = dsh.snippets(target())
     expect(s.map((x) => x.id)).toEqual(['file', 'credentials', 'settings'])
     expect(s[0].code).toBe(
-      'mkdir -p ~/.dsh && test -e ~/.dsh/.credentials.yaml || install -m 600 /dev/null ~/.dsh/.credentials.yaml\nchmod 600 ~/.dsh/.credentials.yaml',
+      "mkdir -p -m 700 ~/.dsh\ntest -s ~/.dsh/.credentials.yaml || (umask 077 && echo 'version: 1' > ~/.dsh/.credentials.yaml)\nchmod 600 ~/.dsh/.credentials.yaml",
     )
   })
 

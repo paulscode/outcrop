@@ -65,11 +65,12 @@ Python from python.org on macOS ignores the system's trusted certificates, so it
       Authorization: 'Bearer ${credential:OUTCROP_WEB_TOKEN}'
 ```
 
-and put the token in the harness's credentials file, `~/.dsh/.credentials.yaml`, under `refs:` (keep what is there
-already; the file must be readable only by you, `chmod 600`, or the harness refuses it):
+and put the token in the harness's credentials file, `~/.dsh/.credentials.yaml`, under `refs:`, adding `refs:` if it is
+missing. Keep what is there already, and do not repeat `version:` or `refs:`: the harness refuses a file with a key
+written twice. The file must be readable only by you (`chmod 600`), or the harness refuses it; one it has not
+written yet needs `version: 1` on its first line.
 
 ```yaml
-version: 1
 refs:
   OUTCROP_WEB_TOKEN: <the token>
 ```
