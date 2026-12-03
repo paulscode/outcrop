@@ -43,6 +43,9 @@ from Strata too.
 - A token is shown once, when it is created or rotated. An unknown key that arrives is logged as its first 4 characters.
 - Each token has scopes, listeners, optional allowed networks, an optional expiry, optional request-rate and concurrency
   limits, and a record of its last use (time, address, app).
+- The app a request shows as comes from its `User-Agent`, or from `X-Outcrop-App` when that header names an app on
+  Outcrop's list (`fieldbook/<version>`; any other name in it is ignored). Both are labels the client chooses: they
+  grant nothing.
 - **Scopes:** `inference` (chat, messages, responses, token counting, the model list, the Ollama API), `telemetry`
   (read-only metrics), `admin` (Strata's own controls: load and unload, settings, config, slots, `/status`), `web` (the web tools for
   apps, `POST /tools/mcp`). An admin token can do everything.

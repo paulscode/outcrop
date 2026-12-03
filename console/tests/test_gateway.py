@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from conftest import UPSTREAM_KEY, chat
-from outcrop.common import db, tokens
+from outcrop.common import apps, db, tokens
 
 
 def auth(t):
@@ -363,6 +363,38 @@ def test_requests_are_recorded_with_engine_stats(stack):
     assert u["requests"] == 1 and u["output_tokens"] == 12
     tok = tokens.find(stack.con, "rec")
     assert tok["last_used_at"] and tok["last_app"] == "openai-python"
+
+
+# DeepSeek Harness 0.2.2-rc.5, as captured: its User-Agent, and the headers its OpenAI client adds
+DSH_UA = "deepseek-harness/0.2.2-rc.5 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/web"
+DSH_SDK = {"x-stainless-lang": "js", "x-stainless-package-version": "7.59.0"}
+
+
+def test_apps_by_user_agent_and_by_x_outcrop_app():
+    assert apps.recognize(DSH_UA, DSH_SDK) == "DeepSeek Harness"
+    assert apps.recognize("", DSH_SDK) == "SDK (js 7.59.0)"                 # what dsh showed as before
+    # Fieldbook names itself in X-Outcrop-App, whatever the User-Agent (dsh's, when Fieldbook runs dsh)
+    for ua in (DSH_UA, "curl/8.5.0", ""):
+        assert apps.recognize(ua, {**DSH_SDK, "x-outcrop-app": "fieldbook/0.1.0"}) == "Fieldbook"
+    assert apps.recognize("", {"x-outcrop-app": " Fieldbook/2.0.0-rc.1 "}) == "Fieldbook"
+    assert apps.recognize("", {"x-outcrop-app": "fieldbook"}) == "Fieldbook"
+    # a name not on the list is ignored, so a client cannot put text of its own on the Requests page
+    for other in ("<b>Admin</b>/1.0", "Claude Code", "fieldbook-ext/1.0", "/fieldbook", ""):
+        assert apps.recognize("curl/8.5.0", {"x-outcrop-app": other}) == "curl"
+
+
+def test_x_outcrop_app_is_a_label_that_grants_nothing(stack):
+    """A request with X-Outcrop-App: fieldbook/… shows as Fieldbook in the request log and in its token's last use, and is
+    refused as it would be without the header: with no token, or with a token without the scope."""
+    t, tel = stack.token("laptop"), stack.token("tel", scopes=["telemetry"])
+    fb = {"X-Outcrop-App": "fieldbook/0.0.0-test", "User-Agent": DSH_UA}
+    rs = [httpx.post(stack.url + "/v1/chat/completions", json=chat(), headers={**h, **fb}) for h in (auth(t), {}, auth(tel))]
+    assert [r.status_code for r in rs] == [200, 401, 403]
+    for r in rs:
+        stack.recorded(r.headers["x-request-id"])
+    rows = stack.con.execute("SELECT app, auth FROM requests").fetchall()
+    assert sorted((r["app"], r["auth"]) for r in rows) == [("Fieldbook", "denied"), ("Fieldbook", "denied"), ("Fieldbook", "token")]
+    assert tokens.find(stack.con, "laptop")["last_app"] == "Fieldbook"
 
 
 def test_upstream_down_is_a_clean_503(stack):

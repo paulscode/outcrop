@@ -3,8 +3,16 @@ from __future__ import annotations
 
 import re
 
+# X-Outcrop-App: <name>/<version>, for an app that cannot choose the User-Agent of the requests made for it: Fieldbook
+# adds it to every request of the coding agent it runs (DeepSeek Harness's settings can add a header, not change its
+# User-Agent).  Only the names listed here are taken, so a client cannot put text of its own on the Requests page;
+# anything else in the header is ignored.  The header is a label, as a User-Agent is: it grants nothing, and what a
+# request may do is decided by its token alone (gateway/app.py Gateway.decide).
+_NAMED = {"fieldbook": "Fieldbook"}
+
 # (pattern on the User-Agent, app name); the first match wins
 _UA = [
+    (r"^deepseek-harness/", "DeepSeek Harness"),
     (r"claude-cli|claude-code|ClaudeCode", "Claude Code"),
     (r"open-webui|OpenWebUI", "Open WebUI"),
     (r"LibreChat", "LibreChat"),
@@ -45,11 +53,15 @@ _UA_RE = [(re.compile(p, re.I), name) for p, name in _UA]
 
 
 def recognize(user_agent: str | None, headers: dict | None = None) -> str:
+    """The app's name; headers: the request's, with lower-case names."""
+    h = headers or {}
+    named = _NAMED.get((h.get("x-outcrop-app") or "").split("/", 1)[0].strip().lower())
+    if named:
+        return named
     ua = (user_agent or "").strip()
     for rx, name in _UA_RE:
         if rx.search(ua):
             return name
-    h = headers or {}
     lang = h.get("x-stainless-lang")
     if lang:
         pkg = h.get("x-stainless-package-version", "")
