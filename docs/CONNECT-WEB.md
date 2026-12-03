@@ -51,8 +51,7 @@ the server's CA, add `"--ca", "/path/to/outcrop-ca.crt"` to `args`; the certific
 Python from python.org on macOS ignores the system's trusted certificates, so it always needs `--ca`.
 
 **DeepSeek Harness** connects to the endpoint directly. Its MCP client (`@deepseek-ai/dsh-mcp-client`) supports
-`streamable-http` with headers, according to its README. Add an entry like
-this to the harness's plugin list:
+`streamable-http` with headers. Add an entry like this to the harness's plugin list:
 
 ```yaml
 - id: mcp-web
@@ -61,10 +60,25 @@ this to the harness's plugin list:
     serverName: web
     transport: streamable-http
     url: https://YOUR-SERVER.local:8443/tools/mcp
+    expandTemplates: true
     headers:
-      Authorization: !!js '`Bearer ${process.env.OUTCROP_WEB_TOKEN}`'
+      Authorization: 'Bearer ${credential:OUTCROP_WEB_TOKEN}'
 ```
 
+and put the token in the harness's credentials file, `~/.dsh/.credentials.yaml`, under `refs:` (keep what is there
+already; the file must be readable only by you, `chmod 600`, or the harness refuses it):
+
+```yaml
+version: 1
+refs:
+  OUTCROP_WEB_TOKEN: <the token>
+```
+
+- **The token:** with `expandTemplates: true` the MCP client fills in `${credential:OUTCROP_WEB_TOKEN}` when it connects,
+  from that file (or, failing that, from an `OUTCROP_WEB_TOKEN` in the environment the harness starts with). The token
+  stays out of the harness's configuration, and its error messages show `[redacted]` in its place. Checked in the
+  source of dsh 0.2.2-rc.5, where the template works in a `streamable-http` entry's `url` and `headers`; it needs no
+  `!!js` expression, which runs code when the configuration loads.
 - **The tools' names:** they appear to the model as `mcp__web__web_search` and `mcp__web__open_page`.
 - **Trusting the server:** the harness runs on Node, which ignores the system's trusted certificates. Start it with
   `NODE_EXTRA_CA_CERTS=/path/to/outcrop-ca.crt` (from http://YOUR-SERVER.local/ca.crt), or use
