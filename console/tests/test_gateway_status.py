@@ -359,6 +359,50 @@ def test_the_answer_comes_when_the_engine_cannot_be_reached(stack):
     stack.fake.stop = lambda: None
 
 
+@pytest.mark.parametrize("answer, part, value", [("metrics", "conversation_cache", ["not", "a", "dict"]),
+                                                 ("metrics", "engine", [4]), ("metrics", "hardware", "64 GB"),
+                                                 ("metrics", "live", 3), ("telemetry", "work", ["busy"])])
+def test_a_malformed_engine_answer_gives_nulls_not_errors(stack, answer, part, value):
+    """A part of the engine's answers of another type than the engine sends (a list where it sends an object) is left
+    out, as if the engine had not sent it: every caller gets its answer, and the engine is still read at most once a
+    second (it raised, and the engine was read again at every call: the final review)."""
+    t = stack.token()
+    real = getattr(stack.fake.state, answer)
+
+    def odd():
+        a = real()
+        a[part] = value
+        return a
+    setattr(stack.fake.state, answer, odd)
+    time.sleep(1.1)                                         # the last reading is more than a second old
+    hits = stack.fake.state.hits["/metrics"]
+    try:
+        answers = [httpx.get(stack.url + PATH, headers=auth(t)) for _ in range(5)]
+    finally:
+        setattr(stack.fake.state, answer, real)
+    assert [r.status_code for r in answers] == [200] * 5 and stack.fake.state.hits["/metrics"] - hits == 1
+    st = answers[0].json()
+    if part == "conversation_cache":
+        assert st["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None}
+    if part == "work":
+        assert st["queue"] == {"running": None, "waiting": None}
+
+
+def test_an_engine_reading_that_cannot_be_read_is_an_empty_one(stack, monkeypatch):
+    """Whatever else goes wrong in reading the engine's answers gives an empty reading, kept for a second like any other."""
+    t = stack.token()
+    time.sleep(1.1)
+
+    def broken(met, tel):
+        raise ValueError("an answer of a shape nobody foresaw")
+    monkeypatch.setattr(status, "shaped", broken)
+    hits = stack.fake.state.hits["/metrics"]
+    answers = [httpx.get(stack.url + PATH, headers=auth(t)) for _ in range(3)]
+    assert [r.status_code for r in answers] == [200] * 3 and stack.fake.state.hits["/metrics"] - hits == 1
+    c = answers[0].json()["conversations"]
+    assert (c["at_once"], c["kept_ready"], answers[0].json()["engine"]["state"]) == (None, None, "ready")
+
+
 # ------------------------------------------------------------------------------------------- where a request is
 
 UNKNOWN = {"ahead": None, "prompt_tokens": None, "prompt_read": None, "reading_for_s": None}

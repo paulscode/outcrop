@@ -1147,11 +1147,19 @@ class Gateway:
                 with contextlib.suppress(asyncio.TimeoutError):
                     met, tel = await asyncio.wait_for(asyncio.gather(self._engine_json("/metrics"),
                                                                      self._engine_json("/v1/telemetry")), STATUS_FETCH_S)
-            if met is not None:
-                self.parking.note(self.preset, met.get("conversation_cache") or {}, time.time())
             # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue
             flights = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
-            self._view, self._view_at = status.Reading(met, tel, flights), time.monotonic()
+            try:
+                met, tel = status.shaped(met, tel)
+                if met is not None:
+                    self.parking.note(self.preset, met.get("conversation_cache") or {}, time.time())
+                reading = status.Reading(met, tel, flights)
+            except Exception:
+                # answers the status cannot read: an empty reading, as if the engine had not answered, kept for a second
+                # like any other (never an error for every caller, nor the engine read again at every call)
+                log.warning("the engine's /metrics or /v1/telemetry could not be read for the status", exc_info=True)
+                reading = status.Reading(None, None, flights)
+            self._view, self._view_at = reading, time.monotonic()
         finally:
             self._view_task = None
 

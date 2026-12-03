@@ -175,6 +175,21 @@ class Presets:
 
 # ------------------------------------------------------------------------------------------------- from the engine
 
+# the parts of the engine's /metrics the status reads, each an object (and /v1/telemetry's work)
+MET_PARTS = ("conversation_cache", "engine", "hardware", "live")
+
+
+def shaped(met: dict | None, tel: dict | None) -> tuple[dict | None, dict | None]:
+    """The engine's answers with each part the status reads an object, or left out, as if the engine had not sent it: a
+    part of another type gives nulls, not an error (a list for conversation_cache raised for every caller, and the engine
+    was read again at every call: the final review)."""
+    if isinstance(met, dict):
+        met = {k: v for k, v in met.items() if k not in MET_PARTS or isinstance(v, dict)}
+    if isinstance(tel, dict) and not isinstance(tel.get("work", {}), dict):
+        tel = {k: v for k, v in tel.items() if k != "work"}
+    return met, tel
+
+
 def engine_kind(health: dict, met: dict | None) -> str:
     """llama.cpp for a dense preset (lib/llama_adapter.py says so in /health and /metrics), else strata."""
     e = (met or {}).get("engine") or {}
