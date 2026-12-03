@@ -117,11 +117,12 @@ everyone else's requests it learns only those counts and the speeds: no token na
 IDs, conversation keys or prompts. Two limits to that are documented in CHAT-API.md's [status
 section](CHAT-API.md#the-servers-status-for-apps): the speeds are medians of other tokens' requests, given only from five
 of them by three tokens or more (requests without a token never count as one), to two significant figures. A token
-cannot read another's request in them with requests of its own, but when a single request is the one that changes a
-median, the change says roughly how fast that request was, never whose it was ("speed"). And in one case the
-pairing cannot rule out, an engine that lists a request later than measured while another arrives, a request's engine
-figures (its place in the queue, its prompt's size) can be another's ("What this cannot rule out"). It never shows a
-token's secret or its hash.
+cannot read another's request in them with requests of its own. A holder of two tokens can, roughly: asking with one,
+with the other's requests placed around another member's, it can make that single request the one that changes a
+median, and the change says roughly how fast it was (to two figures), never whose request it was ("speed"). And in
+one case the pairing cannot rule out, an engine that lists a request later than measured while another arrives, a
+request's engine figures (its place in the queue, its prompt's size) can be another's ("What this cannot rule out").
+It never shows a token's secret or its hash.
 
 `DELETE /v1/outcrop/token` ([CHAT-API.md](CHAT-API.md#a-token-revokes-itself-for-apps)) revokes the token that calls it,
 for an app being removed from a computer. It is the revocation `outcrop token revoke` makes, recorded in the audit log as
