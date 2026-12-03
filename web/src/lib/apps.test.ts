@@ -60,7 +60,6 @@ describe('DeepSeek Harness', () => {
       'plugin-package-inventory-deepseek',
       'web-search-deepseek',
       'web-deepseek-api',
-      'plugin-manager',
     ])
     const s = code('settings')
     for (const id of DSH_DEEPSEEK_ROWS) expect(s).toContain(`\n- {id: ${id}, disabled: true}`)
@@ -75,6 +74,12 @@ describe('DeepSeek Harness', () => {
     expect(DSH_OTHER_ROWS).toContain('- {id: mcp-manager, config: {servers: {}}}')
     expect(DSH_OTHER_ROWS).toContain('- {id: ui-plugin-manager, config: {registryProbeEnabled: false}}')
     expect(s).not.toContain('preset-standard')
+  })
+
+  it('keeps plugin-manager on: the "standard" preset, the one sessions get, cannot start without it', () => {
+    const s = code('settings')
+    expect(s).not.toContain('{id: plugin-manager')
+    expect(s).toContain("plugin-manager stays on: dsh's \"standard\" preset")
   })
 
   it('sends pictures only to a model that reads them', () => {

@@ -64,8 +64,9 @@ const openaiFields = (t: ConnectTarget): AppField[] => [
 /** The server as `fieldbook setup --server` takes it: the name alone when the API is on 8080, else name:port. */
 const fieldbookServer = (t: ConnectTarget) => (t.openaiPort === 8080 ? t.host : `${t.host}:${t.openaiPort}`)
 
-/** dsh 0.2.2's rows that reach DeepSeek's services: its API and account, telemetry, session logs, web search, plugin
- * downloads.  Fieldbook switches the same ones off (its shared/src/rows.ts). */
+/** dsh 0.2.2's rows that reach DeepSeek's services: its API and account, telemetry, session logs, web search.  Fieldbook
+ * switches the same ones off (its shared/src/rows.ts), and plugin-manager too, which this recipe keeps: dsh's
+ * "standard" preset, the one a session gets here, needs it (Fieldbook brings presets of its own). */
 export const DSH_DEEPSEEK_ROWS = [
   'llm-deepseek',
   'llm-deepseek-account',
@@ -75,7 +76,6 @@ export const DSH_DEEPSEEK_ROWS = [
   'plugin-package-inventory-deepseek',
   'web-search-deepseek',
   'web-deepseek-api',
-  'plugin-manager',
 ]
 
 /** dsh 0.2.2's other rows that reach the network or let something change dsh, as Fieldbook sets them: its own web_fetch
@@ -125,7 +125,9 @@ ${DSH_DEEPSEEK_ROWS.map((id) => `- {id: ${id}, disabled: true}`).join('\n')}
 
 # Nothing else reaches the network or changes dsh from outside
 ${DSH_OTHER_ROWS.join('\n')}
-# dsh's "standard" preset stays: a session needs a preset, and its web_fetch and plugin_manager are off with the rows above`
+# plugin-manager stays on: dsh's "standard" preset, which every session here gets, cannot start without it.  It reaches
+# npm or GitHub only when the agent installs or lists plugins, and asks you first.  The web_fetch and web_search tools
+# stay listed and fail when called; the agent's own shell commands can still reach the network`
 
 export const APPS: ConnectApp[] = [
   {
