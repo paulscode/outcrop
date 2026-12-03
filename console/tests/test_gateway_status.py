@@ -1028,6 +1028,11 @@ def test_presets_as_the_console_lists_them(stack, tmp_path):
     assert ask(stack, t)["presets"] == []
 
 
+def samples(by: dict) -> int:
+    """How many requests' speeds the gateway keeps (status.Speeds), all tokens together."""
+    return sum(len(q) for q in by.values())
+
+
 def test_speeds_are_the_gateways_own_from_requests_big_enough(stack):
     """Medians of the requests that read or wrote enough, shown once five of them have finished: from fewer, any token
     could tell another's request."""
@@ -1039,7 +1044,7 @@ def test_speeds_are_the_gateways_own_from_requests_big_enough(stack):
     for body in big[:4]:
         httpx.post(stack.url + "/v1/chat/completions", json=body, headers=auth(t))
     time.sleep(0.5)
-    assert len(stack.gw.speeds.reads) == len(stack.gw.speeds.writes) == 4
+    assert samples(stack.gw.speeds.reads) == samples(stack.gw.speeds.writes) == 4
     assert ask(stack, t)["speed"] == {"reads_tok_s": None, "writes_tok_s": None}                  # four: not yet
     httpx.post(stack.url + "/v1/chat/completions", json=big[4], headers=auth(t))
     sp = until(stack, t, lambda s: s["speed"]["reads_tok_s"] is not None)["speed"]
@@ -1048,7 +1053,7 @@ def test_speeds_are_the_gateways_own_from_requests_big_enough(stack):
     for _ in range(3):           # the same prompt again: a reused beginning, a token or two read; not counted
         httpx.post(stack.url + "/v1/chat/completions", json=big[0], headers=auth(t))
     time.sleep(0.5)
-    assert len(stack.gw.speeds.reads) == 6                     # the first of them still read it all (nothing reused yet)
+    assert samples(stack.gw.speeds.reads) == 6                 # the first of them still read it all (nothing reused yet)
 
 
 def test_speeds_need_five_requests_of_the_last_hour():
@@ -1085,11 +1090,50 @@ def test_no_token_reads_another_requests_speed_with_requests_of_its_own():
         sp.add("speed", answer(read, 40.0), now, "helper")
     assert sp.figures("speed", now, "asker")["reads_tok_s"] == 30.0     # five of others', but from two tokens: its own
     sp.add("speed", answer(190.0, 40.0), now, "third")
-    others = round(statistics.median([173.4, 10.0, 9000.0, 12.0, 8000.0, 190.0]), 1)
+    others = float(f"{statistics.median([173.4, 10.0, 9000.0, 12.0, 8000.0, 190.0]):.2g}")      # two figures: 180
     assert sp.figures("speed", now, "asker") == {"reads_tok_s": others, "writes_tok_s": 40.0}  # six of others', three tokens
     for _ in range(4):                                                  # and its own requests move nothing in it
         sp.add("speed", answer(1.0, 1.0), now, "asker")
     assert sp.figures("speed", now, "asker")["reads_tok_s"] == others
+
+
+def test_requests_without_a_token_never_count_among_the_tokens():
+    """Whoever may send requests without a token (the API open, the token-less option) could stand in for a third token:
+    with a second token of one's own that made the median one other request's, exactly (the reviews)."""
+    sp, now = status.Speeds(), 1000.0
+    sp.add("speed", answer(183.7, 36.9), now, "victim")
+    for read in (10.0, 12.0):
+        sp.add("speed", answer(read, 2.0), now, "helper")
+    for read in (9000.0, 8000.0):
+        sp.add("speed", answer(read, 900.0), now, "")                  # without a token
+    assert sp.figures("speed", now, "asker") == {"reads_tok_s": None, "writes_tok_s": None}
+    sp.add("speed", answer(200.0, 40.0), now, "third")                 # a third token: shown, to two figures
+    assert sp.figures("speed", now, "asker") == {"reads_tok_s": 190.0, "writes_tok_s": 38.0}
+
+
+def test_each_token_keeps_its_own_samples():
+    """The last 32 samples were kept for everyone together: one busy token pushed every other one's out within the hour
+    (the reviews).  Each token now keeps its own 32."""
+    sp, now = status.Speeds(), 1000.0
+    for i in range(5):
+        sp.add("speed", answer(180.0, 36.0), now + i, "quiet")
+    for i in range(40):
+        sp.add("speed", answer(200.0, 40.0), now + 10 + i, "busy")
+    assert sp.figures("speed", now + 60, "quiet") == {"reads_tok_s": 180.0, "writes_tok_s": 36.0}
+    assert len(sp.reads["busy"]) == sp.PER_TOKEN
+    for who in ("a", "b", "c"):
+        sp.add("speed", answer(150.0, 30.0), now + 60, who)
+    assert sp.figures("speed", now + 60, "observer")["reads_tok_s"] == 200.0     # 36 others', from four tokens
+    for i in range(sp.MAX_TOKENS):                                     # at most MAX_TOKENS, the least recent goes first
+        sp.add("speed", answer(100.0, 20.0), now + 100 + i, f"t{i}")
+    assert len(sp.reads) == sp.MAX_TOKENS and "quiet" not in sp.reads and "t0" in sp.reads
+
+
+def test_speeds_have_two_significant_figures():
+    sp, now = status.Speeds(), 1000.0
+    for read, write in ((1234.0, 41.7), (1250.0, 43.2), (1301.0, 44.0), (1310.0, 45.5), (1999.0, 46.0)):
+        sp.add("speed", answer(read, write), now, "t")
+    assert sp.figures("speed", now, "t") == {"reads_tok_s": 1300.0, "writes_tok_s": 44.0}
 
 
 def test_ollama_answers_count_for_writing_only_and_anthropic_ones_not_at_all(stack):
@@ -1105,7 +1149,7 @@ def test_ollama_answers_count_for_writing_only_and_anthropic_ones_not_at_all(sta
                    headers=auth(t), timeout=30)
     assert r.status_code == 200
     time.sleep(0.5)
-    assert (len(stack.gw.speeds.reads), len(stack.gw.speeds.writes)) == (0, 1)
+    assert (samples(stack.gw.speeds.reads), samples(stack.gw.speeds.writes)) == (0, 1)
 
 
 # ------------------------------------------------------------------------------------------------- the pieces

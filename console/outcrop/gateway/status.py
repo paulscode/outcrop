@@ -49,39 +49,53 @@ class Speeds:
     far fewer tokens a second.  Anthropic answers carry no timings and are not counted; Ollama answers count for
     writing only (eval_count and eval_duration), as they do not say how much of the prompt was reused.
 
-    A caller is given the median of other tokens' such requests in the last hour, once there are MIN_SAMPLES of them
-    from at least MIN_CALLERS tokens (requests without a token are one caller); else the median of its own, once it has
-    MIN_SAMPLES, which says nothing of anyone else's.  Its own requests never take part in the others' median: with four
-    of its own, two slow and two fast, the median of five was another token's request (the final review), and with more
-    of its own it could pick out the slowest or fastest of theirs.  Three tokens at least, so that a second token of the
-    caller's own cannot stand in for the first; whoever holds three or more can still steer the median towards one of
-    the others' requests."""
+    A caller is given the median of other tokens' such requests in the last hour, once there are MIN_SAMPLES of them by
+    at least MIN_TOKENS tokens; else the median of its own, once it has MIN_SAMPLES, which says nothing of anyone
+    else's.  Requests without a token are samples like any other, but never count among the tokens: whoever may send
+    them (the API open, the token-less option) could otherwise stand in for one (the reviews).  Its own requests never
+    take part in the others' median: with four of its own, two slow and two fast, the median of five was another
+    token's request (the final review).  Each token keeps its own last PER_TOKEN samples, so a busy one cannot push the
+    others' out; MAX_TOKENS of them at most, the one heard from longest ago going first.  Each figure is rounded to two
+    significant figures.
+
+    What that leaves: when a single request is the one that changes a median, the change says roughly how fast that
+    request was (to two figures), and a caller with several tokens can steer which request that is; it never says whose
+    request it was."""
     MIN_READ, MIN_WRITTEN = 1000, 50
-    KEEP, MAX_AGE_S, MIN_SAMPLES, MIN_CALLERS = 32, 3600, 5, 3
+    PER_TOKEN, MAX_TOKENS, MAX_AGE_S, MIN_SAMPLES, MIN_TOKENS = 32, 256, 3600, 5, 3
 
     def __init__(self):
-        self.reads: collections.deque = collections.deque(maxlen=self.KEEP)     # (at, preset, who, tokens a second)
-        self.writes: collections.deque = collections.deque(maxlen=self.KEEP)
+        # who (a token's ID, "" for requests without one) -> its last PER_TOKEN samples, (at, preset, tokens a second)
+        self.reads: dict[str, collections.deque] = {}
+        self.writes: dict[str, collections.deque] = {}
 
     def add(self, preset: str | None, s, now: float, who: str = "") -> None:
         """One finished answer's figures (streams.Stats); who: its token's ID ("" for a request without one)."""
         if s.prompt_tokens is not None and s.reused_tokens is not None and s.prompt_ms:
             read = s.prompt_tokens - s.reused_tokens
             if read >= self.MIN_READ:
-                self.reads.append((now, preset, who, read / (s.prompt_ms / 1000)))
+                self._keep(self.reads, who, (now, preset, read / (s.prompt_ms / 1000)))
         if s.output_tokens is not None and s.output_tokens >= self.MIN_WRITTEN and s.decode_tok_s:
-            self.writes.append((now, preset, who, s.decode_tok_s))
+            self._keep(self.writes, who, (now, preset, s.decode_tok_s))
+
+    def _keep(self, by: dict, who: str, sample: tuple) -> None:
+        q = by.get(who)
+        if q is None:
+            if len(by) >= self.MAX_TOKENS:
+                del by[min(by, key=lambda w: by[w][-1][0])]          # the one heard from longest ago
+            q = by[who] = collections.deque(maxlen=self.PER_TOKEN)
+        q.append(sample)
 
     def figures(self, preset: str | None, now: float, who: str = "") -> dict:
         """The figures one caller (its token's ID) is given."""
-        def median(q) -> float | None:
-            recent = [(w, v) for at, p, w, v in q if p == preset and now - at <= self.MAX_AGE_S]
-            others = [(w, v) for w, v in recent if w != who]
-            if len(others) >= self.MIN_SAMPLES and len({w for w, _ in others}) >= self.MIN_CALLERS:
-                xs = [v for _, v in others]
-            else:
-                xs = [v for w, v in recent if w == who]
-            return round(statistics.median(xs), 1) if len(xs) >= self.MIN_SAMPLES else None
+        def median(by: dict) -> float | None:
+            def recent(q):
+                return [v for at, p, v in q if p == preset and now - at <= self.MAX_AGE_S]
+            others = {w: recent(q) for w, q in by.items() if w != who}
+            xs = [v for vs in others.values() for v in vs]
+            if len(xs) < self.MIN_SAMPLES or sum(1 for w, vs in others.items() if w and vs) < self.MIN_TOKENS:
+                xs = recent(by.get(who, ()))
+            return float(f"{statistics.median(xs):.2g}") if len(xs) >= self.MIN_SAMPLES else None
         return {"reads_tok_s": median(self.reads), "writes_tok_s": median(self.writes)}
 
 

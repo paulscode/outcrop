@@ -326,10 +326,12 @@ interface Request {
   now: OpenAI chat and Responses answers for both; Ollama answers for writing only (they do not say how much of the
   prompt was reused); Anthropic answers carry no timings. Short requests are left out because a request that reuses a
   conversation reads a few dozen tokens, far more slowly per token. Each figure is the median of other tokens' such
-  requests of the last hour, once there are five of them from at least three tokens (requests without a token count as
-  one); until then the median of your own, once you have five; else null. Your own requests never take part in a median
-  of others': with a few slow and a few fast requests of its own, a token could otherwise read another's request from
-  it.
+  requests of the last hour, once there are five of them by at least three tokens (requests without a token count among
+  the requests, never among the tokens); until then the median of your own, once you have five; else null. It has two
+  significant figures, and each token's last 32 requests count. Your own requests never take part in a median of
+  others': with a few slow and a few fast of its own, a token could otherwise read another's request from it. What a
+  median can still tell: when a single request is the one that changes it, the change says roughly how fast that
+  request was, never whose it was.
 
 ```json
 {
