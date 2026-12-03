@@ -1,12 +1,14 @@
 """Alerts fire and clear (scripted GPU temperature and service failure), and a Telegram failure shows without blocking."""
+import dataclasses
 import json
+import secrets
 import time
 import types
 
 import httpx
 import pytest
 
-from outcrop.common import db, policy
+from outcrop.common import db, policy, tokens
 from outcrop.console import alerts as A
 
 
@@ -173,37 +175,110 @@ def test_bursts_are_one_off_with_a_cooldown(eng):
     assert len(eng.sent) == 1 and "failed console sign-ins" in eng.sent[0]
 
 
-def test_a_valid_token_refused_for_its_own_limits_is_not_a_bad_token(stack, eng):
-    """A client over its own token's limits gets 429s (an app polling the status endpoint from several windows at once
-    too: the reviews' demonstration), and one outside its token's port, network or scopes 403s: however many, none of
-    them is a bad token.  Twenty requests with a key the gateway does not know are.  The gateway's own refusals, fed to
-    the alerts as the console does (live.py)."""
+def refusals(stack, after: int = 0) -> list[dict]:
+    """The gateway's refusals (auth.fail events, as the console gets them in live.py) after event number `after`."""
+    return [e for e in stack.gw.hub.recent if e["type"] == "auth.fail" and e["seq"] > after]
+
+
+def alerted(eng, evs) -> list[str]:
+    """The bad-token alerts these refusals set off, from a clean start (no earlier refusal, no alert to wait out)."""
+    eng.auth_fails.clear()
+    eng.last_burst.clear()
+    before = len(eng.sent)
+    for ev in evs:
+        eng.observe_auth_fail(ev)
+    return eng.sent[before:]
+
+
+def access_list(stack) -> list[tuple]:
+    """The Access page's clients without a valid token, from the request log, with the query /api/access makes."""
+    stack.flush()
+    return [tuple(r) for r in stack.con.execute(f"SELECT client_ip, auth_reason FROM requests WHERE {db.WITHOUT_A_VALID_TOKEN} "
+                                                "AND route_class != 'public' GROUP BY client_ip, auth_reason")]
+
+
+def unknown_key() -> str:
+    return "lls_" + secrets.token_hex(4) + "_" + secrets.token_hex(16)
+
+
+def test_a_valid_token_over_its_own_rate_limit_is_not_a_bad_token(stack, eng):
+    """A client over its own token's rate limit gets 429s (an app polling the status endpoint from several windows at
+    once: the reviews' demonstration): however many, none of them is a bad token, nor a client without one.  Twenty
+    requests with a key the gateway does not know are both."""
     def get(key, path="/v1/models"):
         return httpx.get(stack.url + path, headers={"Authorization": f"Bearer {key}"}).status_code
 
-    def refusals():
-        evs = [e for e in stack.gw.hub.recent if e["type"] == "auth.fail" and e["seq"] > seen[0]]
-        seen[0] = max([seen[0], *(e["seq"] for e in evs)])
-        return evs
-
-    seen = [0]
-    keys = [stack.token("busy", rpm=1), stack.token("ollama-only", listeners=["ollama"]),
-            stack.token("elsewhere", cidrs=["198.51.100.0/24"]), stack.token("telemetry-only", scopes=["telemetry"])]
-    codes = [get(k) for k in keys for _ in range(25)]
-    assert codes == [200] + [429] * 24 + [403] * 75
-    poller = stack.token("poller")
+    busy, poller = stack.token("busy", rpm=1), stack.token("poller")
+    assert [get(busy) for _ in range(25)] == [200] + [429] * 24
     polls = [get(poller, "/v1/outcrop/status") for _ in range(30)]          # its own limit: five a second, ten at once
     assert polls.count(429) >= 10
-    evs = refusals()
-    assert len(evs) == 99 + polls.count(429) and {e["reason"] for e in evs} == {"limit", "listener", "network", "scope"}
-    assert {e["reason"] for e in evs} == policy.NOT_BAD_CREDENTIAL
-    for ev in evs:
-        eng.observe_auth_fail(ev)
-    assert eng.sent == [] and not eng.con.execute("SELECT 1 FROM alerts WHERE rule='auth_burst'").fetchone()
-    assert {get("sk-not-a-key") for _ in range(20)} == {401}
-    for ev in refusals():
-        eng.observe_auth_fail(ev)
-    assert len(eng.sent) == 1 and "20 requests with no valid token" in eng.sent[0]
+    evs = refusals(stack)
+    assert len(evs) == 24 + polls.count(429) and {(e["reason"], e["bad_credential"]) for e in evs} == {(policy.OWN_LIMIT, False)}
+    assert alerted(eng, evs) == [] and access_list(stack) == []
+    seen = evs[-1]["seq"]
+    assert {get(unknown_key()) for _ in range(20)} == {401}
+    [sent] = alerted(eng, refusals(stack, seen))
+    assert "20 requests refused for their API key in 5 minutes" in sent
+
+
+def test_unknown_keys_alert_and_show(stack, eng):
+    codes = [httpx.get(stack.url + "/v1/models", headers={"Authorization": f"Bearer {unknown_key()}"}).status_code
+             for _ in range(22)]
+    assert set(codes) == {401}
+    evs = refusals(stack)
+    assert all(e["bad_credential"] and e["token"] is None for e in evs) and len(alerted(eng, evs)) == 1
+    assert {why.split(" lls_")[0] for _, why in access_list(stack)} == {"unknown key"}
+
+
+@pytest.mark.parametrize("where", ["network", "listener", "scope"])
+def test_a_token_used_where_it_may_not_be_counts(stack, eng, where):
+    """A token used from outside its networks (a phone's token, stolen and used from another address), on a port it may not
+    use, or for a scope it lacks: each request is refused, and a burst of them sets off the alert and shows on the Access
+    page, as a bad key's would (657dc78 had hid them: the final review)."""
+    kw = {"network": {"cidrs": ["10.0.0.0/8"]}, "listener": {"listeners": ["ollama"]}, "scope": {"scopes": ["telemetry"]}}
+    t = stack.token("phone", **kw[where])
+    codes = [httpx.post(stack.url + "/v1/chat/completions", json={"model": "m", "messages": []},
+                        headers={"Authorization": f"Bearer {t}"}).status_code for _ in range(22)]
+    assert set(codes) == {403}
+    evs = refusals(stack)
+    assert {(e["reason"], e["token"], e["bad_credential"]) for e in evs} == {(where, "phone", False)}
+    assert len(alerted(eng, evs)) == 1 and access_list(stack) == [("127.0.0.1", where)]
+
+
+@pytest.mark.parametrize("case", ["guesses beside a token without the scope", "a revoked key beside one",
+                                  "guesses beside a token over its rate limit"])
+def test_a_bad_key_counts_whatever_else_the_request_carried(stack, eng, case):
+    """Each request carries a key that is no token (guessed, or revoked) beside a valid token that is refused for a reason
+    of its own (no scope, its rate limit), which decide() reports: the bad key still counts, on the event
+    (bad_credential), in the reason the request log keeps, in the alert and on the Access page (the final review)."""
+    tel, busy = stack.token("tel-only", scopes=["telemetry"]), stack.token("busy", rpm=1)
+    old = stack.token("old-laptop")
+    tokens.revoke(stack.con, "old-laptop", by="test")
+    stack.reload()
+    if case.startswith("guesses beside a token without"):
+        heads, want, why = [{"Authorization": f"Bearer {unknown_key()}", "x-api-key": tel} for _ in range(22)], 403, "scope"
+    elif case.startswith("a revoked"):
+        heads, want, why = [{"Authorization": f"Bearer {tel}", "x-api-key": old}] * 22, 403, "scope"
+    else:
+        heads, want, why = [{"Authorization": f"Bearer {unknown_key()}", "x-api-key": busy} for _ in range(23)], 429, "limit"
+    codes = [httpx.post(stack.url + "/v1/chat/completions", json={"model": "m", "messages": []}, headers=h).status_code
+             for h in heads]
+    assert set(codes[-22:]) == {want}
+    evs = refusals(stack)
+    assert len(evs) == 22 and all(e["bad_credential"] for e in evs)
+    assert {e["reason"].split(" lls_")[0] for e in evs} == {f"{why}; revoked" if "revoked" in case else f"{why}; unknown key"}
+    assert len(alerted(eng, evs)) == 1
+    assert {r.split(" lls_")[0] for _, r in access_list(stack)} == {e["reason"].split(" lls_")[0] for e in evs}
+
+
+def test_requests_without_a_token_over_the_open_modes_limit_count(stack, eng):
+    stack.gw.net = dataclasses.replace(stack.gw.net, open_rpm=2)
+    stack.set("auth.mode", {"mode": "open", "until": time.time() + 60, "at": time.time()})
+    codes = [httpx.get(stack.url + "/v1/models").status_code for _ in range(22)]
+    assert codes == [200] * 2 + [429] * 20
+    evs = refusals(stack)
+    assert {(e["reason"], e["token"]) for e in evs} == {(policy.OWN_LIMIT, None)}
+    assert len(alerted(eng, evs)) == 1 and sorted(access_list(stack)) == [("127.0.0.1", "limit"), ("127.0.0.1", "open")]
 
 
 def test_hardware_change_is_offered_once_and_a_move_told_once(eng, monkeypatch):

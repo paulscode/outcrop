@@ -381,8 +381,9 @@ class Gateway:
         try:
             presented_all = policy.credentials(raw_headers)
         except policy.BadCredential as e:
-            return policy.Decision(False, "denied", 401, str(e), "bad credential")
+            return policy.Decision(False, "denied", 401, str(e), "bad credential", bad_credential=True)
         fail: tuple | None = None
+        bad = ""            # the reason of a credential looked at that is no token (or no longer one): a refusal counts
         for cand in presented_all:
             lk = self.tokens.lookup(cand, now)
             t = lk.token
@@ -399,18 +400,18 @@ class Gateway:
                     # request, and to revoke itself).  Asking has a limit of its own instead; revoking needs none: it
                     # is done once, and the token is refused from then on
                     if route.kind == "revoke" and self._another_token(presented_all, t, now):
-                        return policy.Decision(False, "denied", 400, "two different API keys were sent (Authorization "
-                                               "and x-api-key): send only the one to revoke", "two keys", t)
+                        return self._refused(400, "two different API keys were sent (Authorization and x-api-key): "
+                                             "send only the one to revoke", "two keys", t, bad=bad)
                     lim = self.limits.check_status(t, now) if route.kind == "status" else None
                     if lim:
-                        return policy.Decision(False, "denied", 429, lim[0], "limit", t, lim[1])
+                        return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1], bad)
                     return policy.Decision(True, "token", reason="token", token=t)
                 elif not t.allows_scope(route.cls):
                     this = (403, f"token {t.name!r} does not have the {route.cls} scope", "scope", t)
                 else:
                     lim = self.limits.check(t, now)         # reserves a concurrency slot: handle() gives it back
                     if lim:
-                        return policy.Decision(False, "denied", 429, lim[0], "limit", t, lim[1])
+                        return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1], bad)
                     return policy.Decision(True, "token", reason="token", token=t, reserved=True)
             elif lk.status == "unknown":
                 this = (401, "unknown API key", f"unknown key {policy.unknown_hint(cand)}", None)
@@ -420,29 +421,40 @@ class Gateway:
                 this = (401, "this API key has expired", "expired", t)
             else:
                 this = (401, "this API key was replaced by a new one (rotated)", "rotated", t)
+            if lk.status != "ok":
+                bad = bad or this[2]
             # keep the most telling refusal: a known token's reason over "unknown"
             if fail is None or (fail[3] is None and this[3] is not None):
                 fail = this
         # no usable token: open mode, or the token-less Ollama option
         w = self.settings.open
         if route.cls in (INFERENCE, TELEMETRY) and w is not None and w.covers(listener, ip, now):
-            bad = self._browser_check(method, h, local_ip) or self._anon_limit(ip, now)
-            if bad:
-                return bad
+            no = self._browser_check(method, h, local_ip) or self._anon_limit(ip, now)
+            if no:
+                no.bad_credential = bool(bad)
+                return no
             why = "open" + (f"; {fail[2]}" if fail else "")
             return policy.Decision(True, "open", reason=why)
         if (route.cls == INFERENCE and listener == OLLAMA and self.settings.tokenless
                 and policy.ip_in(ip, self.settings.tokenless_nets)):
-            bad = self._browser_check(method, h, local_ip) or self._anon_limit(ip, now)
-            if bad:
-                return bad
+            no = self._browser_check(method, h, local_ip) or self._anon_limit(ip, now)
+            if no:
+                no.bad_credential = bool(bad)
+                return no
             return policy.Decision(True, "tokenless", reason=f"token-less Ollama option for {ip}")
         if fail:
-            d = policy.Decision(False, "denied", fail[0], fail[1], fail[2])
-            d.token = fail[3]
-            return d
+            return self._refused(fail[0], fail[1], fail[2], fail[3], bad=bad)
         return policy.Decision(False, "denied", 401, "an API key is required: send it as Authorization: Bearer <token>",
                                "missing")
+
+    @staticmethod
+    def _refused(status: int, message: str, reason: str, token=None, retry_after: float | None = None,
+                 bad: str = "") -> policy.Decision:
+        """A refusal.  bad: the reason of a credential looked at that is no token, or no longer one; the refusal then
+        counts as one of a bad token whatever its own reason (policy.OWN_LIMIT), and names it when it is another's."""
+        if bad and bad != reason:
+            reason = f"{reason}; {bad}"
+        return policy.Decision(False, "denied", status, message, reason, token, retry_after, bad_credential=bool(bad))
 
     def _another_token(self, presented: list[str], t: tokens.Token, now: float) -> bool:
         """Whether a request's credentials hold a valid token other than t (two secrets of one token are one token)."""
@@ -534,7 +546,8 @@ class Gateway:
             self.counts["denied"] += 1
             tok = decision.token
             self.hub.publish("auth.fail", rid=rid, ip=ip, app=app, path=raw_path.split("?")[0], listener=listener,
-                             status=decision.status, reason=decision.reason, token=getattr(tok, "name", None))
+                             status=decision.status, reason=decision.reason, token=getattr(tok, "name", None),
+                             bad_credential=decision.bad_credential)
             if self.denylog.allow(ip, now):
                 self.recorder.add({"rid": rid, "started_at": now, "ended_at": now, "listener": listener, "client_ip": ip,
                                    "user_agent": ua[:300], "app": app, "token_id": getattr(tok, "id", None),

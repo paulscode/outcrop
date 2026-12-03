@@ -189,20 +189,22 @@ def test_events_and_access_view(console):
     assert a["mode"]["mode"] == "enforced" and a["tokenless"]["enabled"] is False
 
 
-def test_a_valid_tokens_refusals_are_not_a_client_without_a_token(console):
-    """Refused for its own limits, port, network or scopes, a token is still a token: the Access page leaves it out of the
-    clients calling without one, and keeps those that sent none or a bad one (and anyone over the open mode's limit)."""
+def test_only_a_valid_tokens_own_rate_limit_is_not_a_client_without_a_token(console):
+    """Refused only for its own rate limit, a token is still a token: the Access page leaves it out of the clients calling
+    without one.  It keeps everything else refused: a token used from outside its port, networks or scopes (it may be a
+    stolen one), one sent beside a bad key (the reason names the key), a bad key, none, and anyone over the open mode's
+    limit (the final review)."""
     login(console)
     now = time.time()
     rows = [("192.0.2.1", "tok_a", "limit"), ("192.0.2.2", "tok_a", "listener"), ("192.0.2.3", "tok_a", "network"),
             ("192.0.2.4", "tok_a", "scope"), ("192.0.2.5", "tok_b", "revoked"), ("192.0.2.6", None, "unknown key sk-a…"),
-            ("192.0.2.7", None, "missing"), ("192.0.2.8", None, "limit")]
+            ("192.0.2.7", None, "missing"), ("192.0.2.8", None, "limit"), ("192.0.2.9", "tok_a", "limit; unknown key sk-a…")]
     for i, (ip, tid, why) in enumerate(rows):
         console.con.execute("INSERT INTO requests (rid, started_at, listener, client_ip, app, token_id, auth, auth_reason, "
                             "method, path, route_class, status, outcome) VALUES (?, ?, 'openai', ?, 'curl', ?, 'denied', ?, "
                             "'POST', '/v1/chat/completions', 'inference', 403, 'denied')", (f"req_{i}", now, ip, tid, why))
     anon = console.get("/api/access").json()["anonymous"]
-    assert sorted(a["client_ip"] for a in anon) == ["192.0.2.5", "192.0.2.6", "192.0.2.7", "192.0.2.8"]
+    assert sorted(a["client_ip"] for a in anon) == [f"192.0.2.{i}" for i in range(2, 10)]
 
 
 def test_new_session_id_at_every_sign_in(console):

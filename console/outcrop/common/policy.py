@@ -313,18 +313,24 @@ def parse_networks(items) -> list:
 class Decision:
     allowed: bool
     mode: str                       # public | token | open | tokenless | denied
-    status: int = 200               # 401, 403 or 429 when refused
+    status: int = 200               # 400, 401, 403 or 429 when refused
     message: str = ""
     reason: str = ""                # for the log: why it was allowed or refused
     token: object | None = None     # tokens.Token
     retry_after: float | None = None
     reserved: bool = False          # a concurrency slot was taken for it (Limits.check): the gateway gives it back
+    # refused, and a credential it carried is no token: unknown, revoked, expired or past its rotation's grace (or not a
+    # well-formed one), whatever the refusal's own reason
+    bad_credential: bool = False
 
 
-# refusals (Decision.reason) that say nothing against the credential: a valid token over its own limits, or outside its
-# scopes, ports or networks, and anyone over the open mode's rate limit ("limit" too).  The console counts none of them as
-# a bad token: a client that asks too often must not set off the alert, nor a token show as a client without one
-NOT_BAD_CREDENTIAL = frozenset({"limit", "scope", "listener", "network"})
+# The one refusal the console does not count as a bad token, in the bad-token alert and in the Access page's list of
+# clients without a valid token: a valid token over its own rate limit (an app polling the status from several windows,
+# say), with no bad credential beside it.  Every other refusal counts.  A valid token used from outside its networks or
+# ports, or for a scope it lacks, may be a stolen one; a guessed, revoked or expired key counts whatever else the request
+# carried (Decision.bad_credential: a refusal for a valid token's reason then names it too, as "limit; unknown key lls_…");
+# and requests without a token over the open mode's or the token-less option's limit count as they always did
+OWN_LIMIT = "limit"
 
 
 def unknown_hint(presented: str | None) -> str:

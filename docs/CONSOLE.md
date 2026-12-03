@@ -31,7 +31,7 @@ Once every device you use has the CA, turn on HSTS in Settings (it makes browser
 | Live | A five-minute river of requests coloured by phase (waiting, reading the prompt, thinking, answering, held, refused), each request in flight with its progress and a cancel button, and the latest finished ones |
 | Requests | The request log: search and filters, and a drawer with each request's timings, engine figures and, when capture was on, its bodies |
 | Presets | Each preset's quality, measured speeds, how warm its files are and how long a switch should take; switch now or when idle with the launch sequence, set the boot default, the switch history, scheduled switches, and the presets.json editor |
-| Access | Enforced or open (with a countdown and who and where it applies to), tokens with their 30-day use, create, import, edit, rotate, revoke; clients still calling without a token; the token-less Ollama option and CORS |
+| Access | Enforced or open (with a countdown and who and where it applies to), tokens with their 30-day use, create, import, edit, rotate, revoke; clients still calling without a valid token, or refused for theirs (anything but its own rate limit); the token-less Ollama option and CORS |
 | Connect | Pick an app, make its token, copy the exact settings (or scan a QR code); it lights up when the app's first request arrives. "Web search for your apps" makes a token with the `web` scope and shows the MCP settings ([CONNECT-WEB.md](CONNECT-WEB.md)) |
 | Playground | Chat with thinking, tools and pictures, per-message speed and expert-cache figures, "view as code", and two settings side by side |
 | Lab | Benchmarks from the browser with a live log, their history (and the command line's, imported from bench/results), and any two runs compared against a noise band |
@@ -84,7 +84,7 @@ token is kept in `~/.outcrop/state/telegram.json` (0600), not in the database.
 | GPU contention | another process uses the GPU for 30 s (a remote desktop session cost 7 to 15% of decode speed) |
 | Disk | under 10% free |
 | API opened or closed | each time, including when an open window ends by itself |
-| Bursts | 5 failed console sign-ins in 10 minutes, or 20 requests without a valid token in 5 minutes (a valid token refused for its own limits, port, network or scopes is not one of them) |
+| Bursts | 5 failed console sign-ins in 10 minutes, or 20 requests refused for their API key in 5 minutes: a key that is no token (unknown, revoked, expired, past its rotation's grace), or a token used from outside its networks or ports, or without the scope. A valid token refused only for its own rate limit is not one of them; a request with a bad key is, whatever else it carried |
 | Token expiry | a token expires within 7 days |
 | Long jobs | a benchmark longer than a minute finished |
 
