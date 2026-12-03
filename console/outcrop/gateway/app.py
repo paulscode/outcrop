@@ -574,7 +574,7 @@ class Gateway:
             if route.kind == "status":
                 return await self._status(send, rid, h, decision.token, ip, app)
             if route.kind == "revoke":
-                return await self._revoke_self(send, rid, h, decision.token, ip, app)
+                return await self._revoke_self(send, rid, h, decision.token, decision.secret, ip, app)
             if route.kind == "home":
                 return await self._home(send, h, local_ip, rid)
 
@@ -1232,22 +1232,31 @@ class Gateway:
                 "written": max(s.tokens_so_far if s else 0, w["written"])}
 
     # ------------------------------------------------------------------------------------------ a token revokes itself
-    async def _revoke_self(self, send, rid: str, h: dict, tok: tokens.Token, ip: str, app: str) -> None:
+    async def _revoke_self(self, send, rid: str, h: dict, tok: tokens.Token, secret: str, ip: str, app: str) -> None:
         """DELETE /v1/outcrop/token (docs/CHAT-API.md): the calling token revokes itself, through tokens.revoke as `outcrop
         token revoke` and the console do, so they all show the same.  Then the gateway forgets it at once: any later
         request with it gets a 401, and its requests in flight are cancelled.  Answered here, like the status: never held,
-        no Flight, no row in the request log; the call is noted as the token's last use."""
+        no Flight, no row in the request log; the call is noted as the token's last use.
+
+        Called with an old secret, one a rotation replaced (in its grace, or rotated away a moment ago and not read back
+        yet), it ends that secret alone (tokens.end_secret): the token and its current secret go on working.  That is
+        `fieldbook uninstall` on the computer a token moved from; it revoked the whole token, the new secret too (the
+        reviews)."""
         now = time.time()
 
-        def write() -> dict:
+        def write() -> tuple[dict, bool]:
             con = self.store.open()
             cur = tokens.get(con, tok.id)           # by its ID alone (tokens.find would try a token named like it)
             if cur is None:
                 raise tokens.TokenError("unknown API key")
-            return tokens.revoke(con, tok.id, by=f"token:{cur['name']}", source=ip, reason="it revoked itself")
+            by = f"token:{cur['name']}"
+            old = con.execute("SELECT expires_at FROM token_secrets WHERE hmac=?", (secret,)).fetchone()
+            if old is None or old["expires_at"] is not None:            # not the token's current secret
+                return tokens.end_secret(con, tok.id, secret, by=by, source=ip), True
+            return tokens.revoke(con, tok.id, by=by, source=ip, reason="it revoked itself"), False
 
         try:
-            row = await self.store.call(write)
+            row, secret_only = await self.store.call(write)
         except tokens.TokenError as e:
             # revoked a moment ago by the console or outcrop (or gone), and not read back yet: a 401, as a moment later
             await self.reload()
@@ -1260,13 +1269,18 @@ class Gateway:
         # from now on no request with it is let in, none still sending its body is passed on (_key_gone_meanwhile), and
         # none of its own keeps running.  Then the reload reads it back: the gateway does not see its own writes in the
         # database's data_version, which moves only for other connections' writes
-        self.tokens.mark_revoked(tok.id, row["revoked_at"])
-        n = self.cancel(token_id=tok.id, reason="this request's API key revoked itself", by="the gateway")
+        if secret_only:
+            self.tokens.mark_ended(secret, now)
+            n = self.cancel(secret=secret, reason="this request's API key, an old one, revoked itself", by="the gateway")
+        else:
+            self.tokens.mark_revoked(tok.id, row["revoked_at"])
+            n = self.cancel(token_id=tok.id, reason="this request's API key revoked itself", by="the gateway")
         self.recorder.note_use(tok.id, now, ip, app)
         await self.reload()
-        log.info("token %r revoked itself from %s; %d of its requests in flight cancelled", row["name"], ip, n)
-        await self._plain(send, 200, json_dumps({"revoked": True, "name": row["name"]}), rid,
-                          [(b"cache-control", b"no-store"), *self._cors_headers(h)])
+        log.info("token %r revoked %s from %s; %d request(s) in flight cancelled", row["name"],
+                 "one of its old secrets" if secret_only else "itself", ip, n)
+        out = {"revoked": True, "name": row["name"], **({"secret_only": True} if secret_only else {})}
+        await self._plain(send, 200, json_dumps(out), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
 
     # ------------------------------------------------------------------------------------------------------- control
     def state(self) -> dict:
@@ -1290,10 +1304,12 @@ class Gateway:
         }
 
     def cancel(self, request_id: str | None = None, token_id: str | None = None, reason: str = "",
-               by: str = "the server's administrator") -> int:
+               by: str = "the server's administrator", secret: str | None = None) -> int:
+        """End requests in flight: one by its ID, a token's, or those let in on one of its secrets (its HMAC)."""
         n = 0
         for f in list(self.inflight.values()):
-            if (request_id and f.rid == request_id) or (token_id and f.token_id == token_id):
+            if ((request_id and f.rid == request_id) or (token_id and f.token_id == token_id)
+                    or (secret and f.decision.secret == secret)):
                 f.cancel_reason, f.cancel_by = reason, by
                 f.cancel.set()
                 n += 1

@@ -371,6 +371,10 @@ removed from a computer (`fieldbook uninstall` uses it), so that it leaves no wo
 - It is the revocation `outcrop token revoke NAME` makes: the console and `outcrop token list` show the token revoked,
   and the audit log says that it revoked itself, and from which address. It takes effect at once: the token's requests
   in flight are cancelled, and every later request with it gets a 401, another call to revoke it included.
+- Called with an old key of the token, one `outcrop token rotate` replaced (still in its grace, or rotated away a
+  moment before), it ends that key alone: the answer says `"secret_only": true`, the audit log has a `token.secret`
+  entry, the requests in flight that came with that key are cancelled, and the token and its current key go on
+  working. An app removed from the computer a token moved from leaves the new computer's key alone.
 - It is answered at once, also during a switch, and counts against none of the token's limits. No row goes in the
   request log; the token's last use is noted.
 - If the server cannot write its database, the answer is a 503 with `Retry-After`, and the token keeps working.
@@ -381,6 +385,7 @@ curl -s -X DELETE http://YOUR-SERVER.local:8080/v1/outcrop/token -H "Authorizati
 
 ```json
 {"revoked": true, "name": "laptop"}
+{"revoked": true, "name": "laptop", "secret_only": true}
 ```
 
 ## The dev stack

@@ -128,9 +128,12 @@ for an app being removed from a computer. It is the revocation `outcrop token re
 the token revoking itself, with the address it came from, and it takes effect at once: the token's requests in flight
 are cancelled, and any later request with it gets a 401. The gateway answers it itself, like the status: never held,
 against none of the token's limits, and with no row in the request log (the token's last use is noted). Whoever holds a
-copy of a token can revoke it this way, as they can use it until then. A request carrying two different valid tokens
-(`Authorization` and `x-api-key`) gets a 400 and revokes neither. A page on an origin listed for CORS may call it:
-the gateway's preflight allows `DELETE` on this path, and on no other.
+copy of a token can revoke it this way, as they can use it until then. Called with an old key of the token, one a
+rotation replaced (still in its grace, or rotated away a moment before), it ends that key alone, recorded as such
+(`token.secret`), and the token goes on with its current key: an app removed from the computer a token moved from
+must not take the new computer's key with it, and an old key that leaked cannot. A request carrying two different
+valid tokens (`Authorization` and `x-api-key`) gets a 400 and revokes neither. A page on an origin listed for CORS
+may call it: the gateway's preflight allows `DELETE` on this path, and on no other.
 
 ## What the gateway sends on
 

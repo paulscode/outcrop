@@ -277,6 +277,29 @@ def revoke(con: sqlite3.Connection, ref: str, by: str = "", source: str = "", re
     return get(con, tok["id"])
 
 
+def end_secret(con: sqlite3.Connection, token_id: str, secret: str, by: str = "", source: str = "") -> dict:
+    """End one of a token's old secrets now (secret: its HMAC), one a rotation replaced, and leave the token and its
+    current secret working: what DELETE /v1/outcrop/token does when the key that asks is an old one (on a computer the
+    token moved from, say).  An old secret already gone (rotated with no grace) only gets the record.  TokenError for
+    the token's current secret (revoke the token instead), or a token gone or revoked."""
+    tok = get(con, token_id)
+    if tok is None:
+        raise TokenError("unknown API key")
+    if tok["revoked_at"]:
+        raise TokenError(f"token {tok['name']!r} is already revoked")
+    now = time.time()
+    with db.tx(con):
+        row = con.execute("SELECT expires_at FROM token_secrets WHERE hmac=? AND token_id=?", (secret, token_id)).fetchone()
+        if row is not None and row["expires_at"] is None:
+            raise TokenError(f"that is token {tok['name']!r}'s current secret")
+        con.execute("UPDATE token_secrets SET expires_at=? WHERE hmac=? AND token_id=? AND expires_at > ?",
+                    (now, secret, token_id, now))
+        db.add_event(con, "token.secret", f"token {tok['name']!r}: an old secret, replaced when it was rotated, revoked "
+                     "itself; the token's current secret still works", actor=by, source=source,
+                     details={"token_id": token_id})
+    return tok
+
+
 def update(con: sqlite3.Connection, ref: str, *, by: str = "", source: str = "", **fields) -> dict:
     """Change a token's settings: name, notes, scopes, listeners, cidrs, expires_at, rpm, concurrency."""
     tok = find(con, ref)
@@ -394,6 +417,12 @@ class TokenCache:
         t = self.by_id.get(token_id)
         if t is not None and t.revoked_at is None:
             t.revoked_at = at
+
+    def mark_ended(self, secret: str, at: float) -> None:
+        """One old secret ended at `at` (end_secret, the gateway's own write), in effect here at once."""
+        hit = self.by_hmac.get(secret)
+        if hit is not None and (hit[1] is None or hit[1] > at):
+            self.by_hmac[secret] = (hit[0], at)
 
     def lookup(self, presented: str, now: float | None = None) -> Lookup:
         return self.check(digest(self.pepper, presented), now)

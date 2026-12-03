@@ -139,6 +139,66 @@ def test_a_request_still_sending_its_body_is_refused(stack):
     assert not [x for x in stack.fake.state.seen if x["path"] == "/v1/chat/completions"]
 
 
+# ------------------------------------------------------------------------------------------------- an old secret
+
+def test_an_old_secret_in_its_grace_revokes_only_itself(stack):
+    """A token rotated with a grace (it moved to a new computer, say): `fieldbook uninstall` on the old computer calls
+    this with the old secret.  That secret ends; the token and its new secret go on (the whole token was revoked, the
+    new secret with it: the reviews).  The new secret revokes the token."""
+    old = stack.token("laptop")
+    tid = tokens.find(stack.con, "laptop")["id"]
+    _, new = tokens.rotate(stack.con, stack.pepper, "laptop", grace_s=24 * 3600)
+    stack.reload()
+    assert works(stack, old) and works(stack, new)
+    r = revoke(stack, old)
+    assert r.status_code == 200 and r.json() == {"revoked": True, "name": "laptop", "secret_only": True}
+    r = httpx.get(stack.url + "/v1/models", headers=auth(old))
+    assert r.status_code == 401 and "rotated" in r.json()["error"]["message"]
+    assert works(stack, new) and tokens.find(stack.con, "laptop")["revoked_at"] is None
+    [ev] = db.events(stack.con, 10, kinds=["token.secret"])
+    assert ev["summary"] == ("token 'laptop': an old secret, replaced when it was rotated, revoked itself; the token's "
+                             "current secret still works")
+    assert (ev["actor"], ev["source"], ev["details"]) == ("token:laptop", "127.0.0.1", {"token_id": tid})
+    assert db.events(stack.con, 10, kinds=["token.revoke"]) == []
+    assert revoke(stack, old).status_code == 401                       # a second time: it no longer works
+    assert revoke(stack, new).json() == {"revoked": True, "name": "laptop"}
+    assert not works(stack, new)
+
+
+def test_an_old_secret_rotated_away_a_moment_ago_revokes_only_itself(stack, monkeypatch):
+    """Rotated with no grace by the console a moment before, and not read back yet: the old secret is gone already, the
+    call gets the record and ends it in the gateway at once; the token goes on with its new secret."""
+    async def no_poll():
+        return None
+    monkeypatch.setattr(stack.gw, "_poll_once", no_poll)               # the gateway has not noticed the rotation
+    old = stack.token("laptop")
+    other = db.connect(stack.db_path)
+    _, new = tokens.rotate(other, stack.pepper, "laptop", grace_s=0)
+    other.close()
+    r = revoke(stack, old)
+    assert r.status_code == 200 and r.json() == {"revoked": True, "name": "laptop", "secret_only": True}
+    assert not works(stack, old) and works(stack, new)
+    assert tokens.find(stack.con, "laptop")["revoked_at"] is None and db.events(stack.con, 10, kinds=["token.secret"])
+
+
+def test_an_old_secrets_requests_in_flight_end_and_the_new_ones_go_on(stack):
+    old = stack.token("laptop")
+    _, new = tokens.rotate(stack.con, stack.pepper, "laptop", grace_s=3600)
+    stack.reload()
+    stack.fake.set(slots=2, decode_tps=20, answer_tokens=80)
+    on_old, on_new = background(stack, old), background(stack, new)
+    for _ in range(200):
+        if sum(1 for f in stack.control("GET", "/state")["inflight"] if f["first_token_at"]) == 2:
+            break
+        time.sleep(0.05)
+    assert revoke(stack, old).json()["secret_only"] is True
+    on_old.join(5)
+    assert b"cancelled by the gateway: this request's API key, an old one, revoked itself" in on_old.out["body"]
+    stack.fake.set(decode_tps=400)
+    on_new.join(20)
+    assert on_new.out["status"] == 200 and on_new.out["body"].rstrip().endswith(b"data: [DONE]")
+
+
 # --------------------------------------------------------------------------------------------------- who may do it
 
 def test_any_valid_token_whatever_its_scopes_on_both_listeners(stack):
@@ -192,7 +252,8 @@ def test_two_valid_tokens_in_one_request_revoke_neither(stack):
     assert httpx.delete(stack.url + PATH, headers={"Authorization": "Bearer sk-no-token", "x-api-key": b}).json()["name"] == "b"
     _, c2 = tokens.rotate(stack.con, stack.pepper, "c", grace_s=60)
     stack.reload()
-    assert httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {c}", "x-api-key": c2}).json()["name"] == "c"
+    r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {c2}", "x-api-key": c})   # the current one first
+    assert r.json() == {"revoked": True, "name": "c"}
     assert not works(stack, c) and not works(stack, c2)
 
 
