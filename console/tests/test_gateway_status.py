@@ -425,6 +425,52 @@ def test_one_request_pairs_and_shows_what_the_engine_has_read(stack):
     assert th.out["status"] == 200
 
 
+@pytest.mark.parametrize("kind", ["openai-stream", "openai-whole", "anthropic-stream", "responses-stream", "ollama-chat"])
+def test_a_request_alone_pairs_whatever_its_api(stack, kind):
+    """Whichever API it came by, a request alone at the engine pairs within a couple of seconds and shows what has been
+    read, from the engine's live view (the reviews' check)."""
+    t = stack.token()
+    stack.fake.set(prefill_tps=1000, prefill_cap=1000, decode_tps=50, answer_tokens=30)
+    msgs = [{"role": "user", "content": "x" * 24000}]                  # ~6,000 tokens: six seconds' reading
+    url, path, body = stack.url, "/v1/chat/completions", chat(stream=True, messages=msgs)
+    if kind == "openai-whole":
+        body = chat(stream=False, messages=msgs)
+    elif kind == "anthropic-stream":
+        path, body = "/v1/messages", {"model": "m", "max_tokens": 30, "stream": True, "messages": msgs}
+    elif kind == "responses-stream":
+        path, body = "/v1/responses", {"model": "m", "stream": True, "input": msgs}
+    elif kind == "ollama-chat":
+        url, path, body = stack.ollama_url, "/api/chat", {"model": "qwen3.8-flash-next", "messages": msgs, "stream": True}
+    t0 = time.time()
+    th = background(stack, t, body, url=url, path=path)
+    st = until(stack, t, lambda s: mine(s) and mine(s)[0]["prompt_tokens"] is not None)
+    r = mine(st)[0]
+    assert r["phase"] == "reading" and r["prompt_tokens"] > 5000 and time.time() - t0 < 3.5
+    st = until(stack, t, lambda s: mine(s) and mine(s)[0]["prompt_read"] is not None)
+    assert 1000 <= mine(st)[0]["prompt_read"] <= r["prompt_tokens"]
+    stack.fake.set(prefill_tps=200000, decode_tps=2000)
+    th.join(30)
+    assert th.out["status"] == 200
+
+
+def test_a_request_held_pairs_from_when_it_is_passed_on(stack):
+    """Held during a switch, then passed on: its window starts when the gateway passes it on, not when it came (the
+    reviews' check)."""
+    t = stack.token()
+    stack.fake.set(prefill_tps=1000, prefill_cap=1000, decode_tps=50, answer_tokens=30)
+    hold = stack.control("POST", "/hold", {"reason": "switching", "max_s": 30})
+    th = background(stack, t, chat(stream=True, messages=[{"role": "user", "content": "x" * 24000}]))
+    until(stack, t, lambda s: mine(s) and mine(s)[0]["phase"] == "held")
+    time.sleep(1.5)                                             # longer than a window from when it came
+    stack.control("POST", "/release", {"hold_id": hold["hold_id"]})
+    t0 = time.time()
+    st = until(stack, t, lambda s: mine(s) and mine(s)[0]["prompt_tokens"] is not None)
+    assert mine(st)[0]["phase"] == "reading" and time.time() - t0 < 3.5
+    stack.fake.set(prefill_tps=200000, decode_tps=2000)
+    th.join(30)
+    assert th.out["status"] == 200
+
+
 def test_queued_with_its_place_in_the_engines_queue(stack):
     """Passed on more than a second apart, each request pairs with its own: the engine's queue says how many wait before
     it."""
@@ -747,7 +793,7 @@ def test_a_conversation_counts_once_the_engine_answers_it(stack):
     th.join(20)
     assert th.out["status"] == 200
     assert ask(stack, me)["conversations"]["recent"] == {"yours": 0, "others": 1, "window_s": 300}
-    assert list(stack.gw.recent.seen.values())[0] > released
+    assert next(iter(stack.gw.recent.seen.values())) > released                  # noted when its answer started
 
 
 def test_one_token_cannot_crowd_out_the_others_recent_conversations(stack):
