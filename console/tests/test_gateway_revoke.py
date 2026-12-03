@@ -341,3 +341,24 @@ def test_a_database_that_cannot_be_written_is_a_503_and_the_token_still_works(st
     assert works(stack, t) and tokens.find(stack.con, "laptop")["revoked_at"] is None
     monkeypatch.setattr(tokens, "revoke", real)
     assert revoke(stack, t).status_code == 200 and not works(stack, t)
+
+
+def test_refused_at_once_even_when_the_reload_fails(stack, monkeypatch):
+    """The gateway marks the token revoked, or the old secret ended, in what it holds as soon as its write is done
+    (TokenCache.mark_revoked, mark_ended): a request after it is refused even when the reload that would read the
+    database back fails (the review asked for a test that fails without them)."""
+    t = stack.token("laptop")
+    old = stack.token("phone")
+    _, new = tokens.rotate(stack.con, stack.pepper, "phone", grace_s=3600)
+    stack.reload()
+
+    async def failing_reload():
+        return False                                # as when the database cannot be read
+    monkeypatch.setattr(stack.gw, "reload", failing_reload)
+    assert revoke(stack, t).status_code == 200
+    r = httpx.get(stack.url + "/v1/models", headers=auth(t))
+    assert r.status_code == 401 and "revoked" in r.json()["error"]["message"]
+    assert revoke(stack, old).json()["secret_only"] is True
+    r = httpx.get(stack.url + "/v1/models", headers=auth(old))
+    assert r.status_code == 401 and "rotated" in r.json()["error"]["message"]
+    assert works(stack, new)
