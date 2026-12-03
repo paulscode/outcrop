@@ -324,7 +324,8 @@ export function TokensPanel({ openId, newOpen, onCloseDetail, onCloseNew }: { op
   )
 }
 
-/** Requests refused, or let in without a valid token, the last 7 days: one row per address (an IPv6 /64 as one). */
+/** Requests refused, let in without a token, or let in on one beside a key that is no token, the last 7 days: one row
+ * per address (an IPv6 /64 as one). */
 export function MigrationPanel() {
   const { data } = useAccess()
   const now = useNow(30_000)
@@ -334,12 +335,12 @@ export function MigrationPanel() {
     return (
       <Panel>
         <PanelHeader icon={<UserX />} title="Refused requests" />
-        <Empty title="No request was refused">Requests refused, or sent without a token, in the last 7 days would show here.</Empty>
+        <Empty title="No request was refused">Requests refused, sent without a token, or with a key that is no token beside one, in the last 7 days would show here.</Empty>
       </Panel>
     )
   return (
     <Panel className="overflow-hidden border-warn/30">
-      <PanelHeader icon={<TriangleAlert className="text-warn" />} title="Refused requests, and requests without a token" meta="the last 7 days, by address" />
+      <PanelHeader icon={<TriangleAlert className="text-warn" />} title="Refused requests, requests without a token, and bad keys" meta="the last 7 days, by address" />
       <ul className="divide-y divide-line">
         {list.map((a) => (
           <li key={a.client_ip} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]" data-testid="anonymous-client">

@@ -183,6 +183,7 @@ def refusals(stack, after: int = 0) -> list[dict]:
 def alerted(eng, evs) -> list[str]:
     """The bad-token alerts these refusals set off, from a clean start (no earlier refusal, no alert to wait out)."""
     eng.auth_fails.clear()
+    eng.beside.clear()
     eng.last_burst.clear()
     before = len(eng.sent)
     for ev in evs:
@@ -193,7 +194,7 @@ def alerted(eng, evs) -> list[str]:
 def access_list(stack) -> list[tuple]:
     """The Access page's clients without a valid token, from the request log, with the query /api/access makes."""
     stack.flush()
-    return [tuple(r) for r in stack.con.execute(f"SELECT client_ip, auth_reason FROM requests WHERE {db.WITHOUT_A_VALID_TOKEN} "
+    return [tuple(r) for r in stack.con.execute(f"SELECT client_ip, auth_reason FROM requests WHERE {db.ACCESS_LIST} "
                                                 "AND route_class != 'public' GROUP BY client_ip, auth_reason")]
 
 
@@ -264,8 +265,8 @@ def test_a_token_used_where_it_may_not_be_counts(stack, eng, where):
 def test_a_bad_key_counts_whatever_else_the_request_carried(stack, eng, bad, first, token, want, why):
     """Each request carries a key that is no token (guessed, or revoked), before or after a valid token that is refused
     for a reason of its own (no scope, its rate limit) or let in.  The bad key still counts: on the event
-    (bad_credential), in the reason the request log keeps, and in the alert; a refused one on the Access page too (the
-    final review; the reviews: a guess after a token over its rate limit, or beside a token let in, left no trace)."""
+    (bad_credential), in the reason the request log keeps, in an alert, and on the Access page.  Refused, the requests
+    set off the refused-requests alert; let in, they ran, and twenty different keys set off one of their own."""
     keys = {"tel": stack.token("tel-only", scopes=["telemetry"]), "busy": stack.token("busy", rpm=1),
             "mine": stack.token("mine")}
     old = stack.token("old-laptop")
@@ -283,16 +284,38 @@ def test_a_bad_key_counts_whatever_else_the_request_carried(stack, eng, bad, fir
     evs = refusals(stack)
     named = {f"{why}; revoked" if bad == "revoked" else f"{why}; unknown key"}
     assert len(evs) == 22 and all(e["bad_credential"] for e in evs) and {e["reason"].split(" lls_")[0] for e in evs} == named
-    assert len(alerted(eng, evs)) == 1
+    [sent] = alerted(eng, evs)
+    assert ("requests carried an unknown key beside a valid token in the last hour" if want == 200 else
+            "20 refused requests in 5 minutes") in sent
     for rid in rids:
         stack.recorded(rid)
     logged = {r[0].split(" lls_")[0] for r in stack.con.execute(
         "SELECT auth_reason FROM requests WHERE rid IN (%s)" % ",".join("?" * len(rids)), rids)}
     assert logged == named
-    if want == 200:                     # let in: they ran, so the console shows none of them as refused
-        assert all(e["allowed"] for e in evs) and access_list(stack) == []
-    else:
-        assert {r.split(" lls_")[0] for _, r in access_list(stack)} == named
+    assert all(e.get("allowed") for e in evs) == (want == 200)
+    assert {r.split(" lls_")[0] for _, r in access_list(stack)} == named
+
+
+def test_one_foreign_key_beside_a_valid_token_alerts_nobody(stack, eng):
+    """Claude Code with an Anthropic key in the shell sends it (x-api-key) beside its Outcrop token (Authorization): every
+    request is let in.  The same key every time is one key, not a guess a request: no alert.  The Access page lists the
+    address, with the token, so the administrator can see which app sends what."""
+    t = stack.token("claude-code")
+    foreign = "sk-ant-api03-" + secrets.token_urlsafe(48)
+    rids = []
+    for _ in range(40):
+        r = httpx.get(stack.url + "/v1/models", headers={"x-api-key": foreign, "Authorization": f"Bearer {t}"})
+        assert r.status_code == 200
+        rids.append(r.headers["x-request-id"])
+    evs = refusals(stack)
+    assert len(evs) == 40 and all(e["allowed"] for e in evs) and len({e["bad_key"] for e in evs}) == 1
+    assert alerted(eng, evs) == []
+    for rid in rids:
+        stack.recorded(rid)
+    stack.flush()
+    [row] = db.refused_clients(stack.con, time.time() - 3600, 50)
+    assert (row["n"], row["denied"], row["token"], row["reason"].split(" sk-")[0]) == (40, 0, "claude-code",
+                                                                                        "token; unknown key")
 
 
 def test_the_console_shows_no_request_let_in_as_refused(eng):
@@ -304,8 +327,8 @@ def test_the_console_shows_no_request_let_in_as_refused(eng):
     lv.publish = lambda topic, data, keep=True: shown.append(topic)
     ev = {"type": "auth.fail", "ip": "192.0.2.5", "reason": "token; unknown key lls_…", "token": "mine",
           "bad_credential": True}
-    for _ in range(20):
-        lv._gateway_event({**ev, "allowed": True})
+    for i in range(20):                                     # twenty different keys
+        lv._gateway_event({**ev, "allowed": True, "bad_key": f"{i:016x}"})
     assert shown == [] and len(eng.sent) == 1
     lv._gateway_event({**ev, "reason": "unknown key lls_…", "token": None})
     assert shown == ["auth"]

@@ -323,6 +323,7 @@ class Decision:
     # one), whatever else decided it: refused for another reason, or let in on another key it carried
     bad_credential: bool = False
     secret: str | None = None       # let in on a token: the HMAC of the secret it came with (tokens.TokenCache.check)
+    bad_key: str | None = None      # let in beside a key that is no token: that key's HMAC, to tell such keys apart
 
 
 # The refusals the console does not count as a bad token, in the bad-token alert and in the Access page's list: a valid

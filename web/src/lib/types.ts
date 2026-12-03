@@ -400,7 +400,8 @@ export interface AccessInfo {
   tokenless: { enabled: boolean; addresses: string[] }
   cors: string[]
   hosts: string[]
-  /** requests refused or let in without a valid token, the last 7 days: one row per address (an IPv6 /64 as one) */
+  /** requests refused, let in without a token, or let in on one beside a key that is no token, the last 7 days: one row
+   * per address (an IPv6 /64 as one) */
   anonymous: Array<{
     client_ip: string
     /** the latest request's app, reason and token (when it carried a valid one, refused for its port, network or scope) */

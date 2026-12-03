@@ -393,6 +393,7 @@ class Gateway:
             looks.append((cand, secret, self.tokens.check(secret, now)))
         unusable = [self._unusable(cand, lk) for cand, _, lk in looks if lk.status != "ok"]
         bad = unusable[0][2] if unusable else ""       # the reason of the first: the request then counts as a bad key's
+        bad_key = next((secret for _, secret, lk in looks if lk.status != "ok"), None)
         if route.cls == SELF and unusable:
             # asking about itself, or revoking itself, takes only valid keys: beside another key, a guess would say
             # whether it hit (the status names the token it was taken as: the reviews)
@@ -429,7 +430,8 @@ class Gateway:
                     # let in on this token, beside a key that is no token: the reason says so, and handle() tells the
                     # console, which counts it for the bad-token alert
                     return policy.Decision(True, "token", reason="token" + (f"; {bad}" if bad else ""), token=t,
-                                           reserved=True, secret=secret, bad_credential=bool(bad))
+                                           reserved=True, secret=secret, bad_credential=bool(bad),
+                                           bad_key=bad_key if bad else None)
             else:
                 this = self._unusable(cand, lk)
             # keep the most telling refusal: a known token's reason over "unknown"
@@ -561,11 +563,13 @@ class Gateway:
         local_ip = norm_ip(server[0]) if server and server[0] else ""
         decision = self.decide(listener, route, ip, method, raw_headers, h, now, local_ip)
         if decision.allowed and decision.bad_credential:
-            # let in on a valid token, beside a key that is no token: the console counts it for the bad-token alert, so
-            # keys cannot be guessed unseen beside one's own token (allowed: not shown as a refused request)
+            # let in on a valid token, beside a key that is no token: the console counts each different such key once,
+            # by its HMAC, for an alert of its own, so keys cannot be guessed unseen beside one's own token, and an app
+            # that sends one foreign key beside its token (the Anthropic SDK sends both headers when both are set)
+            # sets off nothing.  Allowed: not shown as a refused request
             self.hub.publish("auth.fail", rid=rid, ip=ip, app=app, path=raw_path.split("?")[0], listener=listener,
                              status=None, reason=decision.reason, token=getattr(decision.token, "name", None),
-                             bad_credential=True, allowed=True)
+                             bad_credential=True, allowed=True, bad_key=(decision.bad_key or "")[:16])
         if not decision.allowed:
             self.counts["denied"] += 1
             tok = decision.token

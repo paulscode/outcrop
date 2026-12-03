@@ -217,7 +217,8 @@ def cmd_auth(a):
             print(f"{B}Access:{X}   {auth_summary(c)}")
             rows = db.refused_clients(c, time.time() - 7 * 86400, 20)
             if rows:
-                print(f"\n{B}Requests refused or sent without a token{X} (last 7 days, by address; an IPv6 /64 as one):")
+                print(f"\n{B}Requests refused, sent without a token, or with a bad key beside one{X} (last 7 days, by address; "
+                      "an IPv6 /64 as one):")
                 for r in rows:
                     who = f"token {r['token']}" if r["token"] else (r["app"] or "?")
                     print(f"  {r['client_ip']:22s} {who:24s} {r['n']:5d} requests ({r['denied']} refused), "

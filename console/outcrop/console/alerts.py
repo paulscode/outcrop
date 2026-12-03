@@ -122,6 +122,7 @@ class Alerts:
         self.signin_fails = collections.deque(maxlen=200)
         self.auth_fails = collections.deque(maxlen=2000)
         self.last_burst: dict[str, float] = {}
+        self.beside: collections.OrderedDict = collections.OrderedDict()   # bad key's HMAC -> (last seen, address)
         self.gw_down_since: float | None = None
         self.loop = None
         self._open: set | None = None           # keys of open alerts (from the database: survives a restart)
@@ -315,7 +316,11 @@ class Alerts:
         self.last_burst[key] = now
         self.open("auth_burst", f"{key}:{now:.0f}", summary, details, notify_only=True)
 
+    BESIDE_WINDOW_S, BESIDE_KEYS = 3600, 20
+
     def observe_auth_fail(self, ev: dict) -> None:
+        if ev.get("allowed"):
+            return self._observe_beside(ev)
         if ev.get("reason") in policy.NOT_A_BAD_KEY and ev.get("token") and not ev.get("bad_credential"):
             return                  # a valid token over its own rate limit (or two sent to revoke one): not a bad key
         now = time.time()
@@ -325,6 +330,24 @@ class Alerts:
             ips = collections.Counter(ip for _, ip in recent).most_common(3)
             self._burst("auth_burst:tokens", f"{len(recent)} refused requests in 5 minutes, mostly from "
                         f"{', '.join(f'{ip} ({n})' for ip, n in ips)}", {"ips": ips})
+
+    def _observe_beside(self, ev: dict) -> None:
+        """A request let in on a valid token beside a key that is no token.  Not a refused request: each different such
+        key (its HMAC, from the gateway) counts once in the window, so an app that sends the same foreign key with every
+        request (Claude Code with an Anthropic key in the shell) counts once, and one guessing keys beside its own token
+        counts a key a guess."""
+        now = time.time()
+        key = ev.get("bad_key") or ev.get("reason") or ""
+        self.beside.pop(key, None)
+        self.beside[key] = (now, ev.get("ip"))
+        while self.beside and (len(self.beside) > 5000
+                               or next(iter(self.beside.values()))[0] <= now - self.BESIDE_WINDOW_S):
+            self.beside.popitem(last=False)
+        if len(self.beside) >= self.BESIDE_KEYS:
+            ips = collections.Counter(ip for _, ip in self.beside.values()).most_common(3)
+            self._burst("auth_burst:beside", f"{len(self.beside)} requests carried an unknown key beside a valid token in "
+                        f"the last hour, each a different key, mostly from {', '.join(f'{ip} ({n})' for ip, n in ips)}",
+                        {"ips": ips})
 
     def observe_signin_fail(self, ip: str) -> None:
         now = time.time()

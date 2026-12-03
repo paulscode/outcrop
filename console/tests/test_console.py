@@ -260,7 +260,7 @@ def test_the_access_list_reads_a_week_of_a_big_log_from_its_index(tmp_path):
     plan = " ".join(r[3] for r in con.execute(
         "EXPLAIN QUERY PLAN SELECT coalesce(client_key, client_ip, '') AS client_ip, count(*) n, sum(auth = 'denied') "
         "denied, max(started_at) last, app, auth_reason reason, token_id FROM requests WHERE "
-        f"{db.WITHOUT_A_VALID_TOKEN} AND route_class != 'public' AND started_at > ? GROUP BY 1 ORDER BY last DESC "
+        f"{db.ACCESS_LIST} AND route_class != 'public' AND started_at > ? GROUP BY 1 ORDER BY last DESC "
         "LIMIT ?", (now - week, 50)))
     assert "COVERING INDEX requests_access (started_at>?)" in plan
     t0 = time.monotonic()

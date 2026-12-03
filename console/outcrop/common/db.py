@@ -17,14 +17,17 @@ MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 
 # the request log's rows for the Access page's list and `outcrop auth` (refused_clients): requests let in without a valid
 # token (open mode, the token-less Ollama option) or refused, all but a valid token's refusals that say nothing against a
-# key (policy.NOT_A_BAD_KEY: with a bad key beside the token the reason names it too, "limit; unknown key …", and counts)
-WITHOUT_A_VALID_TOKEN = ("auth IN ('open', 'denied', 'tokenless') AND NOT (auth = 'denied' AND token_id IS NOT NULL AND "
-                         "auth_reason IN (" + ", ".join(f"'{r}'" for r in sorted(policy.NOT_A_BAD_KEY)) + "))")
+# key (policy.NOT_A_BAD_KEY: with a bad key beside the token the reason names it too, "limit; unknown key …", and counts),
+# and requests let in on a valid token beside a key that is no token (their reason "token; unknown key …"), so that the
+# alert about those can be followed up there
+ACCESS_LIST = ("(auth IN ('open', 'denied', 'tokenless') AND NOT (auth = 'denied' AND token_id IS NOT NULL AND "
+               "auth_reason IN (" + ", ".join(f"'{r}'" for r in sorted(policy.NOT_A_BAD_KEY)) + "))"
+               " OR (auth = 'token' AND auth_reason LIKE 'token; %'))")
 
 
 def refused_clients(con: sqlite3.Connection, since: float, limit: int) -> list[dict]:
-    """The Access page's list and `outcrop auth`'s: requests refused or let in without a valid token since `since`, one row
-    per client, the latest first: an address, or an IPv6 address's /64 (requests.client_key, policy.addr_key; a row
+    """The Access page's list and `outcrop auth`'s: requests refused, let in without a valid token, or let in on one beside
+    a key that is no token (ACCESS_LIST) since `since`, one row per client, the latest first: an address, or an IPv6 address's /64 (requests.client_key, policy.addr_key; a row
     written before that column counts under its address).  A client that changes its User-Agent, or its address within
     its /64, at every request stays one row, so it cannot push others off the list.  SQLite groups and sorts, so a week
     of a busy log costs a pass over its rows and no more memory than the groups.  Each row: client_ip (the address, or
@@ -34,7 +37,7 @@ def refused_clients(con: sqlite3.Connection, since: float, limit: int) -> list[d
     out = [dict(r) for r in con.execute(
         "SELECT coalesce(client_key, client_ip, '') AS client_ip, count(*) n, sum(auth = 'denied') denied, "
         "max(started_at) last, app, auth_reason reason, token_id FROM requests "
-        f"WHERE {WITHOUT_A_VALID_TOKEN} AND route_class != 'public' AND started_at > ? "
+        f"WHERE {ACCESS_LIST} AND route_class != 'public' AND started_at > ? "
         "GROUP BY 1 ORDER BY last DESC LIMIT ?", (since, limit))]
     ids = sorted({c["token_id"] for c in out if c["token_id"]})
     names = dict(con.execute(f"SELECT id, name FROM tokens WHERE id IN ({', '.join('?' for _ in ids)})", ids).fetchall()
