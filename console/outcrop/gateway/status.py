@@ -47,27 +47,39 @@ class Speeds:
     engine's running means: those mix in requests that read a few dozen tokens after a reused beginning, which read
     far fewer tokens a second.  Anthropic answers carry no timings and are not counted; Ollama answers count for
     writing only (eval_count and eval_duration), as they do not say how much of the prompt was reused.
-    Each figure shows only once MIN_SAMPLES such requests finished in the last hour: from one or two, any token could
-    tell another's request (how much it read, when it ran)."""
+
+    A caller is given the median of other tokens' such requests in the last hour, once there are MIN_SAMPLES of them
+    from at least MIN_CALLERS tokens (requests without a token are one caller); else the median of its own, once it has
+    MIN_SAMPLES, which says nothing of anyone else's.  Its own requests never take part in the others' median: with four
+    of its own, two slow and two fast, the median of five was another token's request (the final review), and with more
+    of its own it could pick out the slowest or fastest of theirs.  Three tokens at least, so that a second token of the
+    caller's own cannot stand in for the first; whoever holds three or more can still steer the median towards one of
+    the others' requests."""
     MIN_READ, MIN_WRITTEN = 1000, 50
-    KEEP, MAX_AGE_S, MIN_SAMPLES = 32, 3600, 5
+    KEEP, MAX_AGE_S, MIN_SAMPLES, MIN_CALLERS = 32, 3600, 5, 3
 
     def __init__(self):
-        self.reads: collections.deque = collections.deque(maxlen=self.KEEP)     # (at, preset, tokens a second)
+        self.reads: collections.deque = collections.deque(maxlen=self.KEEP)     # (at, preset, who, tokens a second)
         self.writes: collections.deque = collections.deque(maxlen=self.KEEP)
 
-    def add(self, preset: str | None, s, now: float) -> None:
-        """One finished answer's figures (streams.Stats)."""
+    def add(self, preset: str | None, s, now: float, who: str = "") -> None:
+        """One finished answer's figures (streams.Stats); who: its token's ID ("" for a request without one)."""
         if s.prompt_tokens is not None and s.reused_tokens is not None and s.prompt_ms:
             read = s.prompt_tokens - s.reused_tokens
             if read >= self.MIN_READ:
-                self.reads.append((now, preset, read / (s.prompt_ms / 1000)))
+                self.reads.append((now, preset, who, read / (s.prompt_ms / 1000)))
         if s.output_tokens is not None and s.output_tokens >= self.MIN_WRITTEN and s.decode_tok_s:
-            self.writes.append((now, preset, s.decode_tok_s))
+            self.writes.append((now, preset, who, s.decode_tok_s))
 
-    def figures(self, preset: str | None, now: float) -> dict:
+    def figures(self, preset: str | None, now: float, who: str = "") -> dict:
+        """The figures one caller (its token's ID) is given."""
         def median(q) -> float | None:
-            xs = [v for at, p, v in q if p == preset and now - at <= self.MAX_AGE_S]
+            recent = [(w, v) for at, p, w, v in q if p == preset and now - at <= self.MAX_AGE_S]
+            others = [(w, v) for w, v in recent if w != who]
+            if len(others) >= self.MIN_SAMPLES and len({w for w, _ in others}) >= self.MIN_CALLERS:
+                xs = [v for _, v in others]
+            else:
+                xs = [v for w, v in recent if w == who]
             return round(statistics.median(xs), 1) if len(xs) >= self.MIN_SAMPLES else None
         return {"reads_tok_s": median(self.reads), "writes_tok_s": median(self.writes)}
 

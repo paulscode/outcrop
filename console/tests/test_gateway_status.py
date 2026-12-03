@@ -3,6 +3,7 @@ several slots, a prompt read in chunks and the conversation cache; the gateway a
 import collections
 import json
 import socket
+import statistics
 import threading
 import time
 import types
@@ -944,6 +945,35 @@ def test_speeds_need_five_requests_of_the_last_hour():
     assert sp.figures("speed", 1010.0) == {"reads_tok_s": 3000.0, "writes_tok_s": 40.0}
     assert sp.figures("quality", 1010.0) == {"reads_tok_s": None, "writes_tok_s": None}         # another preset's
     assert sp.figures("speed", 1000.0 + 3600.5) == {"reads_tok_s": None, "writes_tok_s": None}  # one is over an hour old
+
+
+def answer(read_tok_s: float, write_tok_s: float):
+    """One finished answer's figures as streams.Stats gives them: 2,000 tokens read, 100 written."""
+    return types.SimpleNamespace(prompt_tokens=2000, reused_tokens=0, prompt_ms=2000 / read_tok_s * 1000, output_tokens=100,
+                                 decode_tok_s=write_tok_s)
+
+
+def test_no_token_reads_another_requests_speed_with_requests_of_its_own():
+    """The final review's demonstration: a token makes four requests of its own, two slow and two fast, and the median of
+    five is then the fifth, another token's request.  A caller is given the median of other tokens' requests only, from
+    three tokens or more (a second token of one's own would not do), else the median of its own."""
+    none = {"reads_tok_s": None, "writes_tok_s": None}
+    sp, now = status.Speeds(), 1000.0
+    for read, write in ((20.0, 2.0), (25.0, 3.0), (5000.0, 400.0), (6000.0, 500.0)):
+        sp.add("speed", answer(read, write), now, "asker")
+    sp.add("speed", answer(173.4, 41.7), now, "victim")
+    assert sp.figures("speed", now, "asker") == none == sp.figures("speed", now, "victim")
+    sp.add("speed", answer(30.0, 4.0), now, "asker")                    # its fifth: the median of its own five
+    assert sp.figures("speed", now, "asker") == {"reads_tok_s": 30.0, "writes_tok_s": 4.0}
+    for read in (10.0, 9000.0, 12.0, 8000.0):                          # a second token of its own, the same way
+        sp.add("speed", answer(read, 40.0), now, "helper")
+    assert sp.figures("speed", now, "asker")["reads_tok_s"] == 30.0     # five of others', but from two tokens: its own
+    sp.add("speed", answer(190.0, 40.0), now, "third")
+    others = round(statistics.median([173.4, 10.0, 9000.0, 12.0, 8000.0, 190.0]), 1)
+    assert sp.figures("speed", now, "asker") == {"reads_tok_s": others, "writes_tok_s": 40.0}  # six of others', three tokens
+    for _ in range(4):                                                  # and its own requests move nothing in it
+        sp.add("speed", answer(1.0, 1.0), now, "asker")
+    assert sp.figures("speed", now, "asker")["reads_tok_s"] == others
 
 
 def test_ollama_answers_count_for_writing_only_and_anthropic_ones_not_at_all(stack):

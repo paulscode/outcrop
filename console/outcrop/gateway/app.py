@@ -974,7 +974,7 @@ class Gateway:
             if s.error and not f.error:
                 rec["error"] = s.error[:300]
             if f.outcome == "ok":
-                self.speeds.add(self.preset, s, end)
+                self.speeds.add(self.preset, s, end, f.token_id or "")
         want = (f.route.kind in policy.GENERATING and f.forwarded_at is not None and (f.status or 0) < 400
                 and f.route.target in (policy.T_STRATA, policy.T_BRIDGE))
         pub = {k: v for k, v in rec.items() if not k.startswith("_")}
@@ -1182,7 +1182,7 @@ class Gateway:
             "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
                        "preset": self.preset, "model": hl.get("model", self.net.model_id),
                        "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind},
-            "speed": self.speeds.figures(self.preset, now),
+            "speed": self.speeds.figures(self.preset, now, tok.id),
             "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met, self.parking, now),
                               "cache": status.cache_figures(met), "recent": self.recent.counts(tok.id, now)},
             "queue": status.queue(tel, slots),
