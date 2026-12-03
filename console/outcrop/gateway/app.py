@@ -13,6 +13,7 @@ import contextlib
 import ipaddress
 import json
 import logging
+import math
 import secrets
 import socket
 import time
@@ -560,7 +561,8 @@ class Gateway:
             if decision.status == 401:
                 extra.append((b"www-authenticate", b'Bearer realm="outcrop"'))
             if decision.retry_after:
-                extra.append((b"retry-after", str(int(decision.retry_after + 0.999)).encode()))
+                # whole seconds, and never 0: a client told 0 asks again at once, and is refused again
+                extra.append((b"retry-after", str(max(1, math.ceil(decision.retry_after))).encode()))
             return await self._error(send, route.dialect, decision.status, decision.message, rid, h, extra)
         # only a slot decide() took is given back (the status endpoint takes none)
         reserved = decision.token.id if decision.reserved and decision.token is not None else None

@@ -218,6 +218,15 @@ def test_it_has_a_limit_of_its_own_per_token(stack):
     assert [httpx.get(stack.url + "/v1/models", headers=auth(t)).status_code for _ in range(4)] == [200, 200, 200, 429]
 
 
+def test_retry_after_is_a_whole_second_at_least(stack, monkeypatch):
+    """The status's bucket can be a hair short of one ask: Retry-After is then 1, never 0 (a client told 0 asks again at
+    once and is refused again; the review saw a 0, which made the test above flaky)."""
+    t = stack.token("eager")
+    monkeypatch.setattr(stack.gw.limits, "check_status", lambda tok, now: ("asks too often", 0.0004))
+    r = httpx.get(stack.url + PATH, headers=auth(t))
+    assert r.status_code == 429 and r.headers["retry-after"] == "1"
+
+
 def test_asking_counts_as_a_use_noted_once_a_minute(stack):
     """A token that only asks for the status still shows as in use (no row in the request log, though)."""
     t = stack.token("poller")
