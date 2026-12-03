@@ -1118,10 +1118,12 @@ class Gateway:
 
     # ------------------------------------------------------------------------------------------------- the status
     async def _engine_json(self, path: str) -> dict | None:
+        """One of the engine's answers as an object, or None: whatever goes wrong in fetching or parsing it (a JSON
+        nested too deep to parse raises RecursionError, not a ValueError: the review)."""
         try:
             r = await self.client.get(self.strata_url + path, headers=self._up_auth(), timeout=STATUS_FETCH_S)
             d = r.json() if r.status_code == 200 else None
-        except (httpx.HTTPError, ValueError):
+        except Exception:
             return None
         return d if isinstance(d, dict) else None
 
@@ -1146,23 +1148,25 @@ class Gateway:
         """One reading of the engine for _engine_view, all of it within STATUS_FETCH_S (an empty one when the engine is
         down or does not answer in time), with the pairing of the requests in flight worked out once (status.Reading)."""
         try:
-            met = tel = None
-            if self.hold.strata_up:
-                with contextlib.suppress(asyncio.TimeoutError):
-                    met, tel = await asyncio.wait_for(asyncio.gather(self._engine_json("/metrics"),
-                                                                     self._engine_json("/v1/telemetry")), STATUS_FETCH_S)
-            # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue
-            flights = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
             try:
+                met = tel = None
+                if self.hold.strata_up:
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        met, tel = await asyncio.wait_for(asyncio.gather(self._engine_json("/metrics"),
+                                                                         self._engine_json("/v1/telemetry")),
+                                                          STATUS_FETCH_S)
+                # only generations: a count of tokens, a web tool call or the model list is not in the engine's queue
+                flights = [f for f in self.inflight.values() if f.route.kind in policy.GENERATING]
                 met, tel = status.shaped(met, tel)
                 if met is not None:
                     self.parking.note(self.preset, met.get("conversation_cache") or {}, time.time())
                 reading = status.Reading(met, tel, flights)
             except Exception:
-                # answers the status cannot read: an empty reading, as if the engine had not answered, kept for a second
-                # like any other (never an error for every caller, nor the engine read again at every call)
+                # whatever goes wrong in reading or parsing the engine's answers: an empty reading, as if the engine had
+                # not answered, kept for a second like any other (never an error for every caller, nor the engine read
+                # again at every call)
                 log.warning("the engine's /metrics or /v1/telemetry could not be read for the status", exc_info=True)
-                reading = status.Reading(None, None, flights)
+                reading = status.Reading()
             self._view, self._view_at = reading, time.monotonic()
         finally:
             self._view_task = None

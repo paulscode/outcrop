@@ -412,6 +412,33 @@ def test_an_engine_reading_that_cannot_be_read_is_an_empty_one(stack, monkeypatc
     assert (c["at_once"], c["kept_ready"], answers[0].json()["engine"]["state"]) == (None, None, "ready")
 
 
+def test_an_engine_answer_nested_too_deep_to_parse_is_an_empty_reading(stack, monkeypatch):
+    """An answer nested too deep raises RecursionError when it is parsed, not a ValueError: every caller got a 500, and
+    every call read the engine again (the adversarial review).  Now it is an empty reading, kept for a second."""
+    from fakestrata import server as fakeserver
+    t = stack.token()
+    deep = object()
+
+    class Json:                                     # the fake engine's json module, which sends one answer as raw text
+        def __getattr__(self, name):
+            return getattr(json, name)
+
+        def dumps(self, obj, *a, **kw):
+            return '{"engine": ' + "[" * 100_000 + "]" * 100_000 + "}" if obj is deep else json.dumps(obj, *a, **kw)
+    monkeypatch.setattr(fakeserver, "json", Json())
+    real = stack.fake.state.metrics
+    stack.fake.state.metrics = lambda: deep
+    try:
+        time.sleep(1.1)
+        hits = stack.fake.state.hits["/metrics"]
+        answers = [httpx.get(stack.url + PATH, headers=auth(t), timeout=10) for _ in range(4)]
+        reads = stack.fake.state.hits["/metrics"] - hits
+    finally:
+        stack.fake.state.metrics = real
+    assert [r.status_code for r in answers] == [200] * 4 and reads == 1
+    assert answers[0].json()["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None}
+
+
 # ------------------------------------------------------------------------------------------- where a request is
 
 UNKNOWN = {"ahead": None, "prompt_tokens": None, "prompt_read": None, "reading_for_s": None}
