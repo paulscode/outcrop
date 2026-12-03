@@ -6,10 +6,10 @@ keep-alives while it "reads the prompt", keeps the last requests in /metrics, an
 client hanging up (counted in /v1/telemetry work.client_disconnect_cancels).  It reports the work as the real engine does:
 each request it holds in /v1/telemetry work.requests (with prompt_read always null), and in /metrics live the one it works
 on, whose prompt size is known at once while what it has read shows only there, in whole chunks of `prefill_cap` tokens.
-Where it differs: it fills work.requests[].generated with the tokens written so far (0 while it reads), which the recorded
-engine leaves null there (fixtures/live_snaps.json) and says only in /metrics live, of the request it works on.  So the
-status endpoint sees an answer that is not streamed being written here, where with the real engine it may show "reading"
-until the answer comes (docs/CHAT-API.md, Phases).
+Where it may differ: work.requests[].generated is null until the prompt is read, then the tokens written so far.  The
+recorded engine (fixtures/live_snaps.json) has it null while it reads, as here; what it says there while it writes is not
+recorded.  If it stays null, the status endpoint sees an answer that is not streamed being written here only, and with
+the real engine shows "reading" until the answer comes (docs/CHAT-API.md, Phases).
 With "cache": true it reuses the beginning of a prompt it has seen, as the real engine's conversation cache does, and
 reports what that cache parks, restores and evicts within its budget (off by default).
 
