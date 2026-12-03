@@ -316,14 +316,14 @@ class Alerts:
         self.open("auth_burst", f"{key}:{now:.0f}", summary, details, notify_only=True)
 
     def observe_auth_fail(self, ev: dict) -> None:
-        if ev.get("reason") == policy.OWN_LIMIT and ev.get("token") and not ev.get("bad_credential"):
-            return                  # a valid token over its own rate limit, with no bad key beside it: not a bad token
+        if ev.get("reason") in policy.NOT_A_BAD_KEY and ev.get("token") and not ev.get("bad_credential"):
+            return                  # a valid token over its own rate limit (or two sent to revoke one): not a bad key
         now = time.time()
         self.auth_fails.append((now, ev.get("ip")))
         recent = [x for x in self.auth_fails if now - x[0] < 300]
         if len(recent) >= 20:
             ips = collections.Counter(ip for _, ip in recent).most_common(3)
-            self._burst("auth_burst:tokens", f"{len(recent)} requests refused for their API key in 5 minutes, mostly from "
+            self._burst("auth_burst:tokens", f"{len(recent)} refused requests in 5 minutes, mostly from "
                         f"{', '.join(f'{ip} ({n})' for ip, n in ips)}", {"ips": ips})
 
     def observe_signin_fail(self, ip: str) -> None:

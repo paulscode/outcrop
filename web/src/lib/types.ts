@@ -398,13 +398,17 @@ export interface AccessInfo {
   tokenless: { enabled: boolean; addresses: string[] }
   cors: string[]
   hosts: string[]
+  /** requests refused or let in without a valid token, the last 7 days: one row per address (an IPv6 /64 as one) */
   anonymous: Array<{
     client_ip: string
-    app: string
+    /** the latest request's app, reason and token (when it carried a valid one, refused for its port, network or scope) */
+    app: string | null
     n: number
     denied: number
     last: number
     reason: string | null
+    token_id: string | null
+    token: string | null
   }>
   max_open_minutes: number
 }

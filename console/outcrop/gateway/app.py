@@ -415,7 +415,7 @@ class Gateway:
                     # is done once, and the token is refused from then on
                     if route.kind == "revoke" and self._another_token(presented_all, t, now):
                         return self._refused(400, "two different API keys were sent (Authorization and x-api-key): "
-                                             "send only the one to revoke", "two keys", t)
+                                             "send only the one to revoke", policy.TWO_KEYS, t)
                     lim = self.limits.check_status(t, now) if route.kind == "status" else None
                     if lim:
                         return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1])

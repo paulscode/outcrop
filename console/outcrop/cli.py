@@ -215,14 +215,12 @@ def cmd_auth(a):
     try:
         if a.action in (None, "status"):
             print(f"{B}Access:{X}   {auth_summary(c)}")
-            rows = c.execute("SELECT client_ip, app, count(*) n, max(started_at) last, "
-                             f"sum(auth='denied') denied FROM requests WHERE {db.WITHOUT_A_VALID_TOKEN} "
-                             "AND route_class != 'public' AND started_at > ? GROUP BY client_ip, app ORDER BY last DESC "
-                             "LIMIT 20", (time.time() - 7 * 86400,)).fetchall()
+            rows = db.refused_clients(c, time.time() - 7 * 86400, 20)
             if rows:
-                print(f"\n{B}Clients calling without a valid token{X} (last 7 days):")
+                print(f"\n{B}Requests refused or sent without a token{X} (last 7 days, by address; an IPv6 /64 as one):")
                 for r in rows:
-                    print(f"  {r['client_ip']:16s} {r['app'] or '?':18s} {r['n']:5d} requests ({r['denied']} refused), "
+                    who = f"token {r['token']}" if r["token"] else (r["app"] or "?")
+                    print(f"  {r['client_ip']:22s} {who:24s} {r['n']:5d} requests ({r['denied']} refused), "
                           f"last {when(r['last'])}")
             return
         if a.action == "open":

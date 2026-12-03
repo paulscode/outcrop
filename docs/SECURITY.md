@@ -326,7 +326,8 @@ switching back and forth is never refused).
 
 ## Checking it
 
-- `outcrop auth` shows the mode and the clients that called without a valid token in the last 7 days.
+- `outcrop auth` shows the mode and the last 7 days' requests refused or sent without a token, by address (an IPv6 /64
+  as one), as the console's Access page does.
 - `outcrop audit` prints the audit log: token changes, opening and closing, switches.
 - `python3 bench/apitest.py --host 192.168.1.20 --key TOKEN` (17 checks; the app a request is recorded as only on the
   server itself) and `--no-key` (every check refused but `/health`'s). `--self-revoke TOKEN2` also checks that a token

@@ -324,7 +324,7 @@ export function TokensPanel({ openId, newOpen, onCloseDetail, onCloseNew }: { op
   )
 }
 
-/** The migration list: clients still calling without a valid token (the last 7 days). */
+/** Requests refused, or let in without a valid token, the last 7 days: one row per address (an IPv6 /64 as one). */
 export function MigrationPanel() {
   const { data } = useAccess()
   const now = useNow(30_000)
@@ -333,26 +333,34 @@ export function MigrationPanel() {
   if (!list.length)
     return (
       <Panel>
-        <PanelHeader icon={<UserX />} title="Clients without a token" />
-        <Empty title="Every client sends a valid token">Requests refused or let in without one in the last 7 days would show here.</Empty>
+        <PanelHeader icon={<UserX />} title="Refused requests" />
+        <Empty title="No request was refused">Requests refused, or sent without a token, in the last 7 days would show here.</Empty>
       </Panel>
     )
   return (
     <Panel className="overflow-hidden border-warn/30">
-      <PanelHeader icon={<TriangleAlert className="text-warn" />} title="Clients still calling without a token" meta="the last 7 days" />
+      <PanelHeader icon={<TriangleAlert className="text-warn" />} title="Refused requests, and requests without a token" meta="the last 7 days, by address" />
       <ul className="divide-y divide-line">
         {list.map((a) => (
-          <li key={`${a.client_ip}-${a.app}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]" data-testid="anonymous-client">
+          <li key={a.client_ip} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]" data-testid="anonymous-client">
             <span className="num font-medium">{a.client_ip}</span>
-            <span className="text-muted">{a.app}</span>
+            <span className="text-muted">{a.token ? `token ${a.token}` : a.app}</span>
             <span className="num text-xs text-faint">
               {int(a.n)} request{a.n === 1 ? '' : 's'}
               {a.denied ? ` · ${int(a.denied)} refused` : ''} · {ago(a.last, now)}
             </span>
             {a.reason ? <Badge tone={a.denied ? 'error' : 'warn'}>{a.reason}</Badge> : null}
-            <Button size="xs" variant="outline" className="ml-auto" onClick={() => setMake(a.app && a.app !== 'unknown' ? a.app.toLowerCase().replace(/[^a-z0-9.@_ -]+/g, '-').slice(0, 60) : a.client_ip)}>
-              <Plus /> Make it a token
-            </Button>
+            {a.token_id ? (
+              <Button size="xs" variant="outline" className="ml-auto" asChild>
+                <Link to="/access" search={{ token: a.token_id }}>
+                  <KeyRound /> Open the token
+                </Link>
+              </Button>
+            ) : (
+              <Button size="xs" variant="outline" className="ml-auto" onClick={() => setMake(a.app && a.app !== 'unknown' ? a.app.toLowerCase().replace(/[^a-z0-9.@_ -]+/g, '-').slice(0, 60) : a.client_ip)}>
+                <Plus /> Make it a token
+              </Button>
+            )}
           </li>
         ))}
       </ul>

@@ -325,14 +325,15 @@ class Decision:
     secret: str | None = None       # let in on a token: the HMAC of the secret it came with (tokens.TokenCache.check)
 
 
-# The one refusal the console does not count as a bad token, in the bad-token alert and in the Access page's list of
-# clients without a valid token: a valid token over its own rate limit (an app polling the status from several windows,
-# say), with no bad credential beside it.  Every other refusal counts.  A valid token used from outside its networks or
-# ports, or for a scope it lacks, may be a stolen one; a guessed, revoked or expired key counts whatever else the request
-# carried, also when it is let in on a valid token beside it (Decision.bad_credential: the logged reason then names the
-# key too, as "limit; unknown key lls_…" or "token; unknown key lls_…"); and requests without a token over the open
-# mode's or the token-less option's limit count as they always did
-OWN_LIMIT = "limit"
+# The refusals the console does not count as a bad token, in the bad-token alert and in the Access page's list: a valid
+# token over its own rate limit (an app polling the status from several windows, say), and two different valid tokens
+# sent to revoke one (neither is revoked), each with no bad key beside it.  Every other refusal counts.  A valid token
+# used from outside its networks or ports, or for a scope it lacks, may be a stolen one; a guessed, revoked or expired key
+# counts whatever else the request carried, also when it is let in on a valid token beside it (Decision.bad_credential:
+# the logged reason then names the key too, as "limit; unknown key lls_…" or "token; unknown key lls_…"); and requests
+# without a token over the open mode's or the token-less option's limit count as they always did
+OWN_LIMIT, TWO_KEYS = "limit", "two keys"
+NOT_A_BAD_KEY = frozenset({OWN_LIMIT, TWO_KEYS})
 
 
 def unknown_hint(presented: str | None) -> str:

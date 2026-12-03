@@ -15,11 +15,38 @@ from . import config, policy
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 
-# the request log's rows from callers without a valid token (the Access page's list, `outcrop auth`): let in without one
-# (open mode, the token-less Ollama option) or refused, all but a valid token refused only for its own rate limit
-# (policy.OWN_LIMIT; with a bad key beside the token the reason says so too, "limit; unknown key …", and the row counts)
+# the request log's rows for the Access page's list and `outcrop auth` (refused_clients): requests let in without a valid
+# token (open mode, the token-less Ollama option) or refused, all but a valid token's refusals that say nothing against a
+# key (policy.NOT_A_BAD_KEY: with a bad key beside the token the reason names it too, "limit; unknown key …", and counts)
 WITHOUT_A_VALID_TOKEN = ("auth IN ('open', 'denied', 'tokenless') AND NOT (auth = 'denied' AND token_id IS NOT NULL AND "
-                         f"auth_reason = '{policy.OWN_LIMIT}')")
+                         "auth_reason IN (" + ", ".join(f"'{r}'" for r in sorted(policy.NOT_A_BAD_KEY)) + "))")
+
+
+def refused_clients(con: sqlite3.Connection, since: float, limit: int) -> list[dict]:
+    """The Access page's list and `outcrop auth`'s: requests refused or let in without a valid token since `since`, one row
+    per address, an IPv6 address's /64 as one (policy.addr_key), the latest first.  A client that changes its
+    User-Agent, or its address within its /64, at every request stays one row, so it cannot push others off the list
+    (rows were per address and app: the review).  Each row: client_ip (the address, or the /64), n, denied, last, and
+    the latest request's app, reason and token (token_id and its name), when it carried one."""
+    # one max() in the query: the bare columns (app, auth_reason, token_id) are the latest request's (SQLite's rule)
+    rows = con.execute("SELECT client_ip, count(*) n, sum(auth = 'denied') denied, max(started_at) last, app, auth_reason, "
+                       f"token_id FROM requests WHERE {WITHOUT_A_VALID_TOKEN} AND route_class != 'public' "
+                       "AND started_at > ? GROUP BY client_ip", (since,)).fetchall()
+    by: dict[str, dict] = {}
+    for r in rows:
+        key = policy.addr_key(r["client_ip"]) or (r["client_ip"] or "")
+        c = by.setdefault(key, {"client_ip": key, "n": 0, "denied": 0, "last": 0.0})
+        c["n"] += r["n"]
+        c["denied"] += r["denied"] or 0
+        if r["last"] >= c["last"]:
+            c.update(last=r["last"], app=r["app"], reason=r["auth_reason"], token_id=r["token_id"])
+    out = sorted(by.values(), key=lambda c: c["last"], reverse=True)[:limit]
+    ids = sorted({c["token_id"] for c in out if c["token_id"]})
+    names = dict(con.execute(f"SELECT id, name FROM tokens WHERE id IN ({', '.join('?' for _ in ids)})", ids).fetchall()
+                 ) if ids else {}
+    for c in out:
+        c["token"] = names.get(c["token_id"])
+    return out
 
 
 def connect(path: Path | str | None = None) -> sqlite3.Connection:

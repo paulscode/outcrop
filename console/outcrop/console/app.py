@@ -548,10 +548,7 @@ def create_app(opts: Options) -> FastAPI:
         con = ctx.con()
         mode = db.get_setting(con, "auth.mode")
         open_now = mode.get("mode") == "open" and float(mode.get("until") or 0) > time.time()
-        anon = [dict(r) for r in con.execute(
-            "SELECT client_ip, app, count(*) n, sum(auth='denied') denied, max(started_at) last, "
-            f"max(auth_reason) reason FROM requests WHERE {db.WITHOUT_A_VALID_TOKEN} AND route_class != 'public' "
-            "AND started_at > ? GROUP BY client_ip, app ORDER BY last DESC LIMIT 50", (time.time() - 7 * 86400,))]
+        anon = db.refused_clients(con, time.time() - 7 * 86400, 50)
         return {"mode": {**mode, "mode": "open" if open_now else "enforced"}, "tokenless": db.get_setting(con, "ollama.tokenless"),
                 "cors": db.get_setting(con, "cors.origins"), "hosts": db.get_setting(con, "hosts.extra"),
                 "anonymous": anon, "max_open_minutes": 1440}

@@ -218,7 +218,19 @@ def test_a_valid_token_over_its_own_rate_limit_is_not_a_bad_token(stack, eng):
     seen = evs[-1]["seq"]
     assert {get(unknown_key()) for _ in range(20)} == {401}
     [sent] = alerted(eng, refusals(stack, seen))
-    assert "20 requests refused for their API key in 5 minutes" in sent
+    assert "20 refused requests in 5 minutes" in sent
+
+
+def test_two_valid_tokens_sent_to_revoke_one_are_not_a_bad_key(stack, eng):
+    """The self-revoke's 400 for two different valid tokens says nothing against either key: like a token's own rate
+    limit, it neither sets off the alert nor shows on the Access page (the reviews)."""
+    a, b = stack.token("a"), stack.token("b")
+    for _ in range(22):
+        r = httpx.delete(stack.url + "/v1/outcrop/token", headers={"Authorization": f"Bearer {a}", "x-api-key": b})
+        assert r.status_code == 400
+    evs = refusals(stack)
+    assert {(e["reason"], e["token"], e["bad_credential"]) for e in evs} == {(policy.TWO_KEYS, "a", False)}
+    assert alerted(eng, evs) == [] and access_list(stack) == []
 
 
 def test_unknown_keys_alert_and_show(stack, eng):

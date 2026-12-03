@@ -7,7 +7,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from conftest import UPSTREAM_KEY
 from fakestrata.server import FakeStrata
-from outcrop.common import db
+from outcrop.common import db, tokens
 from outcrop.console import auth
 from outcrop.console.app import create_app
 from outcrop.console.ctx import Options
@@ -189,22 +189,49 @@ def test_events_and_access_view(console):
     assert a["mode"]["mode"] == "enforced" and a["tokenless"]["enabled"] is False
 
 
-def test_only_a_valid_tokens_own_rate_limit_is_not_a_client_without_a_token(console):
-    """Refused only for its own rate limit, a token is still a token: the Access page leaves it out of the clients calling
-    without one.  It keeps everything else refused: a token used from outside its port, networks or scopes (it may be a
-    stolen one), one sent beside a bad key (the reason names the key), a bad key, none, and anyone over the open mode's
-    limit (the final review)."""
-    login(console)
+def refused(console, rows) -> None:
+    """Refused requests in the request log, as the gateway writes them: (address, app, token ID, reason, seconds ago)."""
     now = time.time()
-    rows = [("192.0.2.1", "tok_a", "limit"), ("192.0.2.2", "tok_a", "listener"), ("192.0.2.3", "tok_a", "network"),
-            ("192.0.2.4", "tok_a", "scope"), ("192.0.2.5", "tok_b", "revoked"), ("192.0.2.6", None, "unknown key sk-a…"),
-            ("192.0.2.7", None, "missing"), ("192.0.2.8", None, "limit"), ("192.0.2.9", "tok_a", "limit; unknown key sk-a…")]
-    for i, (ip, tid, why) in enumerate(rows):
+    for i, (ip, app, tid, why, ago) in enumerate(rows):
         console.con.execute("INSERT INTO requests (rid, started_at, listener, client_ip, app, token_id, auth, auth_reason, "
-                            "method, path, route_class, status, outcome) VALUES (?, ?, 'openai', ?, 'curl', ?, 'denied', ?, "
-                            "'POST', '/v1/chat/completions', 'inference', 403, 'denied')", (f"req_{i}", now, ip, tid, why))
+                            "method, path, route_class, status, outcome) VALUES (?, ?, 'openai', ?, ?, ?, 'denied', ?, "
+                            "'POST', '/v1/chat/completions', 'inference', 403, 'denied')",
+                            (f"req_{i}_{now}", now - ago, ip, app, tid, why))
+
+
+def test_only_a_valid_tokens_own_rate_limit_is_not_listed(console):
+    """Refused only for its own rate limit, or as one of two valid tokens sent to revoke one, a token is still a token: the
+    Access page leaves it out.  It keeps everything else refused: a token used from outside its port, networks or
+    scopes (it may be a stolen one), one sent beside a bad key (the reason names the key), a bad key, none, and anyone
+    over the open mode's limit (the reviews)."""
+    login(console)
+    refused(console, [("192.0.2.1", "curl", "tok_a", "limit", 0), ("192.0.2.2", "curl", "tok_a", "listener", 0),
+                      ("192.0.2.3", "curl", "tok_a", "network", 0), ("192.0.2.4", "curl", "tok_a", "scope", 0),
+                      ("192.0.2.5", "curl", "tok_b", "revoked", 0), ("192.0.2.6", "curl", None, "unknown key sk-a…", 0),
+                      ("192.0.2.7", "curl", None, "missing", 0), ("192.0.2.8", "curl", None, "limit", 0),
+                      ("192.0.2.9", "curl", "tok_a", "limit; unknown key sk-a…", 0),
+                      ("192.0.2.10", "curl", "tok_a", "two keys", 0)])
     anon = console.get("/api/access").json()["anonymous"]
     assert sorted(a["client_ip"] for a in anon) == [f"192.0.2.{i}" for i in range(2, 10)]
+
+
+def test_the_access_list_has_a_row_per_address_and_names_a_refused_token(console):
+    """One row per address, an IPv6 /64 as one, with the latest request's app, reason and token: a client that changes its
+    User-Agent, or its address within its /64, at every request cannot push another off the list (rows were per address
+    and app: the reviews).  A valid token refused there is named, so the page can open it."""
+    login(console)
+    tok, _ = tokens.create(console.con, tokens.load_pepper(), "phone", cidrs=["10.0.0.0/8"])
+    refused(console, [("192.0.2.66", "requests", None, "unknown key lls_…", 30), ("192.0.2.66", "requests", None,
+                                                                                   "unknown key lls_…", 20),
+                      ("192.0.2.70", "Fieldbook", tok["id"], "network", 10)]
+            + [(f"2001:db8:1:2::{i + 1:x}", f"Decoy{i:02d}", None, "missing", 5) for i in range(60)])
+    anon = {a["client_ip"]: a for a in console.get("/api/access").json()["anonymous"]}
+    assert set(anon) == {"192.0.2.66", "192.0.2.70", "2001:db8:1:2::/64"}
+    assert (anon["192.0.2.66"]["n"], anon["2001:db8:1:2::/64"]["n"]) == (2, 60)
+    assert anon["2001:db8:1:2::/64"]["app"].startswith("Decoy")
+    assert (anon["192.0.2.70"]["token_id"], anon["192.0.2.70"]["token"], anon["192.0.2.70"]["reason"]) == (
+        tok["id"], "phone", "network")
+    assert anon["192.0.2.66"]["token"] is None
 
 
 def test_new_session_id_at_every_sign_in(console):
