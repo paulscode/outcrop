@@ -112,8 +112,13 @@ Unlike other requests it leaves no row in the request log: a token that only ask
 A refused attempt is logged like any other. Any token learns from it how busy the server is: the engine's state and
 preset, the presets, the gateway's measured speeds, how many requests run and wait, and how many conversations were
 answered in the last five minutes. It learns its own settings and limits, and its own requests in flight, in detail. Of
-everyone else's requests it learns only those counts: no token names or IDs, addresses, apps, request IDs, conversation
-keys or prompts. It never shows a token's secret or its hash.
+everyone else's requests it learns only those counts and the speeds: no token names or IDs, addresses, apps, request
+IDs, conversation keys or prompts. Two limits to that are documented in CHAT-API.md's [status
+section](CHAT-API.md#the-servers-status-for-apps): the speeds are medians of other tokens' requests, given only from five
+of them by three tokens or more, so that one token, or two of one holder, cannot read another request's speed from
+them ("speed"); and in one case the pairing cannot rule out, an engine that lists a request later than measured while
+another arrives, a request's engine figures (its place in the queue, its prompt's size) can be another's ("What this
+cannot rule out"). It never shows a token's secret or its hash.
 
 `DELETE /v1/outcrop/token` ([CHAT-API.md](CHAT-API.md#a-token-revokes-itself-for-apps)) revokes the token that calls it,
 for an app being removed from a computer. It is the revocation `outcrop token revoke` makes, recorded in the audit log as

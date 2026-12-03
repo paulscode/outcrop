@@ -214,8 +214,8 @@ agent can show honest progress ("queued: 1 request ahead of you", "reading the p
   token's own limits: a token allowed one request at a time can ask about that request. It has a limit of its own, five
   a second per token (ten at once); beyond it the answer is a 429 with `Retry-After`.
 - Asking is a use of the token (the console shows when it was last used, from where and by which app), noted at most
-  once a minute; no row goes in the request log.
-- A token sees its own requests in detail, and everyone else's only as counts.
+  once a minute for each address it asks from; no row goes in the request log.
+- A token sees its own requests in detail, and everyone else's only as counts and in the medians of `speed` (below).
 - The engine's figures in it come from the gateway's last reading of the engine while that is at most a second old;
   after that, from a new reading, which every app asking meanwhile waits for. So the gateway asks the engine at most
   once a second, however many apps ask. A reading the engine does not answer within two seconds is empty, and the
