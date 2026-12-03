@@ -540,7 +540,7 @@ class Gateway:
             msg = "method not allowed" if status == 405 else "not found"
             return await self._error(send, dialect, status, msg, rid, h)
         if route.kind == "preflight":
-            return await self._preflight(send, h, rid)
+            return await self._preflight(send, h, rid, listener, raw_path)
         ua = h.get("user-agent", "")
         app = apps.recognize(ua, h)
         local_ip = norm_ip(server[0]) if server and server[0] else ""
@@ -1051,11 +1051,13 @@ class Gateway:
                     (b"access-control-expose-headers", b"x-request-id")]
         return []
 
-    async def _preflight(self, send, h: dict, rid: str):
+    async def _preflight(self, send, h: dict, rid: str, listener: str, raw_path: str):
         o = h.get("origin")
         if o and (o.rstrip("/") in self.settings.cors or "*" in self.settings.cors):
+            # DELETE only where a page may need it: a token revoking itself (an app being removed)
+            revoke = getattr(policy.classify(listener, "DELETE", raw_path), "kind", None) == "revoke"
             hdrs = [(b"access-control-allow-origin", o.encode()), (b"vary", b"Origin"),
-                    (b"access-control-allow-methods", b"GET, POST, OPTIONS"),
+                    (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS" if revoke else b"GET, POST, OPTIONS"),
                     (b"access-control-allow-headers", (h.get("access-control-request-headers") or
                                                        "authorization, content-type, x-api-key").encode()[:1000]),
                     (b"access-control-max-age", b"600"), (b"content-length", b"0"), (b"x-request-id", rid.encode())]

@@ -196,6 +196,22 @@ def test_two_valid_tokens_in_one_request_revoke_neither(stack):
     assert not works(stack, c) and not works(stack, c2)
 
 
+def test_a_browser_page_on_an_allowed_origin_may_revoke_its_token(stack):
+    """The gateway answers the CORS preflight itself: for an origin listed for CORS it allows DELETE on this path, on both
+    ports, and on no other (it allowed GET and POST only, so a browser app could never send it: the review)."""
+    stack.set("cors.origins", ["https://app.example"])
+    pre = {"Origin": "https://app.example", "Access-Control-Request-Method": "DELETE",
+           "Access-Control-Request-Headers": "authorization"}
+    for url in (stack.url, stack.ollama_url):
+        r = httpx.options(url + PATH, headers=pre)
+        assert r.status_code == 204 and r.headers["access-control-allow-methods"] == "GET, POST, DELETE, OPTIONS"
+    assert "DELETE" not in httpx.options(stack.url + "/v1/responses/resp_1", headers=pre).headers["access-control-allow-methods"]
+    assert httpx.options(stack.url + PATH, headers={**pre, "Origin": "https://elsewhere.example"}).status_code == 403
+    t = stack.token("web-app")
+    r = httpx.delete(stack.url + PATH, headers={**auth(t), "Origin": "https://app.example"})
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "https://app.example"
+
+
 # ----------------------------------------------------------------------------------------------- answered at once
 
 def test_answered_during_a_hold_with_no_flight_and_no_limit_of_the_token(stack):

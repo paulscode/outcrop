@@ -126,7 +126,8 @@ the token revoking itself, with the address it came from, and it takes effect at
 are cancelled, and any later request with it gets a 401. The gateway answers it itself, like the status: never held,
 against none of the token's limits, and with no row in the request log (the token's last use is noted). Whoever holds a
 copy of a token can revoke it this way, as they can use it until then. A request carrying two different valid tokens
-(`Authorization` and `x-api-key`) gets a 400 and revokes neither.
+(`Authorization` and `x-api-key`) gets a 400 and revokes neither. A page on an origin listed for CORS may call it:
+the gateway's preflight allows `DELETE` on this path, and on no other.
 
 ## What the gateway sends on
 
