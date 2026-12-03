@@ -87,7 +87,7 @@ outcrop token import NAME < value.txt       # keep a key your apps already use
 | Class | Routes | Needs |
 | --- | --- | --- |
 | public | `GET /` and Strata's page assets (`/web/*`, `/fonts/*`); `GET /health`; `OPTIONS` | nothing |
-| self | `GET /v1/outcrop/status` (both ports) | any valid token, whatever its scopes; never without one, not even while open or with the token-less option |
+| self | `GET /v1/outcrop/status`, `DELETE /v1/outcrop/token` (both ports) | any valid token, whatever its scopes; never without one, not even while open or with the token-less option |
 | inference | `POST /v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/responses` (and sub-paths), `/v1/images/generations`; `GET /v1/models`, `/models`, `/v1/images/files/*`; on 11434: `/api/tags`, `/api/show`, `/api/chat`, `/api/generate`, `/api/version`, `/api/ps` and the `/v1` chat routes | `inference` or `admin` |
 | telemetry | `GET /metrics`, `/metrics/prometheus`, `/v1/telemetry`, `/v1/status`, `/slots`, `/props` | `telemetry` or `admin` |
 | admin | `POST /load`, `/unload`, `/v1/load`, `/v1/unload`, `/v1/vram`, `/settings`, `/config`, `/slots/*`; `GET /status`, `/config`, `/settings`, `/mcp`, `/api/requests`, `/tool-media/*` | `admin` |
@@ -100,7 +100,8 @@ every route. Credentials are read from `Authorization: Bearer …` or `x-api-key
 API's own error format (OpenAI, Anthropic, Ollama), so SDKs show a readable message.
 
 `/health` is public and carries what Strata's own `/health` does (model name, context, picture support, loaded), which
-Strata's chat page needs, plus the auth mode and `features` (`["status"]`: the status endpoint below exists).
+Strata's chat page needs, plus the auth mode and `features` (`["status", "self-revoke"]`: the two endpoints below
+exist).
 
 `/v1/outcrop/status` ([CHAT-API.md](CHAT-API.md#the-servers-status-for-apps)) is answered by the gateway itself, like
 `/health`: never held during a switch, and not against the token's own limits (rate or concurrency), so polling it cannot
@@ -113,6 +114,14 @@ preset, the presets, the gateway's measured speeds, how many requests run and wa
 answered in the last five minutes. It learns its own settings and limits, and its own requests in flight, in detail. Of
 everyone else's requests it learns only those counts: no token names or IDs, addresses, apps, request IDs, conversation
 keys or prompts. It never shows a token's secret or its hash.
+
+`DELETE /v1/outcrop/token` ([CHAT-API.md](CHAT-API.md#a-token-revokes-itself-for-apps)) revokes the token that calls it,
+for an app being removed from a computer. It is the revocation `outcrop token revoke` makes, recorded in the audit log as
+the token revoking itself, with the address it came from, and it takes effect at once: the token's requests in flight
+are cancelled, and any later request with it gets a 401. The gateway answers it itself, like the status: never held,
+against none of the token's limits, and with no row in the request log (the token's last use is noted). Whoever holds a
+copy of a token can revoke it this way, as they can use it until then. A request carrying two different valid tokens
+(`Authorization` and `x-api-key`) gets a 400 and revokes neither.
 
 ## What the gateway sends on
 

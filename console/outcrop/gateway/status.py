@@ -21,7 +21,9 @@ from ..common import config
 sys.path.insert(0, str(config.PROJECT / "lib"))
 import strata_presets as SP  # noqa: E402
 
-FEATURES = ("status",)          # in /health too, so a client can tell the endpoint exists without asking it
+# what this server has for apps, in /health and in the status, so a client can tell without trying: GET
+# /v1/outcrop/status and DELETE /v1/outcrop/token (a token revokes itself: gateway/app.py Gateway._revoke_self)
+FEATURES = ("status", "self-revoke")
 RECENT_S = 300                  # conversations.recent: the last five minutes
 # kept_ready: from this much RAM (hardware.ram_total) the engine keeps its parked conversations.  The measured 32 GB server
 # reports about 31 GiB and keeps none; a "48 GB" one reports a little under 48 GiB, so the line is drawn at 40

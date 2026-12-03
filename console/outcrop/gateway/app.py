@@ -73,6 +73,7 @@ class Flight:
     parser: streams.Parser | None = None
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     cancel_reason: str = ""
+    cancel_by: str = "the server's administrator"       # who cancelled it, for its client (Gateway.cancel)
     response_started: bool = False
     outcome: str | None = None
     error: str | None = None
@@ -393,10 +394,14 @@ class Gateway:
                 elif not t.allows_ip(ip):
                     this = (403, f"token {t.name!r} is not allowed from {ip}", "network", t)
                 elif route.cls == SELF:
-                    # any valid token may ask about itself, whatever its scopes, and asking does not count against its
-                    # own limits (a token allowed one request at a time must be able to ask about that request); it has
-                    # a limit of its own instead
-                    lim = self.limits.check_status(t, now)
+                    # any valid token may ask about itself or revoke itself, whatever its scopes, and neither counts
+                    # against its own limits (a token allowed one request at a time must be able to ask about that
+                    # request, and to revoke itself).  Asking has a limit of its own instead; revoking needs none: it
+                    # is done once, and the token is refused from then on
+                    if route.kind == "revoke" and self._another_token(presented_all, t, now):
+                        return policy.Decision(False, "denied", 400, "two different API keys were sent (Authorization "
+                                               "and x-api-key): send only the one to revoke", "two keys", t)
+                    lim = self.limits.check_status(t, now) if route.kind == "status" else None
                     if lim:
                         return policy.Decision(False, "denied", 429, lim[0], "limit", t, lim[1])
                     return policy.Decision(True, "token", reason="token", token=t)
@@ -438,6 +443,14 @@ class Gateway:
             return d
         return policy.Decision(False, "denied", 401, "an API key is required: send it as Authorization: Bearer <token>",
                                "missing")
+
+    def _another_token(self, presented: list[str], t: tokens.Token, now: float) -> bool:
+        """Whether a request's credentials hold a valid token other than t (two secrets of one token are one token)."""
+        for cand in presented:
+            lk = self.tokens.lookup(cand, now)
+            if lk.status == "ok" and lk.token.id != t.id:
+                return True
+        return False
 
     def _anon_limit(self, ip: str, now: float) -> policy.Decision | None:
         lim = self.limits.check_anon(ip, now, self.net.open_rpm)
@@ -542,6 +555,8 @@ class Gateway:
                 return await self._health(send, listener, ip, rid, h)
             if route.kind == "status":
                 return await self._status(send, rid, h, decision.token, ip, app)
+            if route.kind == "revoke":
+                return await self._revoke_self(send, rid, h, decision.token, ip, app)
             if route.kind == "home":
                 return await self._home(send, h, local_ip, rid)
 
@@ -726,7 +741,7 @@ class Gateway:
             self._publish_hold()
 
     def _cancel_msg(self, f: Flight) -> str:
-        return f"cancelled by the server's administrator{': ' + f.cancel_reason if f.cancel_reason else ''}"
+        return f"cancelled by {f.cancel_by}{': ' + f.cancel_reason if f.cancel_reason else ''}"
 
     async def _hold_wait(self, f: Flight, receive, send, h: dict) -> bool:
         """Wait for the gate.  True: go on; False: the request was answered (or its client left)."""
@@ -1171,6 +1186,43 @@ class Gateway:
                 "prompt_tokens": w["prompt_tokens"], "prompt_read": w["prompt_read"],
                 "written": max(s.tokens_so_far if s else 0, w["written"])}
 
+    # ------------------------------------------------------------------------------------------ a token revokes itself
+    async def _revoke_self(self, send, rid: str, h: dict, tok: tokens.Token, ip: str, app: str) -> None:
+        """DELETE /v1/outcrop/token (docs/CHAT-API.md): the calling token revokes itself, through tokens.revoke as `outcrop
+        token revoke` and the console do, so they all show the same.  Then the gateway forgets it at once: any later
+        request with it gets a 401, and its requests in flight are cancelled.  Answered here, like the status: never held,
+        no Flight, no row in the request log; the call is noted as the token's last use."""
+        now = time.time()
+
+        def write() -> dict:
+            con = self.store.open()
+            cur = tokens.get(con, tok.id)           # by its ID alone (tokens.find would try a token named like it)
+            if cur is None:
+                raise tokens.TokenError("unknown API key")
+            return tokens.revoke(con, tok.id, by=f"token:{cur['name']}", source=ip, reason="it revoked itself")
+
+        try:
+            row = await self.store.call(write)
+        except tokens.TokenError as e:
+            # revoked a moment ago by the console or outcrop (or gone), and not read back yet: a 401, as a moment later
+            await self.reload()
+            return await self._error(send, policy.D_OPENAI, 401, str(e), rid, h,
+                                     [(b"www-authenticate", b'Bearer realm="outcrop"')])
+        except Exception:
+            log.exception("token %r could not revoke itself", tok.name)
+            return await self._error(send, policy.D_OPENAI, 503, "the token could not be revoked: the server cannot write "
+                                     "its database right now; try again shortly", rid, h, [(b"retry-after", b"5")])
+        # from now on no request with it is let in, none still sending its body is passed on (_revoked_meanwhile), and
+        # none of its own keeps running.  Then the reload reads it back: the gateway does not see its own writes in the
+        # database's data_version, which moves only for other connections' writes
+        self.tokens.mark_revoked(tok.id, row["revoked_at"])
+        n = self.cancel(token_id=tok.id, reason="this request's API key revoked itself", by="the gateway")
+        self.recorder.note_use(tok.id, now, ip, app)
+        await self.reload()
+        log.info("token %r revoked itself from %s; %d of its requests in flight cancelled", row["name"], ip, n)
+        await self._plain(send, 200, json_dumps({"revoked": True, "name": row["name"]}), rid,
+                          [(b"cache-control", b"no-store"), *self._cors_headers(h)])
+
     # ------------------------------------------------------------------------------------------------------- control
     def state(self) -> dict:
         w = self.settings.open
@@ -1192,11 +1244,12 @@ class Gateway:
                                                          "https": self.net.https_port or None},
         }
 
-    def cancel(self, request_id: str | None = None, token_id: str | None = None, reason: str = "") -> int:
+    def cancel(self, request_id: str | None = None, token_id: str | None = None, reason: str = "",
+               by: str = "the server's administrator") -> int:
         n = 0
         for f in list(self.inflight.values()):
             if (request_id and f.rid == request_id) or (token_id and f.token_id == token_id):
-                f.cancel_reason = reason
+                f.cancel_reason, f.cancel_by = reason, by
                 f.cancel.set()
                 n += 1
         return n

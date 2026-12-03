@@ -8,7 +8,8 @@ All calls need the console session, or an admin API token as `Authorization: Bea
 `X-Outcrop` header, and it never counts as the password entered again). Changes need the usual `X-Outcrop: 1` header and JSON bodies, exactly as the rest of
 the console does (`api.post` in `web/src/lib/api.ts`).
 
-One call here is for apps, on the API's ports instead: [the server's status](#the-servers-status-for-apps).
+Two calls here are for apps, on the API's ports instead: [the server's status](#the-servers-status-for-apps) and
+[a token revoking itself](#a-token-revokes-itself-for-apps).
 
 ## Objects
 
@@ -204,7 +205,7 @@ These keep the sidebar the same on every open console.
 the app's own token as `Authorization: Bearer` or `x-api-key`. It tells an app what the server is doing, so a coding
 agent can show honest progress ("queued: 1 request ahead of you", "reading the prompt: about 3,300 of 12,200 tokens",
 "answering: 850 tokens") and need not start more conversations than the server can serve. The gateway answers it itself
-(`gateway/status.py`); `/health` lists `"features": ["status"]` on servers that have it.
+(`gateway/status.py`); `/health` lists `"status"` in its `features` on servers that have it.
 
 **Rules:**
 - Any valid token may ask, whatever its scopes. The token's ports and allowed addresses still apply (403). Without a
@@ -223,7 +224,7 @@ needs no token, says whether the server is up.
 
 ```ts
 interface Status {
-  server: { version: string; features: string[] } // features: ['status']
+  server: { version: string; features: string[] } // features: ['status', 'self-revoke'], as /health has them
   engine: {
     state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
     reason: string // why it is not ready, in words; '' when it is
@@ -324,7 +325,7 @@ interface Request {
 
 ```json
 {
-  "server":  {"version": "0.1.0", "features": ["status"]},
+  "server":  {"version": "0.1.0", "features": ["status", "self-revoke"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
   "speed":   {"reads_tok_s": 198, "writes_tok_s": 44},
@@ -345,6 +346,31 @@ interface Request {
 
 ```sh
 curl -s http://YOUR-SERVER.local:8080/v1/outcrop/status -H "Authorization: Bearer $TOKEN"
+```
+
+## A token revokes itself, for apps
+
+`DELETE /v1/outcrop/token` on the API's ports, with the app's own token, revokes that token. It is for an app being
+removed from a computer (`fieldbook uninstall` uses it), so that it leaves no working token behind. `/health` lists
+`"self-revoke"` in its `features` on servers that have it.
+
+**Rules:**
+- Any valid token may revoke itself, whatever its scopes. The token's ports and allowed addresses still apply (403).
+  Without a usable token it is a 401, also while the API is open and with the token-less Ollama option. A request with
+  two different valid tokens (one in `Authorization`, one in `x-api-key`) is a 400, and neither is revoked.
+- It is the revocation `outcrop token revoke NAME` makes: the console and `outcrop token list` show the token revoked,
+  and the audit log says that it revoked itself, and from which address. It takes effect at once: the token's requests
+  in flight are cancelled, and every later request with it gets a 401, another call to revoke it included.
+- It is answered at once, also during a switch, and counts against none of the token's limits. No row goes in the
+  request log; the token's last use is noted.
+- If the server cannot write its database, the answer is a 503 with `Retry-After`, and the token keeps working.
+
+```sh
+curl -s -X DELETE http://YOUR-SERVER.local:8080/v1/outcrop/token -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"revoked": true, "name": "laptop"}
 ```
 
 ## The dev stack

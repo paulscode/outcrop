@@ -11,8 +11,8 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 PUBLIC, INFERENCE, TELEMETRY, ADMIN, WEB = "public", "inference", "telemetry", "admin", "web"
-# a token asking about itself and the server (GET /v1/outcrop/status): any valid token, whatever its scopes; never
-# without one, not even in open mode or with the token-less Ollama option
+# a token asking about itself and the server (GET /v1/outcrop/status), or revoking itself (DELETE /v1/outcrop/token): any
+# valid token, whatever its scopes; never without one, not even in open mode or with the token-less Ollama option
 SELF = "self"
 OPENAI, OLLAMA = "openai", "ollama"
 
@@ -35,6 +35,7 @@ class Route:
 R = Route
 _GET = frozenset({"GET", "HEAD"})
 _POST = frozenset({"POST"})
+_DELETE = frozenset({"DELETE"})
 
 # exact paths: path -> {methods -> Route}
 _OPENAI_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
@@ -44,6 +45,7 @@ _OPENAI_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "/health": [(_GET, R(PUBLIC, D_OPENAI, T_LOCAL, "health"))],
     "/api/health": [(_GET, R(PUBLIC, D_OPENAI, T_LOCAL, "health"))],
     "/v1/outcrop/status": [(_GET, R(SELF, D_OPENAI, T_LOCAL, "status"))],      # gateway/status.py
+    "/v1/outcrop/token": [(_DELETE, R(SELF, D_OPENAI, T_LOCAL, "revoke"))],    # the token revokes itself (gateway/app.py)
     "/v1/chat/completions": [(_POST, R(INFERENCE, D_OPENAI, T_STRATA, "chat", True))],
     "/v1/messages": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "messages", True))],
     "/v1/messages/count_tokens": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "count", True))],
@@ -87,6 +89,7 @@ _OLLAMA_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "": [(_GET, R(PUBLIC, D_PLAIN, T_BRIDGE))],                       # "Ollama is running"
     "/health": [(_GET, R(PUBLIC, D_OLLAMA, T_LOCAL, "health"))],
     "/v1/outcrop/status": [(_GET, R(SELF, D_OPENAI, T_LOCAL, "status"))],
+    "/v1/outcrop/token": [(_DELETE, R(SELF, D_OPENAI, T_LOCAL, "revoke"))],
     "/api/version": [(_GET, R(INFERENCE, D_OLLAMA, T_BRIDGE, "ollama-meta"))],
     "/api/tags": [(_GET, R(INFERENCE, D_OLLAMA, T_BRIDGE, "ollama-meta", True))],
     "/api/ps": [(_GET, R(INFERENCE, D_OLLAMA, T_BRIDGE, "ollama-meta", True))],

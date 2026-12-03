@@ -388,6 +388,13 @@ class TokenCache:
                 by_hmac[r["hmac"]] = (t, r["expires_at"])
         self.by_id, self.by_hmac = by_id, by_hmac
 
+    def mark_revoked(self, token_id: str, at: float) -> None:
+        """The token was revoked at `at` (the gateway's own write: DELETE /v1/outcrop/token), in effect here at once,
+        before a reload reads it back.  Each secret's entry holds the same Token, so every one of them is refused."""
+        t = self.by_id.get(token_id)
+        if t is not None and t.revoked_at is None:
+            t.revoked_at = at
+
     def lookup(self, presented: str, now: float | None = None) -> Lookup:
         now = now or time.time()
         hit = self.by_hmac.get(digest(self.pepper, presented))

@@ -1,0 +1,264 @@
+"""DELETE /v1/outcrop/token: a token revokes itself (gateway/app.py Gateway._revoke_self), through the same tokens.revoke as
+`outcrop token revoke` and the console, and the gateway forgets it at once: its requests in flight end, and any later
+request with it gets a 401."""
+import json
+import socket
+import sqlite3
+import threading
+import time
+
+import httpx
+from conftest import chat
+
+from outcrop.common import db, tokens
+
+PATH = "/v1/outcrop/token"
+
+
+def auth(t):
+    return {"Authorization": f"Bearer {t}"}
+
+
+def revoke(stack, t, url=None, **headers) -> httpx.Response:
+    return httpx.delete((url or stack.url) + PATH, headers={**auth(t), **headers}, timeout=10)
+
+
+def works(stack, t, url=None) -> bool:
+    return httpx.get((url or stack.url) + "/v1/models", headers=auth(t), timeout=10).status_code == 200
+
+
+def background(stack, t) -> threading.Thread:
+    """A streamed chat in a thread; th.out gets its status, request id and body."""
+    out: dict = {}
+
+    def run():
+        with httpx.stream("POST", stack.url + "/v1/chat/completions", json=chat(stream=True), headers=auth(t),
+                          timeout=60) as r:
+            out["status"], out["rid"] = r.status_code, r.headers.get("x-request-id")
+            out["body"] = b"".join(r.iter_raw())
+    th = threading.Thread(target=run, daemon=True)
+    th.out = out
+    th.start()
+    return th
+
+
+def answering(stack, *names, timeout=10.0) -> None:
+    """Wait until a request of each token is being answered."""
+    end = time.time() + timeout
+    while not all(any(f["token"] == n and f["first_token_at"] for f in stack.control("GET", "/state")["inflight"])
+                  for n in names):
+        assert time.time() < end, stack.control("GET", "/state")["inflight"]
+        time.sleep(0.05)
+
+
+# ------------------------------------------------------------------------------------------------------ revoking
+
+def test_a_token_revokes_itself_and_is_refused_at_once(stack):
+    t = stack.token("laptop")
+    assert works(stack, t)
+    r = revoke(stack, t)
+    assert r.status_code == 200 and r.json() == {"revoked": True, "name": "laptop"}
+    assert r.headers["cache-control"] == "no-store" and r.headers["x-request-id"].startswith("req_")
+    # at once, on both ports: the gateway does not wait for its database poll (which never sees its own writes)
+    for url in (stack.url, stack.ollama_url):
+        r = httpx.get(url + "/v1/models", headers=auth(t))
+        assert r.status_code == 401 and "revoked" in r.json()["error"]["message"]
+    again = revoke(stack, t)
+    assert again.status_code == 401 and again.headers["www-authenticate"].startswith("Bearer")
+    assert "revoked" in again.json()["error"]["message"]
+    assert httpx.get(stack.url + "/v1/outcrop/status", headers=auth(t)).status_code == 401
+
+
+def test_it_is_the_revocation_outcrop_token_revoke_makes(stack):
+    """The console and `outcrop` see what they would after `outcrop token revoke`: the token revoked, by itself, and an
+    audit entry that says so and from where.  Its last use is noted (no row in the request log)."""
+    t = stack.token("laptop")
+    tid = tokens.find(stack.con, "laptop")["id"]
+    assert revoke(stack, t, **{"X-Outcrop-App": "fieldbook/0.0.0-test"}).status_code == 200
+    row = tokens.find(stack.con, "laptop", include_revoked=True)
+    assert row["id"] == tid and row["revoked_at"] and time.time() - row["revoked_at"] < 5
+    assert (row["revoked_by"], row["revoke_reason"]) == ("token:laptop", "it revoked itself")
+    [ev] = db.events(stack.con, 10, kinds=["token.revoke"])
+    assert ev["summary"] == "token 'laptop' revoked (it revoked itself)"
+    assert (ev["actor"], ev["source"], ev["level"], ev["details"]) == ("token:laptop", "127.0.0.1", "warn", {"token_id": tid})
+    stack.flush()
+    row = tokens.find(stack.con, "laptop", include_revoked=True)
+    assert (row["last_ip"], row["last_app"]) == ("127.0.0.1", "Fieldbook") and row["last_used_at"] >= row["revoked_at"] - 1
+    assert stack.con.execute("SELECT count(*) FROM requests WHERE path=?", (PATH,)).fetchone()[0] == 0
+    assert tokens.create(stack.con, stack.pepper, "laptop")[0]["name"] == "laptop"     # the name is free again
+
+
+def test_another_token_is_unaffected(stack):
+    t, other = stack.token("laptop"), stack.token("phone")
+    assert revoke(stack, t).status_code == 200
+    assert works(stack, other) and tokens.find(stack.con, "phone")["revoked_at"] is None
+    st = httpx.get(stack.url + "/v1/outcrop/status", headers=auth(other)).json()
+    assert st["you"]["token"]["name"] == "phone"
+    assert revoke(stack, other).json() == {"revoked": True, "name": "phone"}
+
+
+def test_its_requests_in_flight_end_and_no_one_elses(stack):
+    t, other = stack.token("laptop"), stack.token("phone")
+    stack.fake.set(slots=2, decode_tps=20, answer_tokens=80)                # both answered at once
+    mine, theirs = background(stack, t), background(stack, other)
+    answering(stack, "laptop", "phone")
+    assert revoke(stack, t).status_code == 200
+    mine.join(5)
+    assert not mine.is_alive() and mine.out["status"] == 200        # it had started: it ends with an error in the stream
+    assert b"cancelled by the gateway: this request's API key revoked itself" in mine.out["body"]
+    assert not mine.out["body"].rstrip().endswith(b"data: [DONE]")
+    stack.fake.set(decode_tps=400)
+    theirs.join(20)
+    assert theirs.out["status"] == 200 and theirs.out["body"].rstrip().endswith(b"data: [DONE]")
+    stack.recorded(mine.out["rid"])
+    stack.recorded(theirs.out["rid"])
+    outcomes = {r["rid"]: r["outcome"] for r in stack.con.execute("SELECT rid, outcome FROM requests")}
+    assert (outcomes[mine.out["rid"]], outcomes[theirs.out["rid"]]) == ("cancelled", "ok")
+
+
+def test_a_request_still_sending_its_body_is_refused(stack):
+    """A request let in before the token revoked itself, whose body was still arriving (so not yet in flight to be
+    cancelled), is refused once the body is in."""
+    t = stack.token("laptop")
+    body = json.dumps(chat()).encode()
+    s = socket.create_connection(("127.0.0.1", stack.openai_port))
+    s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + t.encode() +
+              b"\r\nContent-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body[:10])
+    time.sleep(0.3)
+    assert revoke(stack, t).status_code == 200
+    s.sendall(body[10:])
+    s.settimeout(5)
+    out = b""
+    while b"revoked" not in out:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        out += chunk
+    s.close()
+    assert out.startswith(b"HTTP/1.1 401") and b"this API key was revoked" in out
+    assert not [x for x in stack.fake.state.seen if x["path"] == "/v1/chat/completions"]
+
+
+# --------------------------------------------------------------------------------------------------- who may do it
+
+def test_any_valid_token_whatever_its_scopes_on_both_listeners(stack):
+    for scope in ("inference", "telemetry", "web", "admin"):
+        for url, port in ((stack.url, "openai"), (stack.ollama_url, "ollama")):
+            t = stack.token(f"{scope}-{port}", scopes=[scope])
+            assert revoke(stack, t, url).json() == {"revoked": True, "name": f"{scope}-{port}"}
+            assert httpx.get(url + "/v1/outcrop/status", headers=auth(t)).status_code == 401
+    t = stack.token("x")
+    assert httpx.get(stack.url + PATH, headers=auth(t)).status_code == 405
+    assert httpx.post(stack.url + PATH, headers=auth(t)).status_code == 405
+    assert works(stack, t)
+
+
+def test_never_without_a_usable_token(stack):
+    r = httpx.delete(stack.url + PATH)
+    assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Bearer")
+    assert r.json()["error"]["code"] == "invalid_api_key"
+    t = stack.token("laptop")
+    stack.set("auth.mode", {"mode": "open", "until": time.time() + 60, "at": time.time()})
+    assert httpx.get(stack.url + "/v1/models").status_code == 200              # the API is open
+    for url in (stack.url, stack.ollama_url):
+        assert httpx.delete(url + PATH).status_code == 401
+        assert httpx.delete(url + PATH, headers=auth("sk-anything-at-all")).status_code == 401
+    stack.set("auth.mode", {"mode": "enforced"})
+    stack.set("ollama.tokenless", {"enabled": True, "addresses": ["127.0.0.1"]})
+    assert httpx.get(stack.ollama_url + "/api/tags").status_code == 200        # the token-less option is on
+    assert httpx.delete(stack.ollama_url + PATH).status_code == 401
+    assert works(stack, t) and tokens.find(stack.con, "laptop")["revoked_at"] is None
+
+
+def test_only_where_the_token_may_be_used(stack):
+    only_ollama, far = stack.token("ol", listeners=["ollama"]), stack.token("far", cidrs=["10.0.0.0/8"])
+    r = revoke(stack, only_ollama)
+    assert r.status_code == 403 and "port" in r.json()["error"]["message"]
+    r = revoke(stack, far)
+    assert r.status_code == 403 and "127.0.0.1" in r.json()["error"]["message"]
+    assert [tokens.find(stack.con, n)["revoked_at"] for n in ("ol", "far")] == [None, None]
+    assert revoke(stack, only_ollama, stack.ollama_url).status_code == 200
+
+
+def test_two_valid_tokens_in_one_request_revoke_neither(stack):
+    """Authorization and x-api-key with two different valid tokens: which one is calling is not clear, so neither is
+    revoked.  The same token twice, a token beside a value that is no token, or two secrets of one rotated token: that
+    token."""
+    a, b, c = stack.token("a"), stack.token("b"), stack.token("c")
+    r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {a}", "x-api-key": b})
+    assert r.status_code == 400 and "two different API keys" in r.json()["error"]["message"]
+    assert works(stack, a) and works(stack, b)
+    assert httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {a}", "x-api-key": a}).json()["name"] == "a"
+    assert httpx.delete(stack.url + PATH, headers={"Authorization": "Bearer sk-no-token", "x-api-key": b}).json()["name"] == "b"
+    _, c2 = tokens.rotate(stack.con, stack.pepper, "c", grace_s=60)
+    stack.reload()
+    assert httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {c}", "x-api-key": c2}).json()["name"] == "c"
+    assert not works(stack, c) and not works(stack, c2)
+
+
+# ----------------------------------------------------------------------------------------------- answered at once
+
+def test_answered_during_a_hold_with_no_flight_and_no_limit_of_the_token(stack):
+    """Never held, and none of the token's limits is used or needed: not its requests a minute or at once (its one
+    request runs), not the status endpoint's own (spent).  No row in the request log, nothing in flight for it."""
+    one = stack.token("one", rpm=1, concurrency=1)
+    stack.fake.set(decode_tps=20, answer_tokens=80)
+    th = background(stack, one)
+    answering(stack, "one")
+    codes = [httpx.get(stack.url + "/v1/outcrop/status", headers=auth(one)).status_code for _ in range(15)]
+    assert 429 in codes                                                     # the status's own limit is spent
+    hold = stack.control("POST", "/hold", {"reason": "switching to speed", "max_s": 30})
+    before = dict(stack.gw.counts)
+    t0 = time.time()
+    r = revoke(stack, one)
+    assert r.status_code == 200 and time.time() - t0 < 1.0
+    th.join(5)
+    assert b"revoked itself" in th.out["body"]
+    stack.control("POST", "/release", {"hold_id": hold["hold_id"]})
+    for _ in range(50):
+        if not stack.control("GET", "/state")["inflight"]:
+            break
+        time.sleep(0.05)
+    assert stack.control("GET", "/state")["inflight"] == [] and stack.gw.counts["requests"] == before["requests"]
+    stack.flush()
+    assert stack.con.execute("SELECT count(*) FROM requests WHERE path=?", (PATH,)).fetchone()[0] == 0
+
+
+def test_health_and_the_status_list_the_feature(stack):
+    t = stack.token()
+    for url in (stack.url, stack.ollama_url):
+        assert httpx.get(url + "/health").json()["features"] == ["status", "self-revoke"]
+    st = httpx.get(stack.url + "/v1/outcrop/status", headers=auth(t)).json()
+    assert st["server"]["features"] == ["status", "self-revoke"]
+
+
+# ------------------------------------------------------------------------------------------------------ failures
+
+def test_revoked_meanwhile_by_the_console_is_a_401(stack, monkeypatch):
+    """Revoked by the console or `outcrop` a moment before, before the gateway read it: a 401, as a moment later."""
+    async def no_poll():
+        return None
+    monkeypatch.setattr(stack.gw, "_poll_once", no_poll)            # the gateway has not noticed yet
+    t = stack.token("laptop")
+    other = db.connect(stack.db_path)                               # as the console would
+    tokens.revoke(other, "laptop", by="paul", reason="lost")
+    other.close()
+    r = revoke(stack, t)
+    assert r.status_code == 401 and "revoked" in r.json()["error"]["message"]
+    assert not works(stack, t)                                      # and now the gateway knows
+    assert [e["actor"] for e in db.events(stack.con, 10, kinds=["token.revoke"])] == ["paul"]
+
+
+def test_a_database_that_cannot_be_written_is_a_503_and_the_token_still_works(stack, monkeypatch):
+    t = stack.token("laptop")
+    real = tokens.revoke
+
+    def locked(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(tokens, "revoke", locked)
+    r = revoke(stack, t)
+    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    assert "could not be revoked" in r.json()["error"]["message"]
+    assert works(stack, t) and tokens.find(stack.con, "laptop")["revoked_at"] is None
+    monkeypatch.setattr(tokens, "revoke", real)
+    assert revoke(stack, t).status_code == 200 and not works(stack, t)
