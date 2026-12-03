@@ -388,7 +388,8 @@ class Gateway:
         fail: tuple | None = None
         bad = ""            # the reason of a credential looked at that is no token (or no longer one): a refusal counts
         for cand in presented_all:
-            lk = self.tokens.lookup(cand, now)
+            secret = tokens.digest(self.pepper, cand)
+            lk = self.tokens.check(secret, now)
             t = lk.token
             this: tuple | None
             if lk.status == "ok":
@@ -408,14 +409,14 @@ class Gateway:
                     lim = self.limits.check_status(t, now) if route.kind == "status" else None
                     if lim:
                         return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1], bad)
-                    return policy.Decision(True, "token", reason="token", token=t)
+                    return policy.Decision(True, "token", reason="token", token=t, secret=secret)
                 elif not t.allows_scope(route.cls):
                     this = (403, f"token {t.name!r} does not have the {route.cls} scope", "scope", t)
                 else:
                     lim = self.limits.check(t, now)         # reserves a concurrency slot: handle() gives it back
                     if lim:
                         return self._refused(429, lim[0], policy.OWN_LIMIT, t, lim[1], bad)
-                    return policy.Decision(True, "token", reason="token", token=t, reserved=True)
+                    return policy.Decision(True, "token", reason="token", token=t, reserved=True, secret=secret)
             elif lk.status == "unknown":
                 this = (401, "unknown API key", f"unknown key {policy.unknown_hint(cand)}", None)
             elif lk.status == "revoked":
@@ -635,10 +636,13 @@ class Gateway:
             self.inflight[f.rid] = f
             self.counts["requests"] += 1
             try:
-                if self._revoked_meanwhile(f):
-                    # its token was revoked while the body arrived, when cancelling the token's requests could not
-                    # find this one yet: refused, as it would be now (from here on a cancel reaches it)
-                    f.outcome, f.status, f.error = "refused", 401, "this API key was revoked"
+                gone = self._key_gone_meanwhile(f)
+                if gone:
+                    # the key it was let in on stopped while the body arrived (its token revoked, or the key rotated away
+                    # or expired), when cancelling the token's requests could not find this one yet: refused, with the
+                    # reason the key has now.  Also in open mode, where a request without a usable key would be let in:
+                    # this one was let in as the token's.  From here on a cancel reaches it
+                    f.outcome, f.status, f.error = "refused", 401, gone
                     return await self._error(send, route.dialect, 401, f.error, rid, h,
                                              [(b"www-authenticate", b'Bearer realm="outcrop"')])
                 if method == "POST" and route.kind != "mcp" and body:
@@ -671,10 +675,14 @@ class Gateway:
             if reserved:
                 self.limits.end(reserved)
 
-    def _revoked_meanwhile(self, f: Flight) -> bool:
-        """The request's token is revoked now, though it was not when decide() let the request in."""
-        t = self.tokens.by_id.get(f.token_id) if f.token_id else None
-        return t is not None and t.revoked_at is not None
+    def _key_gone_meanwhile(self, f: Flight) -> str | None:
+        """Why the key decide() let request f in on is no longer usable (its token revoked, the key rotated away or past
+        its grace, the token expired), or None while it is."""
+        if not f.decision.secret:
+            return None
+        status = self.tokens.check(f.decision.secret).status
+        return None if status == "ok" else {"revoked": "this API key was revoked", "expired": "this API key has expired"}.get(
+            status, "this API key was replaced by a new one (rotated)")
 
     def _drop_body(self, f: Flight) -> None:
         """The body has been passed on (or the request ended): give its bytes back to the budget and let it go."""
@@ -1249,7 +1257,7 @@ class Gateway:
             log.exception("token %r could not revoke itself", tok.name)
             return await self._error(send, policy.D_OPENAI, 503, "the token could not be revoked: the server cannot write "
                                      "its database right now; try again shortly", rid, h, [(b"retry-after", b"5")])
-        # from now on no request with it is let in, none still sending its body is passed on (_revoked_meanwhile), and
+        # from now on no request with it is let in, none still sending its body is passed on (_key_gone_meanwhile), and
         # none of its own keeps running.  Then the reload reads it back: the gateway does not see its own writes in the
         # database's data_version, which moves only for other connections' writes
         self.tokens.mark_revoked(tok.id, row["revoked_at"])

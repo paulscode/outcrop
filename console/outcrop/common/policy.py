@@ -322,6 +322,7 @@ class Decision:
     # refused, and a credential it carried is no token: unknown, revoked, expired or past its rotation's grace (or not a
     # well-formed one), whatever the refusal's own reason
     bad_credential: bool = False
+    secret: str | None = None       # let in on a token: the HMAC of the secret it came with (tokens.TokenCache.check)
 
 
 # The one refusal the console does not count as a bad token, in the bad-token alert and in the Access page's list of

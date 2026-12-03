@@ -53,7 +53,8 @@ from Strata too.
   choose (none, 1 h, 24 h or 7 days).
 - **Revoke** takes effect within a second: `outcrop` tells the gateway at once, and the gateway also polls the database's
   `data_version` every second. `--disconnect` also cancels the token's running requests. A request that was still
-  sending its body when its token was revoked is refused once the body is in; it never reaches Strata.
+  sending its body when its token was revoked, or its key rotated away or past its grace, is refused once the body is
+  in; it never reaches Strata.
 - The `local-tools` token (`~/.outcrop/state/local_token`, 0600) is what `outcrop` and `bench/` use on this machine. It may be used
   only from loopback (to use it from the server's own LAN address, add that address to it). There is no "trust localhost" rule: a tunnel on this machine would make
   remote traffic look local.

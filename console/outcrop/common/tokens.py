@@ -396,8 +396,12 @@ class TokenCache:
             t.revoked_at = at
 
     def lookup(self, presented: str, now: float | None = None) -> Lookup:
+        return self.check(digest(self.pepper, presented), now)
+
+    def check(self, secret: str, now: float | None = None) -> Lookup:
+        """lookup() by the secret's HMAC: what a presented key is now, without keeping the key itself."""
         now = now or time.time()
-        hit = self.by_hmac.get(digest(self.pepper, presented))
+        hit = self.by_hmac.get(secret)
         if hit is None:
             return Lookup(None, "unknown")
         tok, secret_end = hit

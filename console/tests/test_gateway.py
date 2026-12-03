@@ -178,6 +178,29 @@ def test_a_request_whose_token_is_revoked_while_its_body_arrives_is_refused(stac
     assert tuple(row) == (401, "refused", "this API key was revoked")
 
 
+@pytest.mark.parametrize("grace", [0, 1])
+def test_a_request_whose_key_is_rotated_away_while_its_body_arrives_is_refused(stack, grace):
+    """The same for the key itself: rotated with no grace, or past its grace, while the body arrives (the check was of
+    the token's revocation only: the review).  The token's new key works."""
+    t = stack.token("slow")
+    body = json.dumps(chat()).encode()
+    s = socket.create_connection(("127.0.0.1", stack.openai_port))
+    s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + t.encode() +
+              b"\r\nContent-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body[:10])
+    time.sleep(0.3)                                 # let in; the rest of its body has not come
+    other = db.connect(stack.db_path)
+    _, new = tokens.rotate(other, stack.pepper, "slow", grace_s=grace)
+    other.close()
+    stack.reload()
+    time.sleep(grace + 0.1)                         # past the grace
+    s.sendall(body[10:])
+    out = answer_of(s)
+    s.close()
+    assert out.startswith(b"HTTP/1.1 401") and b"rotated" in out
+    assert not [x for x in stack.fake.state.seen if x["path"] == "/v1/chat/completions"]
+    assert httpx.get(stack.url + "/v1/models", headers=auth(new)).status_code == 200
+
+
 def test_rotation_grace(stack):
     t = stack.token("rot")
     _, new = tokens.rotate(stack.con, stack.pepper, "rot", grace_s=1.5)
