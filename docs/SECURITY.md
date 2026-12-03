@@ -321,7 +321,9 @@ switching back and forth is never refused).
 
 - `outcrop auth` shows the mode and the clients that called without a valid token in the last 7 days.
 - `outcrop audit` prints the audit log: token changes, opening and closing, switches.
-- `python3 bench/apitest.py --host 192.168.1.20 --key TOKEN` (13 checks) and `--no-key` (every check refused).
+- `python3 bench/apitest.py --host 192.168.1.20 --key TOKEN` (17 checks; the app a request is recorded as only on the
+  server itself) and `--no-key` (every check refused but `/health`'s). `--self-revoke TOKEN2` also checks that a token
+  revokes itself, by revoking TOKEN2: a second token made for it, never TOKEN.
 - `cd console && uv run pytest` runs the backend's tests (about 290), among them the refusals above, revocation timing,
   rotation grace, expiry, open-mode limits and expiry, the token-less option, cancellation on hang-up, the fetcher's
   refusals, and the fixes from a security review.
