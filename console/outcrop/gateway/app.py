@@ -1140,7 +1140,7 @@ class Gateway:
             "speed": self.speeds.figures(self.preset, now),
             "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met, self.parking, now),
                               "cache": status.cache_figures(met), "recent": self.recent.counts(tok.id, now)},
-            "queue": status.queue(tel),
+            "queue": status.queue(tel, slots),
             "presets": [{"name": p["name"], "model": p["model"], "context": p["context"], "running": p["name"] == running,
                          "default": p["name"] == default, "at_once": p["at_once"]} for p in presets],
             "you": {"token": {"id": tok.id, "name": tok.name, "scopes": sorted(tok.scopes), "expires_at": tok.expires_at,

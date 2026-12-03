@@ -1043,10 +1043,28 @@ def test_where_with_a_pair_takes_the_engines_figures():
 
 
 def test_the_queue_is_the_engines_own_count():
-    assert status.queue({"work": {"active": 2, "queued": 3}}) == {"running": 2, "waiting": 3}
-    assert status.queue({"work": {"queued": 0, "active": 1, "live": {}}}) == {"running": 1, "waiting": 0}     # llama.cpp
-    assert status.queue(None) == {"running": None, "waiting": None}
-    assert status.queue({"work": {"active": "2", "queued": True}}) == {"running": None, "waiting": None}
+    assert status.queue({"work": {"active": 2, "queued": 3}}, 2) == {"running": 2, "waiting": 3}
+    assert status.queue({"work": {"queued": 0, "active": 1, "live": {}}}, 1) == {"running": 1, "waiting": 0}   # llama.cpp
+    assert status.queue({"work": {"active": 3, "queued": 1}}, None) == {"running": 3, "waiting": 1}    # at_once unknown
+    assert status.queue(None, 1) == {"running": None, "waiting": None}
+    assert status.queue({"work": {"active": "2", "queued": True}}, 1) == {"running": None, "waiting": None}
+
+
+def test_a_dense_presets_requests_beyond_its_slots_wait():
+    """The llama.cpp adapter counts every request it holds as active, also those llama-server keeps waiting for its one
+    slot: one runs, the others wait (the adapter's own figures, lib/llama_adapter.py)."""
+    import llama_adapter as LA  # lib/, on the path with status.py's strata_presets
+    st = LA.State({"slots": 1, "model_name": "qwen3.8-27b"})
+    for _ in range(3):
+        st.begin("/v1/chat/completions")
+    tel, met = st.telemetry(), {"engine": st.engine()}
+    assert tel["work"]["active"] == 3 and status.at_once(met, tel) == 1
+    assert status.queue(tel, status.at_once(met, tel)) == {"running": 1, "waiting": 2}
+    st2 = LA.State({"slots": 2, "model_name": "qwen3.8-27b"})
+    for _ in range(3):
+        st2.begin("/v1/chat/completions")
+    assert status.queue(st2.telemetry(), status.at_once({"engine": st2.engine()}, st2.telemetry())) == {"running": 2,
+                                                                                                         "waiting": 1}
 
 
 def test_parking_remembers_what_the_cache_did_lately():

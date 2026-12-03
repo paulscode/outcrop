@@ -245,7 +245,8 @@ interface Status {
     recent: { yours: number; others: number; window_s: 300 } // conversations answered lately (see Conversations)
   }
   // the engine's own count of the requests it works on and of those waiting their turn: everyone's, also those that did
-  // not come through the gateway; null when it does not report them
+  // not come through the gateway; never more running than at_once (a dense preset's others wait); null when it does
+  // not report them
   queue: { running: number | null; waiting: number | null }
   // every preset of the server: the model alias it answers to while it runs (as /v1/models lists it), its context,
   // whether it runs now, whether it is the one started at boot, and how many requests it works on at once

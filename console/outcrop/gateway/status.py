@@ -178,11 +178,16 @@ def cache_figures(met: dict | None) -> dict:
     return {"slots": _int(cc.get("slots")), "parked": _int(cc.get("parked")), "budget_mib": _int(cc.get("budget_mib"))}
 
 
-def queue(tel: dict | None) -> dict:
+def queue(tel: dict | None, slots: int | None) -> dict:
     """The engine's own count of the requests it works on and of those waiting their turn: everyone's, also work that did
-    not come through the gateway (Strata's own page, through the console).  None when it does not report them."""
+    not come through the gateway (Strata's own page, through the console).  None when it does not report them.  The
+    llama.cpp adapter counts every request it holds as active, also those llama-server keeps waiting for a slot: no more
+    than `slots` (at_once) of them run, the rest wait."""
     w = (tel or {}).get("work") or {}
-    return {"running": _int(w.get("active")), "waiting": _int(w.get("queued"))}
+    running, waiting = _int(w.get("active")), _int(w.get("queued"))
+    if running is not None and slots is not None and running > slots:
+        running, waiting = slots, (waiting or 0) + running - slots
+    return {"running": running, "waiting": waiting}
 
 
 class Parking:
