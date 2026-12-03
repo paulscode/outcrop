@@ -52,9 +52,9 @@ class Speeds:
     A caller is given the median of other tokens' such requests in the last hour, once there are MIN_SAMPLES of them by
     at least MIN_TOKENS tokens; else the median of its own, once it has MIN_SAMPLES, which says nothing of anyone
     else's.  Requests without a token are samples like any other, but never count among the tokens: whoever may send
-    them (the API open, the token-less option) could otherwise stand in for one (the reviews).  Its own requests never
+    them (the API open, the token-less option) could otherwise stand in for one.  Its own requests never
     take part in the others' median: with four of its own, two slow and two fast, the median of five was another
-    token's request (the final review).  Each token keeps its own last PER_TOKEN samples, so a busy one cannot push the
+    token's request.  Each token keeps its own last PER_TOKEN samples, so a busy one cannot push the
     others' out; MAX_TOKENS of them at most, the one heard from longest ago going first.  Each figure is rounded to two
     significant figures.
 
@@ -101,9 +101,9 @@ class Speeds:
 
 class Recent:
     """The conversations the engine started an answer for in the last RECENT_S seconds: (who, which), where who is the
-    token (or, for a request without one, its address) and which is the request's prompt_cache_key, else its app (one
-    conversation per token and app).  The gateway notes one when the answer starts, so a request refused or never
-    answered is not a conversation.  At most PER_CALLER a caller, its oldest going first: a client that sends a new key
+    token (or, for a request without one, its address, an IPv6 address by its /64: policy.addr_key) and which is the
+    request's prompt_cache_key, else its app (one conversation per token and app).  The gateway notes one when the
+    answer starts, so a request refused or never answered is not a conversation.  At most PER_CALLER a caller, its oldest going first: a client that sends a new key
     with every request cannot crowd out everyone else's.  At most MAX in all; the oldest go first."""
     MAX, PER_CALLER = 10_000, 32
 
@@ -196,7 +196,7 @@ MET_PARTS = ("conversation_cache", "engine", "hardware", "live")
 def shaped(met: dict | None, tel: dict | None) -> tuple[dict | None, dict | None]:
     """The engine's answers with each part the status reads an object, or left out, as if the engine had not sent it: a
     part of another type gives nulls, not an error (a list for conversation_cache raised for every caller, and the engine
-    was read again at every call: the final review)."""
+    was read again at every call)."""
     if isinstance(met, dict):
         met = {k: v for k, v in met.items() if k not in MET_PARTS or isinstance(v, dict)}
     if isinstance(tel, dict) and not isinstance(tel.get("work", {}), dict):
@@ -214,7 +214,7 @@ def at_once(met: dict | None, tel: dict | None) -> int | None:
     """How many requests the engine works on at the same moment: Strata's work.slots_effective (in /v1/telemetry only),
     the dense preset's adapter's engine.slots (in /metrics only).  None when the engine does not say, never a guess: it
     cannot be asked (starting, switching or down: a guess then could be another preset's), or the answer that says it
-    is late, failed or malformed (a guess of 1 for a server that answers four at once: the review)."""
+    is late, failed or malformed (a guess of 1 for a server that answers four at once)."""
     for v in (((tel or {}).get("work") or {}).get("slots_effective"), ((met or {}).get("engine") or {}).get("slots")):
         n = _int(v)
         if n and n > 0:
@@ -285,8 +285,8 @@ def kept_ready(kind: str, slots: int | None, met: dict | None, parking: Parking 
     cache did in the last ten minutes before `now` (Parking) comes first: if it evicted a conversation while it held
     fewer than its slots, its budget held no more than the most it had parked; if it kept conversations parked, it does
     so on this server, whatever its RAM.  Never more than the cache's slots + 1; None when the engine cannot be asked,
-    its cache's figures are missing or malformed (1, the rule for an engine without a cache, was then a guess: the
-    review), or neither its RAM nor its parking is known."""
+    its cache's figures are missing or malformed (1, the rule for an engine without a cache, would then be a guess),
+    or neither its RAM nor its parking is known."""
     if kind == "llama.cpp":
         return slots
     cc = met.get("conversation_cache") if isinstance(met, dict) else None

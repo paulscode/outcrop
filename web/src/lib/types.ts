@@ -404,7 +404,8 @@ export interface AccessInfo {
    * per address (an IPv6 /64 as one) */
   anonymous: Array<{
     client_ip: string
-    /** the latest request's app, reason and token (when it carried a valid one, refused for its port, network or scope) */
+    /** the latest request's app, reason and token: a valid one refused for its port, network or scope, or let in beside a
+     * key that is no token, or one whose key was revoked, expired or rotated away */
     app: string | null
     n: number
     denied: number

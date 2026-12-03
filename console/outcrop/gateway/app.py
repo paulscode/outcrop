@@ -386,7 +386,7 @@ class Gateway:
         except policy.BadCredential as e:
             return policy.Decision(False, "denied", 401, str(e), "bad credential", bad_credential=True)
         # every key presented (two at most) is looked at first, so that one that is no token counts whatever else the
-        # request carries: beside a token over its rate limit, or let in (the reviews)
+        # request carries: beside a token over its rate limit, or let in
         looks = []
         for cand in presented_all:
             secret = tokens.digest(self.pepper, cand)
@@ -396,7 +396,7 @@ class Gateway:
         bad_key = next((secret for _, secret, lk in looks if lk.status != "ok"), None)
         if route.cls == SELF and unusable:
             # asking about itself, or revoking itself, takes only valid keys: beside another key, a guess would say
-            # whether it hit (the status names the token it was taken as: the reviews)
+            # whether it hit (the status names the token it was taken as)
             u = next((u for u in unusable if u[3] is not None), unusable[0])
             return self._refused(u[0], u[1], u[2], u[3], bad=bad)
         fail: tuple | None = None
@@ -950,7 +950,7 @@ class Gateway:
         """A generation's conversation among the recent ones (status.Recent), once the engine has started answering it, at
         that moment: by the client's prompt_cache_key, else one per token and app.  A request without a token counts as
         its address's, an IPv6 address's /64 (policy.addr_key): one device can answer from any address of its /64, and
-        each would otherwise be a caller of its own, with 32 conversations (the review)."""
+        each would otherwise be a caller of its own, with 32 conversations."""
         f.noted = True
         self.recent.note(f.token_id or ("address", policy.addr_key(f.client_ip)), ("key", f.conversation) if f.conversation
                          else ("app", f.app), time.time())
@@ -1153,7 +1153,7 @@ class Gateway:
     # ------------------------------------------------------------------------------------------------- the status
     async def _engine_json(self, path: str) -> dict | None:
         """One of the engine's answers as an object, or None: whatever goes wrong in fetching or parsing it (a JSON
-        nested too deep to parse raises RecursionError, not a ValueError: the review)."""
+        nested too deep to parse raises RecursionError, not a ValueError)."""
         try:
             r = await self.client.get(self.strata_url + path, headers=self._up_auth(), timeout=STATUS_FETCH_S)
             d = r.json() if r.status_code == 200 else None
@@ -1264,8 +1264,8 @@ class Gateway:
 
         Called with an old secret, one a rotation replaced (in its grace, or rotated away a moment ago and not read back
         yet), it ends that secret alone (tokens.end_secret): the token and its current secret go on working.  That is
-        `fieldbook uninstall` on the computer a token moved from; it revoked the whole token, the new secret too (the
-        reviews)."""
+        `fieldbook uninstall` on the computer a token moved from, which must not take the new computer's secret with
+        it."""
         now = time.time()
 
         def write() -> tuple[dict, bool]:

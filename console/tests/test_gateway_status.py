@@ -146,7 +146,7 @@ def test_expired_revoked_and_unknown_tokens_are_refused(stack):
 
 def test_a_key_that_is_no_token_beside_a_valid_one_is_a_401(stack):
     """The status names the token a request was taken as: with a guessed key beside one's own token, a hit would show
-    as the guessed token, a miss as one's own (the reviews).  Any key that is no token makes it a 401, whichever comes
+    as the guessed token, a miss as one's own.  Any key that is no token makes it a 401, whichever comes
     first; two valid keys are taken as the first, as on every route."""
     mine, other = stack.token("mine"), stack.token("other")
     guess = "lls_AAAAAAAA_" + "b" * 32
@@ -232,7 +232,7 @@ def test_it_has_a_limit_of_its_own_per_token(stack):
 
 def test_retry_after_is_a_whole_second_at_least(stack, monkeypatch):
     """The status's bucket can be a hair short of one ask: Retry-After is then 1, never 0 (a client told 0 asks again at
-    once and is refused again; the review saw a 0, which made the test above flaky)."""
+    once and is refused again; a 0 made the test above flaky)."""
     t = stack.token("eager")
     monkeypatch.setattr(stack.gw.limits, "check_status", lambda tok, now: ("asks too often", 0.0004))
     r = httpx.get(stack.url + PATH, headers=auth(t))
@@ -261,7 +261,7 @@ def test_asking_counts_as_a_use_noted_once_a_minute(stack):
 
 def test_asking_from_another_address_is_noted_at_once(tmp_path):
     """A copy of the token asking from somewhere else, within the minute after the owner asked, still shows in the
-    token's last use (the reviews' demonstration: it left no trace at all)."""
+    token's last use (it used to leave no trace at all)."""
     s = Stack(tmp_path, proxied=True)
     try:
         t = s.token("laptop")
@@ -301,9 +301,9 @@ def test_the_engine_is_read_at_most_once_a_second_whatever_the_callers(stack):
 @pytest.mark.parametrize("engine", ["slow", "hung"])
 def test_callers_share_one_reading_and_wait_two_seconds_at_most(stack, engine):
     """The engine takes 3 s to answer /metrics (busy), or does not answer at all, while /health still does: the callers
-    share the one reading under way, and none waits much more than its limit (2 s) for it, however many ask (the reviews'
-    demonstration had the k-th caller wait k readings).  Every one of them gets that reading, empty: none gets the last
-    reading's figures in its place (the final review's demonstration: the first caller got figures eight seconds old,
+    share the one reading under way, and none waits much more than its limit (2 s) for it, however many ask (the k-th
+    caller waited k readings).  Every one of them gets that reading, empty: none gets the last
+    reading's figures in its place (the first caller got figures eight seconds old,
     from before the engine had changed)."""
     ts = [stack.token(f"c{i}") for i in range(6)]
     assert ask(stack, ts[0])["conversations"]["cache"]["slots"] == 16
@@ -386,7 +386,7 @@ def test_the_answer_comes_when_the_engine_cannot_be_reached(stack):
 def test_a_malformed_engine_answer_gives_nulls_not_errors(stack, answer, part, value):
     """A part of the engine's answers of another type than the engine sends (a list where it sends an object) is left
     out, as if the engine had not sent it: every caller gets its answer, and the engine is still read at most once a
-    second (it raised, and the engine was read again at every call: the final review)."""
+    second (it raised, and the engine was read again at every call)."""
     t = stack.token()
     real = getattr(stack.fake.state, answer)
 
@@ -403,7 +403,7 @@ def test_a_malformed_engine_answer_gives_nulls_not_errors(stack, answer, part, v
         setattr(stack.fake.state, answer, real)
     assert [r.status_code for r in answers] == [200] * 5 and stack.fake.state.hits["/metrics"] - hits == 1
     st = answers[0].json()
-    if part == "conversation_cache":                # null, not the 1 of an engine without a cache (the review)
+    if part == "conversation_cache":                # null, not the 1 of an engine without a cache
         assert st["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None}
         assert st["conversations"]["kept_ready"] is None
     if part == "work":                              # Strata says how many at once only there
@@ -411,7 +411,7 @@ def test_a_malformed_engine_answer_gives_nulls_not_errors(stack, answer, part, v
 
 
 def test_at_once_is_null_while_strata_does_not_say_it(stack):
-    """A four-slot Strata whose /v1/telemetry does not answer as an object: at_once is null, not 1 (the review)."""
+    """A four-slot Strata whose /v1/telemetry does not answer as an object: at_once is null, not 1."""
     t = stack.token()
     stack.fake.set(slots=4)
     until(stack, t, lambda s: s["conversations"]["at_once"] == 4)
@@ -442,7 +442,7 @@ def test_an_engine_reading_that_cannot_be_read_is_an_empty_one(stack, monkeypatc
 
 def test_an_engine_answer_nested_too_deep_to_parse_is_an_empty_reading(stack, monkeypatch):
     """An answer nested too deep raises RecursionError when it is parsed, not a ValueError: every caller got a 500, and
-    every call read the engine again (the adversarial review).  Now it is an empty reading, kept for a second."""
+    every call read the engine again.  Now it is an empty reading, kept for a second."""
     from fakestrata import server as fakeserver
     t = stack.token()
     deep = object()
@@ -539,7 +539,7 @@ def test_one_request_pairs_and_shows_what_the_engine_has_read(stack):
 @pytest.mark.parametrize("kind", ["openai-stream", "openai-whole", "anthropic-stream", "responses-stream", "ollama-chat"])
 def test_a_request_alone_pairs_whatever_its_api(stack, kind):
     """Whichever API it came by, a request alone at the engine pairs within a couple of seconds and shows what has been
-    read, from the engine's live view (the reviews' check)."""
+    read, from the engine's live view."""
     t = stack.token()
     stack.fake.set(prefill_tps=1000, prefill_cap=1000, decode_tps=50, answer_tokens=30)
     msgs = [{"role": "user", "content": "x" * 24000}]                  # ~6,000 tokens: six seconds' reading
@@ -565,8 +565,7 @@ def test_a_request_alone_pairs_whatever_its_api(stack, kind):
 
 
 def test_a_request_held_pairs_from_when_it_is_passed_on(stack):
-    """Held during a switch, then passed on: its window starts when the gateway passes it on, not when it came (the
-    reviews' check)."""
+    """Held during a switch, then passed on: its window starts when the gateway passes it on, not when it came."""
     t = stack.token()
     stack.fake.set(prefill_tps=1000, prefill_cap=1000, decode_tps=50, answer_tokens=30)
     hold = stack.control("POST", "/hold", {"reason": "switching", "max_s": 30})
@@ -721,8 +720,8 @@ def watch(stack, t, seconds: float) -> list[dict]:
 @pytest.mark.parametrize("stream", [False, True])
 def test_an_answer_that_outlives_its_engine_request_gets_none_of_another(stack, stream):
     """The engine has finished the request, the gateway still passes its long answer on to a client that reads slowly,
-    and Strata's own page has a request queued in its window: the request must not be shown as that one (the reviews'
-    demonstration, a whole answer and a streamed one)."""
+    and Strata's own page has a request queued in its window: the request must not be shown as that one (a whole
+    answer and a streamed one)."""
     t = stack.token("slow")
     stack.fake.set(answer_tokens=25_000 if stream else 320_000, decode_tps=1e7, prefill_tps=2000, prefill_cap=1000)
     s = slow_reader(stack, t, chat(stream=stream))
@@ -739,7 +738,7 @@ def test_an_answer_that_outlives_its_engine_request_gets_none_of_another(stack, 
 
 def test_a_request_listed_late_is_not_taken_for_a_later_one(stack):
     """A busy engine lists each request 1.8 s after it is passed on: another token's, passed on first, is listed in the
-    caller's window while the caller's own is still to come.  The caller gets nothing of it (the reviews' demonstration)."""
+    caller's window while the caller's own is still to come.  The caller gets nothing of it."""
     me, other = stack.token("me"), stack.token("other")
     stack.fake.set(queue_delay_s=1.8, prefill_tps=500, decode_tps=20, answer_tokens=60)
     theirs = [{"role": "user", "content": "Q" * 9380}]
@@ -889,7 +888,7 @@ def test_recent_conversations_yours_and_others(stack):
 
 def test_a_conversation_counts_once_the_engine_answers_it(stack):
     """Not when it is asked: a request the engine refuses never counts, nor one still waiting, and the one answered counts
-    from when its answer started (the reviews' demonstration: five refused requests counted as five conversations)."""
+    from when its answer started (five refused requests counted as five conversations)."""
     me, other = stack.token("me"), stack.token("other")
     for i in range(5):
         stack.fake.set(fail_next=400)
@@ -909,7 +908,7 @@ def test_a_conversation_counts_once_the_engine_answers_it(stack):
 
 def test_one_token_cannot_crowd_out_the_others_recent_conversations(stack):
     """A token that sends a new prompt_cache_key with every request keeps its last 32 conversations, and everyone else's
-    stay (the reviews' demonstration: one token's flood took the others' to none)."""
+    stay (one token's flood took the others' to none)."""
     victim, flood = stack.token("victim"), stack.token("flood")
     for key in ("v-main", "v-sub"):
         httpx.post(stack.url + "/v1/chat/completions", json=chat(prompt_cache_key=key), headers=auth(victim))
@@ -922,8 +921,7 @@ def test_one_token_cannot_crowd_out_the_others_recent_conversations(stack):
 
 def test_one_ipv6_64_without_a_token_is_one_caller(tmp_path):
     """Without a token the caller is the address, and an IPv6 address's /64 is one: a device answering from forty of its
-    own /64's addresses, a new key each time, keeps 32 conversations like anyone else (it counted forty callers: the
-    review)."""
+    own /64's addresses, a new key each time, keeps 32 conversations like anyone else (it counted forty callers)."""
     s = Stack(tmp_path, proxied=True)
     try:
         me = s.token("me")
@@ -1092,7 +1090,7 @@ def answer(read_tok_s: float, write_tok_s: float):
 
 
 def test_no_token_reads_another_requests_speed_with_requests_of_its_own():
-    """The final review's demonstration: a token makes four requests of its own, two slow and two fast, and the median of
+    """A token makes four requests of its own, two slow and two fast, and the median of
     five is then the fifth, another token's request.  A caller is given the median of other tokens' requests only, from
     three tokens or more (a second token of one's own would not do), else the median of its own."""
     none = {"reads_tok_s": None, "writes_tok_s": None}
@@ -1116,7 +1114,7 @@ def test_no_token_reads_another_requests_speed_with_requests_of_its_own():
 
 def test_requests_without_a_token_never_count_among_the_tokens():
     """Whoever may send requests without a token (the API open, the token-less option) could stand in for a third token:
-    with a second token of one's own that made the median one other request's, exactly (the reviews)."""
+    with a second token of one's own that made the median one other request's, exactly."""
     sp, now = status.Speeds(), 1000.0
     sp.add("speed", answer(183.7, 36.9), now, "victim")
     for read in (10.0, 12.0):
@@ -1129,8 +1127,8 @@ def test_requests_without_a_token_never_count_among_the_tokens():
 
 
 def test_each_token_keeps_its_own_samples():
-    """The last 32 samples were kept for everyone together: one busy token pushed every other one's out within the hour
-    (the reviews).  Each token now keeps its own 32."""
+    """The last 32 samples were kept for everyone together: one busy token pushed every other one's out within the hour.
+    Each token now keeps its own 32."""
     sp, now = status.Speeds(), 1000.0
     for i in range(5):
         sp.add("speed", answer(180.0, 36.0), now + i, "quiet")
@@ -1294,7 +1292,7 @@ def test_pairing_stays_cheap_with_many_requests():
         assert len(got) == want and time.monotonic() - t0 < 1.0
         if gap < 1:
             # five thousand passed on within a quarter of a second, each window over all of them: counting who could be
-            # each of the engine's requests took 0.46 s a reading going through every window's (the final review), and
+            # each of the engine's requests took 0.46 s a reading going through every window's, and
             # takes two bisects a window now (0.01 s)
             many = [fl(str(i), fwd=10.0 + gap / 10 * i) for i in range(5000)]
             t0 = time.monotonic()
@@ -1355,7 +1353,7 @@ def test_the_queue_is_the_engines_own_count():
 
 def test_at_once_is_null_when_it_is_not_known():
     """The engine's own figure when it gives one, and otherwise null, never a guess: the answer that says it is missing
-    (the dense preset's adapter says it in /metrics only, Strata in /v1/telemetry only: the reviews), or the engine
+    (the dense preset's adapter says it in /metrics only, Strata in /v1/telemetry only), or the engine
     cannot be asked at all."""
     import llama_adapter as LA  # lib/, on the path with status.py's strata_presets
     st = LA.State({"slots": 4, "model_name": "qwen3.8-27b"})
@@ -1404,7 +1402,7 @@ def test_parking_remembers_what_the_cache_did_lately():
 
 def test_what_the_cache_did_hours_ago_says_nothing_of_now():
     """A small server's cache parked four conversations three hours ago, and nobody asked since: now it parks none, and
-    kept_ready is the rule's one, not five (the reviews' demonstration)."""
+    kept_ready is the rule's one, not five."""
     small = {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 31 << 30}}
     p = status.Parking()
     p.note("speed", {"parked": 4, "evictions": 0}, 0.0)

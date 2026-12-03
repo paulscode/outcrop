@@ -204,7 +204,7 @@ def unknown_key() -> str:
 
 def test_a_valid_token_over_its_own_rate_limit_is_not_a_bad_token(stack, eng):
     """A client over its own token's rate limit gets 429s (an app polling the status endpoint from several windows at
-    once: the reviews' demonstration): however many, none of them is a bad token, nor a client without one.  Twenty
+    once): however many, none of them is a bad token, nor a client without one.  Twenty
     requests with a key the gateway does not know are both."""
     def get(key, path="/v1/models"):
         return httpx.get(stack.url + path, headers={"Authorization": f"Bearer {key}"}).status_code
@@ -224,7 +224,7 @@ def test_a_valid_token_over_its_own_rate_limit_is_not_a_bad_token(stack, eng):
 
 def test_two_valid_tokens_sent_to_revoke_one_are_not_a_bad_key(stack, eng):
     """The self-revoke's 400 for two different valid tokens says nothing against either key: like a token's own rate
-    limit, it neither sets off the alert nor shows on the Access page (the reviews)."""
+    limit, it neither sets off the alert nor shows on the Access page."""
     a, b = stack.token("a"), stack.token("b")
     for _ in range(22):
         r = httpx.delete(stack.url + "/v1/outcrop/token", headers={"Authorization": f"Bearer {a}", "x-api-key": b})
@@ -247,7 +247,7 @@ def test_unknown_keys_alert_and_show(stack, eng):
 def test_a_token_used_where_it_may_not_be_counts(stack, eng, where):
     """A token used from outside its networks (a phone's token, stolen and used from another address), on a port it may not
     use, or for a scope it lacks: each request is refused, and a burst of them sets off the alert and shows on the Access
-    page, as a bad key's would (657dc78 had hid them: the final review)."""
+    page, as a bad key's would (657dc78 had hid them)."""
     kw = {"network": {"cidrs": ["10.0.0.0/8"]}, "listener": {"listeners": ["ollama"]}, "scope": {"scopes": ["telemetry"]}}
     t = stack.token("phone", **kw[where])
     codes = [httpx.post(stack.url + "/v1/chat/completions", json={"model": "m", "messages": []},

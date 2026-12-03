@@ -144,7 +144,7 @@ def test_a_request_still_sending_its_body_is_refused(stack):
 def test_an_old_secret_in_its_grace_revokes_only_itself(stack):
     """A token rotated with a grace (it moved to a new computer, say): `fieldbook uninstall` on the old computer calls
     this with the old secret.  That secret ends; the token and its new secret go on (the whole token was revoked, the
-    new secret with it: the reviews).  The new secret revokes the token."""
+    new secret with it).  The new secret revokes the token."""
     old = stack.token("laptop")
     tid = tokens.find(stack.con, "laptop")["id"]
     _, new = tokens.rotate(stack.con, stack.pepper, "laptop", grace_s=24 * 3600)
@@ -242,8 +242,9 @@ def test_only_where_the_token_may_be_used(stack):
 
 def test_two_valid_tokens_in_one_request_revoke_neither(stack):
     """Authorization and x-api-key with two different valid tokens: which one is calling is not clear, so neither is
-    revoked.  The same token twice, or two secrets of one rotated token: that token.  A token beside a value that is no
-    token: a 401, as on the status endpoint (a guess beside one's own token must not say whether it hit: the reviews)."""
+    revoked.  The same token twice: that token.  Two secrets of one rotated token: the first decides, as it would alone
+    (the current one revokes the token; an old one would end only itself).  A token beside a value that is no token: a
+    401, as on the status endpoint, so that a guess beside one's own token cannot tell whether it hit."""
     a, b, c = stack.token("a"), stack.token("b"), stack.token("c")
     r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {a}", "x-api-key": b})
     assert r.status_code == 400 and "two different API keys" in r.json()["error"]["message"]
@@ -261,7 +262,7 @@ def test_two_valid_tokens_in_one_request_revoke_neither(stack):
 
 def test_a_browser_page_on_an_allowed_origin_may_revoke_its_token(stack):
     """The gateway answers the CORS preflight itself: for an origin listed for CORS it allows DELETE on this path, on both
-    ports, and on no other (it allowed GET and POST only, so a browser app could never send it: the review)."""
+    ports, and on no other (it allowed GET and POST only, so a browser app could never send it)."""
     stack.set("cors.origins", ["https://app.example"])
     pre = {"Origin": "https://app.example", "Access-Control-Request-Method": "DELETE",
            "Access-Control-Request-Headers": "authorization"}
@@ -346,7 +347,7 @@ def test_a_database_that_cannot_be_written_is_a_503_and_the_token_still_works(st
 def test_refused_at_once_even_when_the_reload_fails(stack, monkeypatch):
     """The gateway marks the token revoked, or the old secret ended, in what it holds as soon as its write is done
     (TokenCache.mark_revoked, mark_ended): a request after it is refused even when the reload that would read the
-    database back fails (the review asked for a test that fails without them)."""
+    database back fails: this test fails without them."""
     t = stack.token("laptop")
     old = stack.token("phone")
     _, new = tokens.rotate(stack.con, stack.pepper, "phone", grace_s=3600)

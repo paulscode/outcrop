@@ -339,7 +339,7 @@ interface Request {
   "server":  {"version": "0.1.0", "features": ["status", "self-revoke"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
-  "speed":   {"reads_tok_s": 198, "writes_tok_s": 44},
+  "speed":   {"reads_tok_s": 200.0, "writes_tok_s": 44.0},
   "conversations": {"at_once": 1, "kept_ready": 2,
                     "cache": {"slots": 2, "parked": 1, "budget_mib": 4096},
                     "recent": {"yours": 1, "others": 0, "window_s": 300}},

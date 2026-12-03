@@ -186,7 +186,7 @@ def test_a_request_whose_token_is_revoked_while_its_body_arrives_is_refused(stac
 @pytest.mark.parametrize("grace", [0, 1])
 def test_a_request_whose_key_is_rotated_away_while_its_body_arrives_is_refused(stack, grace):
     """The same for the key itself: rotated with no grace, or past its grace, while the body arrives (the check was of
-    the token's revocation only: the review).  The token's new key works."""
+    the token's revocation only).  The token's new key works."""
     t = stack.token("slow")
     body = json.dumps(chat()).encode()
     s = socket.create_connection(("127.0.0.1", stack.openai_port))

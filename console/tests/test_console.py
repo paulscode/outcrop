@@ -204,7 +204,7 @@ def test_only_a_valid_tokens_own_rate_limit_is_not_listed(console):
     """Refused only for its own rate limit, or as one of two valid tokens sent to revoke one, a token is still a token: the
     Access page leaves it out.  It keeps everything else refused: a token used from outside its port, networks or
     scopes (it may be a stolen one), one sent beside a bad key (the reason names the key), a bad key, none, and anyone
-    over the open mode's limit (the reviews)."""
+    over the open mode's limit."""
     login(console)
     refused(console, [("192.0.2.1", "curl", "tok_a", "limit", 0), ("192.0.2.2", "curl", "tok_a", "listener", 0),
                       ("192.0.2.3", "curl", "tok_a", "network", 0), ("192.0.2.4", "curl", "tok_a", "scope", 0),
@@ -219,7 +219,7 @@ def test_only_a_valid_tokens_own_rate_limit_is_not_listed(console):
 def test_the_access_list_has_a_row_per_address_and_names_a_refused_token(console):
     """One row per address, an IPv6 /64 as one, with the latest request's app, reason and token: a client that changes its
     User-Agent, or its address within its /64, at every request cannot push another off the list (rows were per address
-    and app: the reviews).  A valid token refused there is named, so the page can open it."""
+    and app).  A valid token refused there is named, so the page can open it."""
     login(console)
     tok, _ = tokens.create(console.con, tokens.load_pepper(), "phone", cidrs=["10.0.0.0/8"])
     refused(console, [("192.0.2.66", "requests", None, "unknown key lls_…", 30), ("192.0.2.66", "requests", None,
