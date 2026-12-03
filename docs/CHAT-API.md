@@ -244,7 +244,7 @@ interface Status {
     writes_tok_s: number | null // tokens written a second: the median of recent requests that wrote 50 or more
   }
   conversations: {
-    at_once: number | null // requests the engine works on at the same moment; null while it cannot be asked
+    at_once: number | null // requests the engine works on at the same moment; null: not known right now, assume 1
     kept_ready: number | null // at most this many conversations can take turns without their prompts being read again
     cache: { slots: number | null; parked: number | null; budget_mib: number | null } // the engine's own figures
     recent: { yours: number; others: number; window_s: 300 } // conversations answered lately (see Conversations)

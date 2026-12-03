@@ -170,15 +170,14 @@ def engine_kind(health: dict, met: dict | None) -> str:
 
 def at_once(met: dict | None, tel: dict | None) -> int | None:
     """How many requests the engine works on at the same moment: Strata's work.slots_effective, the adapter's
-    engine.slots, else 1; None when the engine cannot be asked (starting, switching or down): a guess then could be
-    another preset's."""
-    if met is None and tel is None:
-        return None
+    engine.slots, else 1 when /metrics answered without either.  None when it is not known: the engine cannot be asked
+    (starting, switching or down: a guess then could be another preset's), or /metrics did not answer and
+    /v1/telemetry does not say (the dense preset's adapter says it in /metrics only)."""
     for v in (((tel or {}).get("work") or {}).get("slots_effective"), ((met or {}).get("engine") or {}).get("slots")):
         n = _int(v)
         if n and n > 0:
             return n
-    return 1
+    return 1 if met is not None else None
 
 
 def cache_figures(met: dict | None) -> dict:

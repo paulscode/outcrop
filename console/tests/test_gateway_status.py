@@ -1136,6 +1136,19 @@ def test_the_queue_is_the_engines_own_count():
     assert status.queue({"work": {"active": "2", "queued": True}}, 1) == {"running": None, "waiting": None}
 
 
+def test_at_once_is_null_when_it_is_not_known():
+    """The engine's own figure when it gives one; 1 when /metrics answered without one (Strata, one at a time); otherwise
+    null, never a guess: /metrics did not answer and /v1/telemetry does not say, as with the dense preset's adapter,
+    which says it in /metrics only (the final review), or the engine cannot be asked at all."""
+    import llama_adapter as LA  # lib/, on the path with status.py's strata_presets
+    st = LA.State({"slots": 4, "model_name": "qwen3.8-27b"})
+    assert status.at_once({"engine": st.engine()}, st.telemetry()) == 4
+    assert status.at_once(None, st.telemetry()) is None                        # its /metrics did not answer
+    assert status.at_once(None, {"work": {"slots_effective": 2}}) == 2           # Strata says it in both
+    assert status.at_once({"engine": {}}, {"work": {}}) == status.at_once({}, None) == 1
+    assert status.at_once(None, None) is None
+
+
 def test_a_dense_presets_requests_beyond_its_slots_wait():
     """The llama.cpp adapter counts every request it holds as active, also those llama-server keeps waiting for its one
     slot: one runs, the others wait (the adapter's own figures, lib/llama_adapter.py)."""
