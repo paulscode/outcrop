@@ -916,9 +916,11 @@ class Gateway:
 
     def _note_conversation(self, f: Flight) -> None:
         """A generation's conversation among the recent ones (status.Recent), once the engine has started answering it, at
-        that moment: by the client's prompt_cache_key, else one per token (an address without one) and app."""
+        that moment: by the client's prompt_cache_key, else one per token and app.  A request without a token counts as
+        its address's, an IPv6 address's /64 (policy.addr_key): one device can answer from any address of its /64, and
+        each would otherwise be a caller of its own, with 32 conversations (the review)."""
         f.noted = True
-        self.recent.note(f.token_id or ("address", f.client_ip), ("key", f.conversation) if f.conversation
+        self.recent.note(f.token_id or ("address", policy.addr_key(f.client_ip)), ("key", f.conversation) if f.conversation
                          else ("app", f.app), time.time())
 
     def _progress(self, f: Flight) -> None:

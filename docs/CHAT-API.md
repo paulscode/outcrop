@@ -311,8 +311,8 @@ interface Request {
 - **Conversations.** A request's `prompt_cache_key` (in OpenAI chat and Responses bodies) names its conversation when it
   is 1 to 120 printable characters; without one, each app of a token counts as one conversation. `recent` counts those
   the engine started an answer for in the last five minutes (a request refused, or still waiting, does not count), at
-  most 32 for a token (or an address without one): a client that sends a new key with every request cannot crowd out
-  everyone else's.
+  most 32 for a token (or, without one, an address, an IPv6 address's /64 as one): a client that sends a new key with
+  every request, or from every address it has, cannot crowd out everyone else's.
 - **kept_ready is an upper bound, met with short conversations.** A long conversation takes more of the cache's budget
   (8.5 GB for 500K tokens), so fewer of them fit. The engine keeps its cache slots plus the conversation in use, but on
   a server with little RAM it keeps no parked conversations (measured with 32 GB), and it decides that from figures an

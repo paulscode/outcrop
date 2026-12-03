@@ -908,6 +908,26 @@ def test_one_token_cannot_crowd_out_the_others_recent_conversations(stack):
     assert ask(stack, flood)["conversations"]["recent"] == {"yours": 32, "others": 2, "window_s": 300}
 
 
+def test_one_ipv6_64_without_a_token_is_one_caller(tmp_path):
+    """Without a token the caller is the address, and an IPv6 address's /64 is one: a device answering from forty of its
+    own /64's addresses, a new key each time, keeps 32 conversations like anyone else (it counted forty callers: the
+    review)."""
+    s = Stack(tmp_path, proxied=True)
+    try:
+        me = s.token("me")
+        s.set("auth.mode", {"mode": "open", "until": time.time() + 600, "at": time.time()})
+        url = f"http://127.0.0.1:{s.proxied_port}"
+        for i in range(40):
+            r = httpx.post(url + "/v1/chat/completions", json=chat(prompt_cache_key=f"k{i}", max_tokens=1),
+                           headers={"X-Forwarded-For": f"2001:db8:1:2::{i + 1:x}"}, timeout=30)
+            assert r.status_code == 200, r.text
+        r = httpx.post(url + "/v1/chat/completions", json=chat(max_tokens=1), headers={"X-Forwarded-For": "192.0.2.9"})
+        assert r.status_code == 200
+        assert ask(s, me, url)["conversations"]["recent"] == {"yours": 0, "others": 33, "window_s": 300}
+    finally:
+        s.stop()
+
+
 def test_kept_ready_follows_the_memory_and_the_cache(stack):
     t = stack.token()
     stack.fake.set(cache=True)                  # its own (empty) cache, not the recording's three parked conversations
