@@ -439,7 +439,8 @@ class Live:
                 self.gateway.setdefault("hold", {}).update(ready=(t == "release"), reason=ev.get("reason"),
                                                            waiting=ev.get("waiting", 0))
             elif t == "strata":
-                self.gateway["strata"] = {k: ev.get(k) for k in ("up", "loaded", "preset")}
+                self.gateway["strata"] = {**(self.gateway.get("strata") or {}),
+                                          **{k: ev.get(k) for k in ("up", "loaded", "preset", "images")}}
             self.publish("gateway", self.gateway)
             self.publish("events", {"type": t, **ev}, keep=False)
 

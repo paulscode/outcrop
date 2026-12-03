@@ -234,6 +234,18 @@ def test_the_access_list_has_a_row_per_address_and_names_a_refused_token(console
     assert anon["192.0.2.66"]["token"] is None
 
 
+def test_the_engines_state_keeps_what_its_events_do_not_carry():
+    """The gateway's engine events carry up, loaded, preset and pictures: the model the gateway named first stays."""
+    import types
+
+    from outcrop.console import live as L
+    lv = L.Live(types.SimpleNamespace())
+    lv.gateway = {"strata": {"up": True, "loaded": True, "preset": "speed", "model": "qwen3.8-flash-next", "images": True}}
+    lv._gateway_event({"type": "strata", "up": True, "loaded": True, "preset": "dense", "images": False})
+    assert lv.gateway["strata"] == {"up": True, "loaded": True, "preset": "dense", "model": "qwen3.8-flash-next",
+                                    "images": False}
+
+
 def test_new_session_id_at_every_sign_in(console):
     login(console)
     first = console.cookies.get("outcrop")

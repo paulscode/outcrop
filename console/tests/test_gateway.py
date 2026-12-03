@@ -72,6 +72,11 @@ def test_public_routes(stack):
     assert httpx.get(stack.ollama_url + "/").status_code == 200
 
 
+def test_the_state_says_whether_the_model_reads_pictures(stack):
+    """The console's Connect page offers pictures to an app (dsh's defaultInput) only when the model reads them."""
+    assert stack.control("GET", "/state")["strata"]["images"] is True        # the fake engine's /health says so
+
+
 def test_unknown_routes_and_methods(stack):
     t = stack.token()
     assert httpx.get(stack.url + "/nope", headers=auth(t)).status_code == 404

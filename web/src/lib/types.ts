@@ -56,6 +56,8 @@ export interface GatewayState {
     loaded?: boolean
     preset?: string | null
     model?: string | null
+    /** the running model reads pictures (its /health) */
+    images?: boolean | null
   }
   hold?: {
     ready?: boolean

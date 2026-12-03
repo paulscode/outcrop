@@ -192,6 +192,7 @@ export default function Connect() {
           model: st.server.model_id,
           token: made.plaintext,
           context: smallestContext(presets?.presets.map((p) => p.context)),
+          images: st.gateway?.strata?.images === true,
         }
       : null
 

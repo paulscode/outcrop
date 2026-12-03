@@ -11,6 +11,8 @@ export interface ConnectTarget {
   token: string
   /** the smallest context of the server's presets, in tokens: what one conversation can hold whichever preset runs */
   context: number
+  /** the running model reads pictures (the gateway's /health) */
+  images: boolean
 }
 
 export interface Snippet {
@@ -76,6 +78,19 @@ export const DSH_DEEPSEEK_ROWS = [
   'plugin-manager',
 ]
 
+/** dsh 0.2.2's other rows that reach the network or let something change dsh, as Fieldbook sets them: its own web_fetch
+ * (a GET to any address), MCP servers, the plugin installer's registry probe, a second request for every session's
+ * title, and the presets that run programs the model writes or change dsh itself. */
+export const DSH_OTHER_ROWS = [
+  '- {id: web-fetch-http, disabled: true}',
+  '- {id: mcp-manager, config: {servers: {}}}',
+  '- {id: ui-plugin-manager, config: {registryProbeEnabled: false}}',
+  '- {id: session-title-llm, disabled: true}',
+  '- {id: preset-ptc, disabled: true}',
+  '- {id: preset-cordis, disabled: true}',
+  '- {id: preset-minimal, disabled: true}',
+]
+
 /** dsh 0.2.2's settings for this server: the only model provider (the token stays in dsh's credentials file, under
  * the name OUTCROP_API_KEY), the default model, and DeepSeek's services off. */
 const dshPatch = (t: ConnectTarget) => `# The model: this server, as dsh's only provider
@@ -86,7 +101,7 @@ const dshPatch = (t: ConnectTarget) => `# The model: this server, as dsh's only 
         displayName: Outcrop
         apiKeyEnv: OUTCROP_API_KEY            # the token's name in ~/.dsh/.credentials.yaml
         api: openai-completions
-        baseURL: ${openaiBase(t)}
+        baseURL: ${openaiBase(t)}${t.images ? '\n        defaultInput: [text, image]           # the model reads pictures' : ''}
         cacheRetention: long                  # sends the session's ID, so the server tells conversations apart
         timeoutMs: 7200000                    # wait up to 2 hours for an answer to begin (a long prompt, a busy server)
         streamIdleTimeoutMs: 7200000
@@ -106,7 +121,11 @@ const dshPatch = (t: ConnectTarget) => `# The model: this server, as dsh's only 
   config: {provider: outcrop, model: ${t.model}}
 
 # Nothing goes to DeepSeek
-${DSH_DEEPSEEK_ROWS.map((id) => `- {id: ${id}, disabled: true}`).join('\n')}`
+${DSH_DEEPSEEK_ROWS.map((id) => `- {id: ${id}, disabled: true}`).join('\n')}
+
+# Nothing else reaches the network or changes dsh from outside
+${DSH_OTHER_ROWS.join('\n')}
+# dsh's "standard" preset stays: a session needs a preset, and its web_fetch and plugin_manager are off with the rows above`
 
 export const APPS: ConnectApp[] = [
   {
@@ -205,17 +224,25 @@ claude`,
     listeners: ['openai'],
     fields: openaiFields,
     steps: [
-      "Put the token in dsh's credentials file (Token, below), readable only by you",
-      "Add the rows under Settings to dsh's settings for dsh web: this server as its only model, and DeepSeek's services off",
+      "Make dsh's credentials file readable only by you before the token goes in it (File, below)",
+      'Put the token in it (Token)',
+      "Add the rows under Settings to dsh's settings for dsh web: this server as its only model, DeepSeek's services off",
       'Start dsh web again',
     ],
     snippets: (t) => [
       {
+        id: 'file',
+        label: 'File',
+        lang: 'sh',
+        where: 'Once, in a terminal: it makes the file empty and readable only by you, unless it is there already',
+        code: `mkdir -p ~/.dsh && test -e ~/.dsh/.credentials.yaml || install -m 600 /dev/null ~/.dsh/.credentials.yaml
+chmod 600 ~/.dsh/.credentials.yaml`,
+      },
+      {
         id: 'credentials',
         label: 'Token',
         lang: 'yaml',
-        where:
-          "~/.dsh/.credentials.yaml: add the line under refs:, and keep what is there already (dsh keeps entries of its own in it). Then chmod 600 ~/.dsh/.credentials.yaml: dsh refuses a file other users can read.",
+        where: "~/.dsh/.credentials.yaml: add the line under refs:, and keep what is there already (dsh keeps entries of its own in it)",
         code: `version: 1
 refs:
   OUTCROP_API_KEY: ${t.token}`,
@@ -228,7 +255,7 @@ refs:
         code: dshPatch(t),
       },
     ],
-    note: 'Fieldbook (in this list) does all of this by itself, and checks it every time it starts dsh.',
+    note: "Fieldbook (in this list) sets all of this up by itself, and adds what this recipe cannot: it checks dsh's configuration every time it starts dsh, and runs the agent's commands in a sandbox that hides the token and your desktop session from them.",
     qr: (t) => `${openaiBase(t)}\n${t.token}`,
   },
   {

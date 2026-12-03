@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { APPS, appById, DSH_DEEPSEEK_ROWS, matchesApp, smallestContext, type ConnectTarget } from './apps'
+import { APPS, appById, DSH_DEEPSEEK_ROWS, DSH_OTHER_ROWS, matchesApp, smallestContext, type ConnectTarget } from './apps'
 
 const target = (o: Partial<ConnectTarget> = {}): ConnectTarget => ({
   host: '192.0.2.20',
@@ -8,6 +8,7 @@ const target = (o: Partial<ConnectTarget> = {}): ConnectTarget => ({
   model: 'qwen3.8-flash-next',
   token: 'lls_Ab12Cd34_0123456789abcdefghijABCDEFGHIJ',
   context: 131072,
+  images: false,
   ...o,
 })
 
@@ -65,8 +66,33 @@ describe('DeepSeek Harness', () => {
     for (const id of DSH_DEEPSEEK_ROWS) expect(s).toContain(`\n- {id: ${id}, disabled: true}`)
   })
 
-  it('says that Fieldbook does all of it by itself', () => {
-    expect(dsh.note).toMatch(/^Fieldbook .* by itself/)
+  it('switches off the rows Fieldbook also does that reach the network or change dsh, and keeps a preset', () => {
+    const s = code('settings')
+    for (const row of DSH_OTHER_ROWS) expect(s).toContain(`\n${row}`)
+    for (const id of ['web-fetch-http', 'session-title-llm', 'preset-ptc', 'preset-cordis', 'preset-minimal']) {
+      expect(DSH_OTHER_ROWS).toContain(`- {id: ${id}, disabled: true}`)
+    }
+    expect(DSH_OTHER_ROWS).toContain('- {id: mcp-manager, config: {servers: {}}}')
+    expect(DSH_OTHER_ROWS).toContain('- {id: ui-plugin-manager, config: {registryProbeEnabled: false}}')
+    expect(s).not.toContain('preset-standard')
+  })
+
+  it('sends pictures only to a model that reads them', () => {
+    expect(code('settings')).not.toContain('defaultInput')
+    expect(code('settings', target({ images: true }))).toContain('\n        defaultInput: [text, image] ')
+  })
+
+  it('has the credentials file made readable only by you before the token goes in', () => {
+    const s = dsh.snippets(target())
+    expect(s.map((x) => x.id)).toEqual(['file', 'credentials', 'settings'])
+    expect(s[0].code).toBe(
+      'mkdir -p ~/.dsh && test -e ~/.dsh/.credentials.yaml || install -m 600 /dev/null ~/.dsh/.credentials.yaml\nchmod 600 ~/.dsh/.credentials.yaml',
+    )
+  })
+
+  it('says what Fieldbook adds: the check at every start, and the sandbox', () => {
+    expect(dsh.note).toMatch(/^Fieldbook .* by itself, and adds what this recipe cannot: it checks dsh's configuration every time it starts dsh/)
+    expect(dsh.note).toContain('hides the token and your desktop session')
   })
 })
 

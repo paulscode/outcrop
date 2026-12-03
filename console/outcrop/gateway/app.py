@@ -345,7 +345,7 @@ class Gateway:
         if changed:
             if loaded:
                 await self._learn_preset()
-            self.hub.publish("strata", up=up, loaded=loaded, preset=self.preset)
+            self.hub.publish("strata", up=up, loaded=loaded, preset=self.preset, images=(self.health or {}).get("images"))
         if self.hold.update():
             self._publish_hold()
         self._engine_state()                    # notes when the state changed, for the status endpoint's `since`
@@ -1314,7 +1314,7 @@ class Gateway:
             "tokenless": {"enabled": self.settings.tokenless,
                           "addresses": [str(n) for n in self.settings.tokenless_nets]},
             "strata": {"up": self.hold.strata_up, "loaded": self.hold.loaded, "preset": self.preset,
-                       "model": (self.health or {}).get("model")},
+                       "model": (self.health or {}).get("model"), "images": (self.health or {}).get("images")},
             "hold": {"ready": self.hold.ready.is_set(), "reason": self.hold.reason(), "explicit": self.hold.active(),
                      "since": self.hold.since, "waiting": self.held},
             "inflight": [fl.public() for fl in self.inflight.values()],
