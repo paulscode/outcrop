@@ -175,6 +175,20 @@ class TokenlessIn(BaseModel):
     addresses: list[str] = []
 
 
+class PairOpenIn(BaseModel):
+    minutes: float = Field(10, gt=0, le=10)
+    multi: bool = False
+
+
+class PairApproveIn(BaseModel):
+    code: str = Field(max_length=16)               # the last four characters of the code on the computer's screen
+    scopes: list[str] = Field(min_length=1, max_length=2)     # always given: web needs the password again
+    network: str | None = Field(None, max_length=16)   # subnet | address
+    expires: str = Field("90d", max_length=32)
+    name: str | None = Field(None, max_length=64)
+    replace: bool = False
+
+
 class SwitchIn(BaseModel):
     when: str = "now"
     cancel_inflight: bool = False
@@ -541,6 +555,48 @@ def create_app(opts: Options) -> FastAPI:
             n = (ctx.gateway_sync("POST", "/cancel", {"token_id": t["id"], "reason": "the token was revoked"}) or {}).get(
                 "cancelled", 0)
         return {"token": token_public(t), "cancelled": n}
+
+    # --------------------------------------------------------------------------------------------------- pairing
+    # A computer asks the gateway for a token; it is approved here (gateway/pairing.py).  The gateway keeps the window
+    # and the requests and makes the token; the console only passes on who decided, and asks for the password again
+    # before granting web, as for any token.
+    def pair_call(method: str, path: str, body: dict | None = None):
+        status_, out = ctx.gateway_call(method, path, body)
+        if out is None:
+            raise HTTPException(503, "the gateway is not running: pairing needs it")
+        if status_ >= 400:
+            return JSONResponse(out, status_code=status_)
+        return out
+
+    @app.get("/api/pairing")
+    def pairing_state(s: auth.Session = Depends(session_dep)):
+        return pair_call("GET", "/pair")
+
+    @app.post("/api/pairing/open")
+    def pairing_open(body: PairOpenIn, request: Request, s: auth.Session = Depends(session_dep)):
+        return pair_call("POST", "/pair/open", {"seconds": body.minutes * 60, "multi": body.multi, "by": actor(s),
+                                                "source": ip_of(request)})
+
+    @app.post("/api/pairing/close")
+    def pairing_close(request: Request, s: auth.Session = Depends(session_dep)):
+        return pair_call("POST", "/pair/close", {"by": actor(s), "source": ip_of(request)})
+
+    @app.post("/api/pairing/{rid}/approve")
+    def pairing_approve(rid: str, body: PairApproveIn, request: Request, s: auth.Session = Depends(session_dep)):
+        if WIDE & set(body.scopes):
+            need_reauth(s)
+        return pair_call("POST", "/pair/approve", {"id": rid, "last4": body.code, "scopes": body.scopes,
+                                                   "network": body.network, "expires": body.expires, "name": body.name,
+                                                   "replace": body.replace, "by": actor(s), "source": ip_of(request)})
+
+    @app.post("/api/pairing/{rid}/reject")
+    def pairing_reject(rid: str, request: Request, s: auth.Session = Depends(session_dep)):
+        return pair_call("POST", "/pair/reject", {"id": rid, "by": actor(s), "source": ip_of(request)})
+
+    @app.get("/api/connect/https")
+    def connect_https(s: auth.Session = Depends(session_dep)):
+        """HTTPS for apps (the Connect page): the API's HTTPS port and its CA's fingerprint, from the gateway."""
+        return pair_call("GET", "/https")
 
     # ---------------------------------------------------------------------------------------------------- access
     @app.get("/api/access")

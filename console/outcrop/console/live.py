@@ -26,7 +26,7 @@ log = logging.getLogger("outcrop.console")
 UNITS = ["outcrop-gateway.service", "outcrop-console.service", "outcrop-ollama-bridge.service", "outcrop-boot.service",
          "outcrop-fetch.service", "outcrop-searxng.service"]
 TOPICS = {"metrics", "engine", "units", "gateway", "requests", "auth", "switch", "alerts", "events", "logs", "bench",
-          "chats"}
+          "chats", "pairing"}
 
 
 class Client:
@@ -403,6 +403,12 @@ class Live:
             self.gateway = {**ev, "up": True}
             self.inflight = {f["rid"]: f for f in ev.get("inflight") or []}
             self.publish("gateway", self.gateway)
+            if isinstance(ev.get("pairing"), dict):
+                self.publish("pairing", ev["pairing"])
+            return
+        if t == "pair":
+            # pairing's window and waiting requests (gateway/pairing.py): never a secret, a whole code or a token
+            self.publish("pairing", {k: v for k, v in ev.items() if k not in ("type", "seq", "at")})
             return
         if t and t.startswith("request."):
             rid = ev.get("rid")

@@ -102,6 +102,18 @@ class Ctx:
         except (httpx.HTTPError, ValueError):
             return None
 
+    def gateway_call(self, method: str, path: str, body: dict | None = None, timeout: float = 10.0) -> tuple[int, dict | None]:
+        """gateway_sync with the answer's status: (status, JSON), or (503, None) when the gateway does not answer."""
+        if not self.gateway_sock.exists():
+            return 503, None
+        try:
+            tr = httpx.HTTPTransport(uds=str(self.gateway_sock))
+            with httpx.Client(transport=tr, base_url="http://gateway", timeout=timeout) as c:
+                r = c.request(method, path, json=body)
+                return r.status_code, r.json()
+        except (httpx.HTTPError, ValueError):
+            return 503, None
+
     def gateway_sync(self, method: str, path: str, body: dict | None = None, timeout: float = 5.0):
         if not self.gateway_sock.exists():
             return None
