@@ -448,7 +448,8 @@ a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
   `networks` is where the token works from: the LAN subnet the request came from, or only its address (`/32`, or the
   exact IPv6 address, `/128`: a computer whose IPv6 address changes, by privacy addresses for one, must pair again).
   `listeners: ["openai"]`: the API port and its HTTPS twin, not the Ollama port. `expires_at` is the expiry chosen in
-  the console counted from this collection (an hour at least), or null for a token that does not expire. `replaced` names the token this one replaced (revoked now), if the console chose that. `https` is null
+  the console: a duration (90 days) counted from this collection, a date as it is; an hour away at least, or null for a
+  token that does not expire. `replaced` names the token this one replaced (revoked now), if the console chose that. `https` is null
   when the server's API has no HTTPS port; its `ca` and `ca_sha256` are null when the server cannot give the CA
   (StartOS without its root: trust StartOS's root CA instead). See [HTTPS for apps](#https-for-apps) for how to use it.
 - **410** `{"status": "rejected", "error": {…, "code": "pairing_rejected"}}` or `{"status": "expired", …

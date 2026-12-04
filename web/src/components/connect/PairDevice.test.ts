@@ -46,7 +46,7 @@ describe('Pair a device', () => {
         { id: 'pr_1', name: 'my-laptop', ip: '192.0.2.73', app: 'Fieldbook', wants: ['inference', 'web'], code: 'WXYZ', created_at: now, state: 'waiting', subnet: null, approved: null },
         {
           id: 'pr_2', name: 'desk', ip: '192.0.2.74', app: 'unknown', wants: ['inference'], code: 'ABCD', created_at: now, state: 'approved', subnet: null,
-          approved: { name: 'desk', scopes: ['inference'], networks: ['192.0.2.74/32'], expires_s: null, replace: false, by: 'dev', collect_by: now + 100 },
+          approved: { name: 'desk', scopes: ['inference'], networks: ['192.0.2.74/32'], expires_s: null, expires_on: null, replace: false, by: 'dev', collect_by: now + 100 },
         },
       ],
     }
