@@ -152,3 +152,50 @@ def test_net_reads_the_https_settings():
     n = config.net({"gateway": {"https_public_port": 49443, "https_ca": "/data/state/startos-root-ca.crt"}})
     assert n.https_public_port == 49443 and n.https_ca == "/data/state/startos-root-ca.crt"
     assert config.net({}).https_public_port == 0 and config.net({}).https_ca == ""
+
+
+@pytest.mark.parametrize("files,port,live", [
+    (("server-chain.pem", "server.key"), 8443, True),
+    (("server-chain.pem",), 8443, False),
+    (("server.key",), 8443, False),
+    ((), 8443, False),
+    (("server-chain.pem", "server.key"), 0, False),
+])
+def test_https_runs_only_with_a_port_and_the_certificate_and_key(tmp_path, monkeypatch, files, port, live):
+    """As gateway/__main__.py starts the TLS port: https_port set, and both files in tls/."""
+    import asyncio
+
+    from outcrop.gateway.app import Gateway
+    tdir = tmp_path / "tls"
+    tdir.mkdir()
+    for f in files:
+        (tdir / f).write_text("x")
+    monkeypatch.setattr(config, "TLS_DIR", tdir)
+    gw = Gateway(config.Net(https_port=port), db_path=tmp_path / "g.db", pepper=b"p" * 32, upstream_key="k")
+    try:
+        assert gw.https_live is live
+    finally:
+        asyncio.run(gw.client.aclose())
+
+
+def test_startos_gives_the_port_of_the_name_the_computer_paired_under(startos, tmp_path):
+    p, cert = make_ca(tmp_path, "startos-root-ca.crt")
+    startos.gw.net.https_ca = str(p)
+    startos.gw.net.https_ports = {"localhost": 49443, "127.0.0.1": 50443}
+    for host, port in (("127.0.0.1", 50443), ("localhost", 49443)):
+        startos.control("POST", "/pair/open", {"by": "dev"})
+        d = httpx.post(startos.url + "/v1/outcrop/pair", json={"name": f"n{port}"}, headers={"Host": host}).json()
+        startos.control("POST", "/pair/approve", {"id": d["id"], "last4": d["code"][5:], "by": "dev"})
+        got = httpx.post(startos.url + "/v1/outcrop/pair/collect", json={"id": d["id"], "secret": d["secret"]},
+                         headers={"Host": host}).json()
+        assert got["https"]["port"] == port and got["https"]["url"].endswith(f":{port}")
+        assert got["https"]["ca_sha256"] == tls.fingerprint(cert)
+    # a name without its own entry: the port /health lists
+    startos.gw.net.https_ports = {}
+    assert startos.gw._https_for("other.local")["port"] == 49443
+    assert httpx.get(startos.url + "/health").json()["https"]["port"] == 49443
+
+
+def test_net_reads_the_ports_by_name():
+    n = config.net({"gateway": {"https_ports": {"Your-Server.local": 49443, "192.0.2.5": "50443", "bad": "x", "z": 0}}})
+    assert n.https_ports == {"your-server.local": 49443, "192.0.2.5": 50443}

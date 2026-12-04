@@ -25,7 +25,9 @@ WAITING_MAX = 5                 # requests waiting at once in a window
 WAITING_PER_ADDR = 3            # ... from one address (an IPv6 /64)
 ASK_PER_MIN = 6                 # asks a minute from one address (an IPv6 /64); then 429
 COLLECT_EVERY_S = 1.0           # one collection a second for one request
-COLLECT_PER_MIN = 120           # collections a minute from one address, whatever the request (a computer asks every 2 s)
+COLLECT_FAILS_PER_MIN = 120     # failed collections (an unknown id, a wrong secret) a minute from one address or /64; a
+                                # right one is never refused by it, so a neighbour on the same /64 cannot lock a computer out
+EXPIRY_MIN_S = 3600.0           # an approved token's expiry, counted from its collection, is an hour at least
 UNCOLLECTED_S = 120.0           # an approved token nobody collects is revoked after two minutes
 GONE_KEEP_S = 120.0             # a rejected or expired request answers its computer once, for two minutes at most
 POLL_S = 2                      # how often a computer is told to ask
@@ -60,7 +62,8 @@ class Approval:
     name: str                       # the name the token gets when collected
     scopes: list[str]
     cidrs: list[str]
-    expires_at: float | None        # the expiry chosen, set when collected
+    expires_s: float | None         # the expiry chosen, counted from the collection; None: it does not expire
+    exact: bool                     # "only this address": collected from that very address, not its IPv6 /64
     replace_id: str | None          # the token revoked when this one is collected
     by: str
     at: float
@@ -91,7 +94,7 @@ class Request:
         return {"id": self.id, "name": self.name, "ip": self.ip, "app": self.app, "wants": list(self.wants),
                 "code": self.code[:4], "created_at": self.created_at, "state": self.state, "subnet": self.subnet,
                 "approved": None if a is None else {"name": a.name, "scopes": a.scopes, "networks": a.cidrs,
-                                                    "expires_at": a.expires_at, "replace": a.replace_id is not None,
+                                                    "expires_s": a.expires_s, "replace": a.replace_id is not None,
                                                     "by": a.by, "collect_by": a.collect_by}}
 
 
@@ -226,26 +229,35 @@ class Pairing:
     # ---------------------------------------------------------------------------------------------------- collecting
     def collect(self, now: float, ip: str, body: dict) -> Request:
         """A computer collects: its request when the id, the secret and the address are right; PairError otherwise.  A
-        wrong secret, an unknown id, another address and a request already collected all get the same 404."""
+        wrong secret, an unknown id, another address and a request already collected all get the same 404.  Only such
+        failures count against the address's budget (COLLECT_FAILS_PER_MIN): a right collection is never refused by it,
+        so another device on the same IPv6 /64 guessing away cannot keep a computer from its token."""
         if not self.answers(now):
-            raise PairError(403, "pairing_closed", "pairing is not open on this server")
+            raise PairError(403, "pairing_closed", "nothing is waiting to be collected on this server (the window "
+                            "closed, the request ended or the server restarted): start pairing again")
         key = policy.addr_key(ip)
-        wait = self._hit(self.collects, key, now, COLLECT_PER_MIN)
-        if wait is not None:
-            raise PairError(429, "rate_limit_exceeded", f"at most {COLLECT_PER_MIN} collections a minute from one "
-                            "address", wait)
         rid, secret = body.get("id"), body.get("secret")
-        nothing = PairError(404, "not_found", "no such pairing request")
+
+        def nothing() -> PairError:
+            wait = self._hit(self.collects, key, now, COLLECT_FAILS_PER_MIN)
+            if wait is not None:
+                return PairError(429, "rate_limit_exceeded", f"at most {COLLECT_FAILS_PER_MIN} failed collections a "
+                                 "minute from one address", wait)
+            return PairError(404, "not_found", "no such pairing request (a wrong id or secret, another address, or one "
+                             "already collected): start pairing again if it was yours")
         if not isinstance(rid, str) or not isinstance(secret, str) or len(secret) > 128:
-            raise nothing
+            raise nothing()
         r = self.requests.get(rid)
         if r is None or r.key != key:
-            raise nothing
+            raise nothing()
         if now - r.last_collect < COLLECT_EVERY_S:
             raise PairError(429, "rate_limit_exceeded", "collect once a second at most", COLLECT_EVERY_S - (now - r.last_collect))
         r.last_collect = now
         if not hmac.compare_digest(r.secret_hmac, self._hmac(secret)):
-            raise nothing
+            raise nothing()
+        if r.approval is not None and r.approval.exact and ip != r.ip:
+            # approved for its address alone: collected from that address, as the token will be used from it
+            raise nothing()
         return r
 
     def forget(self, r: Request) -> None:
@@ -271,7 +283,8 @@ class Pairing:
     # ---------------------------------------------------------------------------------------------------------- time
     def tick(self, now: float) -> tuple[Window | None, list[Request], list[Request]]:
         """What has run out: the window (returned when it closed now), the waiting requests it took with it, and the
-        approved tokens nobody collected in time (forgotten here; the gateway revokes them)."""
+        approved tokens nobody collected in time (the gateway revokes them; each stays, expired and without its token,
+        for GONE_KEEP_S, so its computer is told once with a 410)."""
         closed, dropped = None, []
         if self.window is not None and now >= self.window.until:
             closed = self.window
@@ -280,7 +293,7 @@ class Pairing:
         for r in list(self.requests.values()):
             if r.state == "approved" and r.approval and now >= r.approval.collect_by:
                 uncollected.append(r)
-                self.forget(r)
+                r.state, r.gone_at, r.approval.plaintext = "expired", now, ""
             elif r.state in ("rejected", "expired") and r.gone_at is not None and now - r.gone_at >= GONE_KEEP_S:
                 self.forget(r)
         return closed, dropped, uncollected

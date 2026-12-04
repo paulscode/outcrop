@@ -119,6 +119,9 @@ class Net:
     # StartOS, StartOS's root CA (written by docker/prepare.sh); empty: the console's private CA (tls/ca.crt) when the
     # gateway's own HTTPS port runs.
     https_ca: str = ""
+    # Behind StartOS: the HTTPS port for each name StartOS publishes the API's HTTPS interface under (its .local name,
+    # its LAN addresses ...), when they differ; a paired computer is given the one for the name it paired under.
+    https_ports: dict = field(default_factory=dict)
 
     @property
     def strata_url(self) -> str:
@@ -157,10 +160,15 @@ def net(cfg: dict | None = None) -> Net:
         console_proxied_port=int(c.get("proxied_port", 0) or 0),
         https_public_port=int(g.get("https_public_port", 0) or 0),
         https_ca=str(g.get("https_ca", "") or ""),
+        https_ports={str(k).lower(): int(v) for k, v in (g.get("https_ports") or {}).items()
+                     if str(v).isdigit() and 0 < int(v) < 65536},
     )
 
 
-VIRTUAL_IF = ("docker", "br-", "veth", "virbr", "lxc", "cni", "flannel", "tailscale", "zt", "wg")
+# interfaces that are not the LAN: containers' bridges, and tunnels and VPNs (whose "subnet" would be everyone on them)
+VIRTUAL_IF = ("docker", "br-", "veth", "virbr", "lxc", "cni", "flannel", "tailscale", "zt", "wg", "tun", "tap", "ppp",
+              "nebula", "ipsec", "gre", "vti", "sit", "ip6tnl", "ip6gre", "l2tp", "vpn", "ham", "utun", "nordlynx",
+              "mullvad", "proton")
 
 
 def lan_addresses() -> list[str]:

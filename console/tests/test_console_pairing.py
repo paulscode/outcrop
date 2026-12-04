@@ -153,3 +153,11 @@ def test_the_live_topic_carries_the_list(c):
             break
         time.sleep(0.05)
     assert seen and seen[0]["name"] == "live-one" and "secret" not in str(snap)
+
+
+def test_an_expiry_under_an_hour_is_refused(c):
+    c.post("/api/pairing/open", json={}, headers=H)
+    d = ask(c.stack, "brief")
+    r = c.post(f"/api/pairing/{d['id']}/approve", json={"code": d["code"][5:], "scopes": ["inference"], "expires": "30m"},
+               headers=H)
+    assert r.status_code == 400 and r.json()["field"] == "expires"

@@ -1398,8 +1398,11 @@ class Gateway:
         if info is None:
             return None
         ca = self._ca()
+        # behind StartOS each name can have its own HTTPS port (net.https_ports, from the package's interface): the one
+        # for the name the computer paired under, else the one /health lists
+        port = self.net.https_ports.get(host.lower(), info["port"])
         h = f"[{host}]" if ":" in host else host
-        return {"url": f"https://{h}:{info['port']}", "port": info["port"], "ca": CA_PATH if ca else None,
+        return {"url": f"https://{h}:{port}", "port": port, "ca": CA_PATH if ca else None,
                 "ca_sha256": ca.sha256 if ca else None}
 
     # ------------------------------------------------------------------------------------------------------- pairing
@@ -1531,10 +1534,16 @@ class Gateway:
             return await refuse(403, "host_refused", "this server does not answer to that host name (add it to the "
                                 "gateway's hosts if it is yours)")
         ask = route.kind == "pair-ask"
-        if not (self.pairing.is_open(now) if ask else self.pairing.answers(now)):
+        if ask and not self.pairing.is_open(now):
             return await refuse(403, "pairing_closed", "pairing is not open on this server: in the Outcrop console "
                                 "choose Connect, then Pair a device (or run outcrop pair open on the server)")
+        if not ask and not self.pairing.answers(now):
+            # a computer collecting: nothing waits for it any more (the window closed, its request ended, the gateway
+            # restarted); opening pairing again would not bring its request back
+            return await refuse(403, "pairing_closed", "nothing is waiting to be collected on this server (the window "
+                                "closed, the request ended or the server restarted): start pairing again")
         body = await self._pair_body(receive, h)
+        now = time.time()               # the body may have taken a while: the window and the limits are judged now
         if isinstance(body, tuple):
             return await refuse(*body)
         try:
@@ -1580,14 +1589,18 @@ class Gateway:
             if r.state in ("rejected", "expired"):
                 self.pairing.forget(r)
                 msg = ("the request was rejected in the console" if r.state == "rejected"
-                       else "pairing closed before the request was approved")
+                       else "the request ended before its token was collected (the window closed first, or the "
+                       "approved token was not collected in time): start pairing again")
                 return 410, {"status": r.state, "error": {"message": msg, "type": "invalid_request_error",
                                                           "code": f"pairing_{r.state}"}}
             a = r.approval
 
+            # the expiry chosen counts from now, the collection, not from the approval
+            expires_at = now + a.expires_s if a.expires_s is not None else None
+
             def finish():
                 con = self.store.open()
-                tok, old = tokens.finish_pairing(con, a.token_id, name=a.name, expires_at=a.expires_at,
+                tok, old = tokens.finish_pairing(con, a.token_id, name=a.name, expires_at=expires_at,
                                                  replace_id=a.replace_id, by="pairing", source=ip)
                 db.add_event(con, "pair.collect", f"pairing: {tok['name']!r} collected its token from {ip}"
                              + (f"; token {old['name']!r} it replaces revoked" if old else ""), actor="gateway",
@@ -1695,13 +1708,25 @@ class Gateway:
             name = tokens.check_name(str(req.get("name") or r.name))
         except tokens.TokenError as e:
             return 400, {"error": str(e)}
+        expires_s = None if expires_at is None else expires_at - now
+        if expires_s is not None and expires_s < pairing.EXPIRY_MIN_S:
+            return 400, {"error": "a paired token expires an hour after it is collected at the soonest",
+                         "field": "expires"}
         replace = bool(req.get("replace"))
+        held = "a computer approved a moment ago is about to take the name {!r}: wait until it has collected its token " \
+               "(two minutes at most), or choose another name"
+        # another approval waiting to be collected takes this name (with replace, its token still has a stand-in name):
+        # two approvals never both replace one token, the second is refused until the first is collected or ends
+        if any(x.state == "approved" and x.approval and x.approval.name == name for x in self.pairing.requests.values()):
+            return 400, {"error": held.format(name), "field": "name"}
 
         def make():
             con = self.store.open()
             old = con.execute("SELECT id, kind FROM tokens WHERE name=? AND revoked_at IS NULL", (name,)).fetchone()
             if old is not None and not replace:
                 raise tokens.TokenError(f"a token named {name!r} already exists: replace it, or choose another name")
+            if old is not None and old["kind"] == "pairing":
+                raise tokens.TokenError(held.format(name))
             if old is not None and old["kind"] != "user":
                 raise tokens.TokenError(f"token {name!r} is one of the server's own; choose another name")
             if replace and old is None:
@@ -1714,7 +1739,7 @@ class Gateway:
             db.add_event(con, "pair.approve", f"pairing: {name!r} from {r.ip} approved ({', '.join(scopes)}; "
                          f"{cidrs[0]}" + (f"; replaces token {name!r} once collected" if old is not None else "") + ")",
                          actor=by, source=source, details={"request": r.id, "token_id": tok["id"], "scopes": scopes,
-                                                           "cidrs": cidrs, "expires_at": expires_at, "ip": r.ip,
+                                                           "cidrs": cidrs, "expires_s": expires_s, "ip": r.ip,
                                                            "replace": old["id"] if old is not None else None})
             return tok, plain, (old["id"] if old is not None else None)
         try:
@@ -1725,8 +1750,8 @@ class Gateway:
             log.exception("approving a pairing failed")
             return 503, {"error": "the server cannot write its database right now; try again shortly"}
         r.state = "approved"
-        r.approval = pairing.Approval(tok["id"], plain, name, scopes, cidrs, expires_at, replace_id, by, now,
-                                      now + pairing.UNCOLLECTED_S)
+        r.approval = pairing.Approval(tok["id"], plain, name, scopes, cidrs, expires_s, network == "address", replace_id,
+                                      by, now, now + pairing.UNCOLLECTED_S)
         await self.reload()
         w = self.pairing.window
         if w is not None and not w.multi:

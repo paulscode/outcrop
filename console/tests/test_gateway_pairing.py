@@ -328,9 +328,18 @@ def test_six_asks_a_minute_from_one_address(pstack):
     r = ask(u, "n6", **h)
     assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limit_exceeded"
     assert 1 <= int(r.headers["retry-after"]) <= 60
-    # an invalid ask counts too, and another address has its own minute
+    # another address has its own minute
     u2, h2 = via(pstack, "192.0.2.51")
     assert ask(u2, "ok", **h2).status_code == 201
+
+
+def test_an_invalid_ask_counts_too(pstack):
+    open_(pstack, multi=True)
+    u, h = via(pstack, "192.0.2.60")
+    for _ in range(6):
+        assert ask(u, "-bad name", **h).status_code == 400
+    r = ask(u, "good", **h)
+    assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limit_exceeded"
 
 
 def test_collecting_once_a_second_from_its_own_address_with_its_secret(pstack):
@@ -359,11 +368,11 @@ def test_collecting_once_a_second_from_its_own_address_with_its_secret(pstack):
     assert collect(u7, d6["id"], d6["secret"], **h7).status_code == 202
 
 
-def test_collections_a_minute_from_one_address_are_limited():
+def test_failed_collections_a_minute_from_one_address_are_limited():
     p = Pairing(b"k" * 32)
     p.open(0.0, 600, "dev", False)
     with pytest.raises(PairError) as e:
-        for i in range(pairing.COLLECT_PER_MIN + 1):
+        for i in range(pairing.COLLECT_FAILS_PER_MIN + 1):
             try:
                 p.collect(1.0 + i * 0.01, "192.0.2.1", {"id": "x", "secret": "y"})
             except PairError as err:
@@ -373,6 +382,38 @@ def test_collections_a_minute_from_one_address_are_limited():
     with pytest.raises(PairError) as e2:
         p.collect(2.0, "192.0.2.2", {"id": "x", "secret": "y"})
     assert e2.value.status == 404
+    # a right collection is never refused by the budget of failures
+    r, secret = p.ask(3.0, "192.0.2.1", {"name": "mine"}, subnet=None, app="x", host="h")
+    assert p.collect(3.1, "192.0.2.1", {"id": r.id, "secret": secret}) is r
+
+
+def test_a_neighbour_on_the_same_64_cannot_lock_a_computer_out(pstack):
+    open_(pstack)
+    u, h = via(pstack, "2001:db8:1:2::10")
+    d = ask(u, "victim", **h).json()
+    approve(pstack, d["id"], last4(d))
+    ua, ha = via(pstack, "2001:db8:1:2::666")
+    codes = [collect(ua, "pr_junk", "x", **ha).status_code for _ in range(pairing.COLLECT_FAILS_PER_MIN + 5)]
+    assert codes.count(404) == pairing.COLLECT_FAILS_PER_MIN and set(codes[-5:]) == {429}
+    r = collect(u, d["id"], d["secret"], **h)
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+
+
+def test_only_this_address_is_collected_from_that_very_address(pstack):
+    open_(pstack, multi=True)
+    u, h = via(pstack, "2001:db8:1:2::10")
+    d = ask(u, "v6", **h).json()
+    got = approve(pstack, d["id"], last4(d), network="address")["request"]["approved"]
+    assert got["networks"] == ["2001:db8:1:2::10/128"]
+    # the same /64, another address: as the token would not work from there, it is not collected from there
+    uo, ho = via(pstack, "2001:db8:1:2::99")
+    assert collect(uo, d["id"], d["secret"], **ho).status_code == 404
+    time.sleep(1.05)
+    c = collect(u, d["id"], d["secret"], **h).json()
+    assert c["networks"] == ["2001:db8:1:2::10/128"]
+    # waiting (not yet approved), the /64 is one address, as for every limit
+    d2 = ask(u, "v6b", **h).json()
+    assert collect(uo, d2["id"], d2["secret"], **ho).status_code == 202
 
 
 # --------------------------------------------------------------------------------------------------- time running out
@@ -398,6 +439,12 @@ def test_a_token_nobody_collects_is_revoked(stack, monkeypatch):
     assert wait_for(lambda: tokens.get(stack.con, tid)["revoked_at"] is not None)
     assert tokens.get(stack.con, tid)["revoke_reason"] == "not collected"
     assert wait_for(lambda: events(stack, "pair.uncollected"))
+    # its computer is told once that it ended, then it is forgotten
+    r = collect(stack.url, d["id"], d["secret"])
+    assert r.status_code == 410 and r.json()["status"] == "expired" and "lls_" not in r.text
+    assert "start pairing again" in r.json()["error"]["message"]
+    assert stack.gw.pairing.requests == {}
+    time.sleep(1.05)
     assert collect(stack.url, d["id"], d["secret"]).status_code in (403, 404)
 
 
@@ -412,9 +459,31 @@ def test_a_restart_while_a_token_waits_revokes_it(stack):
     t = tokens.get(stack.con, tid)
     assert t["revoked_at"] and t["revoke_reason"] == "not collected: the gateway restarted"
     assert events(stack, "pair.uncollected")
-    # the computer's request is gone and the window closed with the restart
-    assert collect(stack.url, d["id"], d["secret"]).status_code == 403
+    # the computer's request is gone and the window closed with the restart: a 403 that says to start over
+    r = collect(stack.url, d["id"], d["secret"])
+    assert r.status_code == 403 and "start pairing again" in r.json()["error"]["message"]
+    assert "Pair a device" not in r.json()["error"]["message"]
     assert httpx.get(stack.url + "/health").json()["pairing"] == "closed"
+
+
+def test_a_restart_of_the_real_gateway_revokes_what_nobody_holds(tmp_path):
+    s1 = Stack(tmp_path)
+    try:
+        open_(s1)
+        d = ask(s1.url, "restarted").json()
+        approve(s1, d["id"], last4(d))
+        tid = s1.con.execute("SELECT id FROM tokens WHERE name='restarted'").fetchone()["id"]
+        assert tokens.get(s1.con, tid)["revoked_at"] is None
+    finally:
+        s1.stop()
+    s2 = Stack(tmp_path)                    # the same database: Gateway.start revokes it
+    try:
+        t = tokens.get(s2.con, tid)
+        assert t["revoked_at"] and t["revoke_reason"] == "not collected: the gateway restarted"
+        assert [e["kind"] for e in db.events(s2.con, 5, ["pair.uncollected"])] == ["pair.uncollected"]
+        assert collect(s2.url, d["id"], d["secret"]).status_code == 403
+    finally:
+        s2.stop()
 
 
 def test_a_restart_while_a_request_waits_forgets_it(stack):
@@ -605,3 +674,121 @@ def test_the_subnet_is_offered_only_for_a_real_lan_address(ip, kw, want):
 
 def test_addresses_count_by_their_64():
     assert policy.addr_key("2001:db8::1") == policy.addr_key("2001:db8::ffff") == "2001:db8::/64"
+
+
+# ------------------------------------------------------------------------------------------------ after the reviews
+
+def test_the_expiry_counts_from_the_collection_and_is_an_hour_at_least(stack, monkeypatch):
+    open_(stack, multi=True)
+    d = ask(stack.url, "short").json()
+    for too_soon in ("0m", "30m", "59m"):
+        r = approve(stack, d["id"], last4(d), expires=too_soon)
+        assert r["field"] == "expires" and "an hour" in r["error"]
+    assert approve(stack, d["id"], last4(d), expires="1h")["request"]["approved"]["expires_s"] == pytest.approx(3600, abs=2)
+    # collected 90 s after the approval: the hour starts then
+    real = time.time
+    time.sleep(1.05)
+    late = real() + 90
+    monkeypatch.setattr(time, "time", lambda: late)
+    try:
+        got = collect(stack.url, d["id"], d["secret"]).json()
+    finally:
+        monkeypatch.setattr(time, "time", real)
+    assert got["expires_at"] == pytest.approx(late + 3600, abs=3)
+
+
+def test_a_name_held_by_an_approval_in_flight_has_its_own_message(stack):
+    open_(stack, multi=True)
+    a = ask(stack.url, "same").json()
+    b = ask(stack.url, "same").json()
+    assert approve(stack, a["id"], last4(a))["ok"]
+    for kw in ({}, {"replace": True}):
+        r = approve(stack, b["id"], last4(b), **kw)
+        assert r["field"] == "name" and "about to take the name 'same'" in r["error"]
+
+
+def test_two_approvals_cannot_replace_one_token(stack):
+    stack.token("dup")
+    open_(stack, multi=True)
+    a = ask(stack.url, "dup").json()
+    b = ask(stack.url, "dup").json()
+    assert approve(stack, a["id"], last4(a), replace=True)["ok"]
+    r = approve(stack, b["id"], last4(b), replace=True)
+    assert "about to take the name 'dup'" in r["error"]
+    time.sleep(1.05)
+    got = collect(stack.url, a["id"], a["secret"]).json()
+    assert got["name"] == "dup" and got["replaced"] == "dup"
+    # once collected, the next one may replace it in turn
+    assert approve(stack, b["id"], last4(b), replace=True)["ok"]
+
+
+def test_the_gateway_tells_lan_subnet_how_the_request_came(pstack, monkeypatch):
+    seen = []
+    real = pairing.lan_subnet
+
+    def spy(ip, nets, **kw):
+        seen.append((ip, kw))
+        return real(ip, nets, **kw)
+    monkeypatch.setattr(pairing, "lan_subnet", spy)
+    pstack.gw._lan_nets = [ipaddress.ip_network("10.20.30.0/24")]
+    open_(pstack, multi=True)
+    ask(pstack.url, "direct")
+    u, h = via(pstack, "10.20.30.5")
+    d = ask(u, "proxied", **h).json()
+    assert seen[0] == ("127.0.0.1", {"proxied": False, "trusted": pstack.gw.trusted_proxies, "startos": False})
+    assert seen[1] == ("10.20.30.5", {"proxied": True, "trusted": pstack.gw.trusted_proxies, "startos": False})
+    assert pstack.gw.trusted_proxies == frozenset({"127.0.0.1"})
+    # through the proxy port, a LAN address is offered no subnet
+    assert pstack.gw.pairing.requests[d["id"]].subnet is None
+    pstack.gw.startos = True
+    ask(pstack.url, "on-startos")
+    assert seen[2][1]["startos"] is True
+
+
+def raw_post(port, head: bytes, body: bytes) -> bytes:
+    import socket
+    c = socket.create_connection(("127.0.0.1", port), timeout=5)
+    c.sendall(head + b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    out = b""
+    while True:
+        chunk = c.recv(65536)
+        if not chunk:
+            break
+        out += chunk
+    c.close()
+    return out
+
+
+def test_a_request_without_a_host_is_refused(stack):
+    open_(stack)
+    body = b'{"name": "no-host"}'
+    out = raw_post(stack.openai_port, b"POST /v1/outcrop/pair HTTP/1.0\r\nContent-Type: application/json\r\n", body)
+    assert out.startswith(b"HTTP/1.1 403") and b"host_refused" in out
+    ok = raw_post(stack.openai_port, b"POST /v1/outcrop/pair HTTP/1.0\r\nHost: localhost\r\n", body)
+    assert ok.startswith(b"HTTP/1.1 201")
+
+
+def test_the_window_is_judged_once_the_body_is_in(stack):
+    open_(stack, seconds=1)
+
+    def slow():
+        yield b'{"name": '
+        time.sleep(1.6)
+        yield b'"late"}'
+    r = httpx.post(stack.url + PAIR, content=slow(), timeout=10)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "pairing_closed"
+    assert stack.gw.pairing.requests == {}
+
+
+def test_tunnels_and_vpns_are_no_lan(monkeypatch):
+    from outcrop.common import config
+
+    class R:
+        returncode = 0
+        stdout = "\n".join(f"2: {i}    inet {a} scope global {i}" for i, a in [
+            ("enp3s0", "10.20.30.4/24"), ("tun0", "10.8.0.2/24"), ("tap0", "10.9.0.2/24"), ("ppp0", "10.10.0.2/32"),
+            ("wg0", "10.11.0.2/24"), ("nebula1", "10.12.0.2/16"), ("tailscale0", "100.64.0.2/32"),
+            ("zt0", "10.13.0.2/24"), ("docker0", "172.17.0.1/16")])
+    monkeypatch.setattr(config.subprocess, "run", lambda *a, **kw: R())
+    assert config.lan_networks() == [ipaddress.ip_network("10.20.30.0/24")]
+    assert config.lan_addresses() == ["10.20.30.4"]

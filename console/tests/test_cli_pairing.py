@@ -60,3 +60,11 @@ def test_without_the_gateway(run, monkeypatch, tmp_path):
     monkeypatch.setattr(cli.LC, "GATEWAY_SOCK", tmp_path / "none.sock")
     code, out = run("list")
     assert code == 1 and "gateway is not running" in out
+
+
+def test_an_expiry_under_an_hour_is_refused(run, stack):
+    run("open")
+    d = ask(stack, "brief")
+    code, out = run("approve", d["code"], "--expires", "30m")
+    assert code == 1 and "an hour" in out
+    assert run("approve", d["code"], "--expires", "1h")[0] == 0
