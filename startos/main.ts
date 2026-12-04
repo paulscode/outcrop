@@ -20,6 +20,22 @@ export const main = sdk.setupMain(async ({ effects }) => {
     ),
   ]
 
+  // HTTPS for apps: the port StartOS assigned to the API's HTTPS interface (it can change; main runs again when it
+  // does), and StartOS's root CA, which signs what apps see there.  The gateway serves that root at
+  // /v1/outcrop/ca.crt and lists the port in /health; without them it says to trust StartOS's root CA instead.
+  const tlsHost = await sdk.host.getOwn(effects, 'api-tls').const()
+  const tlsIface = Object.values(tlsHost?.bindings ?? {})
+    .flatMap((b) => Object.values(b.interfaces))
+    .find((i) => i.id === 'openai-tls')
+  const tlsInfo =
+    tlsIface?.addressInfo.nonLocal
+      .format('hostname-info')
+      .filter((h) => h.ssl && !h.public) ?? []
+  const tlsPick =
+    tlsInfo.find((h) => h.hostname.endsWith('.local')) ?? tlsInfo[0]
+  const httpsPort = tlsPick ? String(tlsPick.port ?? 443) : ''
+  const rootCa = await sdk.getRootCa(effects).catch(() => '')
+
   const sub = sdk.SubContainer.of(
     effects,
     { imageId: 'main' },
@@ -54,7 +70,11 @@ export const main = sdk.setupMain(async ({ effects }) => {
       exec: {
         command: ['/opt/outcrop/docker/prepare.sh'],
         user: 'root',
-        env: { OUTCROP_HOSTS: hosts.join(',') },
+        env: {
+          OUTCROP_HOSTS: hosts.join(','),
+          OUTCROP_HTTPS_PORT: httpsPort,
+          OUTCROP_ROOT_CA: rootCa,
+        },
       },
       requires: [],
     })

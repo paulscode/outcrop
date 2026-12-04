@@ -3,6 +3,8 @@
 # presets.json from this machine's profile (the first time), the console's state, and the StartOS settings: the gateway
 # and the console behind StartOS's proxy, and the names this server answers to.
 #   OUTCROP_HOSTS  the server's addresses from StartOS (comma-separated: its .local name, LAN addresses, onion ...)
+#   OUTCROP_HTTPS_PORT  the port StartOS assigned to the API's HTTPS interface (empty: unknown)
+#   OUTCROP_ROOT_CA     StartOS's root CA, PEM (empty: StartOS did not give it)
 set -euo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 : "${OUTCROP_HOME:?}"
@@ -53,13 +55,26 @@ if [ -s "$OUTCROP_HOME/presets.json" ]; then
   # behind StartOS: the API's raw ports 8080 and 11434 (LAN clients' real addresses), 8443 and the console's 8800 for
   # StartOS's proxy, which is the container's default gateway and the only address whose X-Forwarded-For counts
   proxy=$(ip -4 route show default | awk '{print $3; exit}')
-  as python3 - "$OUTCROP_HOME/presets.json" "$proxy" "${OUTCROP_HOSTS:-}" <<'PY'
+  # HTTPS for apps (startos/main.ts): StartOS's root CA, which signs the API's HTTPS interface, for the gateway to
+  # serve at /v1/outcrop/ca.crt; and the port StartOS assigned to that interface, for /health.  No root: no file, and
+  # the gateway says to trust StartOS's root CA instead
+  root_ca="$OUTCROP_HOME/state/startos-root-ca.crt"
+  if printf '%s' "${OUTCROP_ROOT_CA:-}" | grep -q -- '-----BEGIN CERTIFICATE-----'; then
+    printf '%s\n' "$OUTCROP_ROOT_CA" > "$root_ca.tmp" && chmod 644 "$root_ca.tmp" && mv "$root_ca.tmp" "$root_ca"
+    chown "$U:$U" "$root_ca"
+  else
+    rm -f "$root_ca"
+  fi
+  as python3 - "$OUTCROP_HOME/presets.json" "$proxy" "${OUTCROP_HOSTS:-}" "${OUTCROP_HTTPS_PORT:-}" "$root_ca" <<'PY'
 import json, os, sys
 path, proxy, hosts = sys.argv[1], sys.argv[2], [h for h in sys.argv[3].split(",") if h]
+https_port = int(sys.argv[4]) if sys.argv[4].isdigit() else 0
+root_ca = sys.argv[5] if os.path.exists(sys.argv[5]) else ""
 c = json.load(open(path))
 g = c.setdefault("gateway", {})
 g.update({"enabled": True, "listen": "::", "port": 8080, "ollama_port": 11434, "https_port": 0, "proxied_port": 8443,
-          "trusted_proxies": [proxy] if proxy else [], "hosts": hosts})
+          "trusted_proxies": [proxy] if proxy else [], "hosts": hosts, "https_public_port": https_port,
+          "https_ca": root_ca})
 c.setdefault("console", {}).update({"proxied_port": 8800, "http_port": 0})
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
