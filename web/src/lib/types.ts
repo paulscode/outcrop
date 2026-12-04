@@ -822,7 +822,8 @@ export interface PairRequest {
     name: string
     scopes: string[]
     networks: string[]
-    expires_at: number | null
+    /** the expiry, in seconds from the collection; null: it does not expire */
+    expires_s: number | null
     replace: boolean
     by: string
     collect_by: number

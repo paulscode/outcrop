@@ -30,6 +30,11 @@ describe('the network', () => {
     const o = networkOptions({ subnet: null, ip: '127.0.0.1' })
     expect(o.map((x) => x.value)).toEqual(['address'])
     expect(o[0].hint).toMatch(/proxy/)
+    expect(o[0].hint).not.toMatch(/pair again/)
+  })
+  it('says that a changing IPv6 address means pairing again', () => {
+    const o = networkOptions({ subnet: null, ip: '2001:db8::10' })
+    expect(o[0].hint).toMatch(/IPv6 address often changes.*must pair again/)
   })
 })
 

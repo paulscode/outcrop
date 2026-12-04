@@ -32,10 +32,12 @@ export type Network = 'subnet' | 'address'
 export function networkOptions(r: Pick<PairRequest, 'subnet' | 'ip'>): Array<{ value: Network; label: string; hint: string }> {
   const out: Array<{ value: Network; label: string; hint: string }> = []
   if (r.subnet) out.push({ value: 'subnet', label: `This network (${r.subnet})`, hint: 'Works anywhere on your LAN, also when the computer gets another address.' })
+  const v6 = r.ip.includes(':')
+  const why = r.subnet ? 'For a computer whose address never changes.' : 'The request did not come straight from your LAN (a proxy, a tunnel or this server), so only its own address is offered.'
   out.push({
     value: 'address',
     label: `Only this address (${r.ip})`,
-    hint: r.subnet ? 'For a computer whose address never changes.' : 'The request did not come straight from your LAN (a proxy, a tunnel or this server), so only its own address is offered.',
+    hint: v6 ? `${why} An IPv6 address often changes by itself (privacy addresses): a computer whose address changes must pair again.` : why,
   })
   return out
 }

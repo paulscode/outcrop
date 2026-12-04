@@ -100,7 +100,21 @@ test('a web page cannot pair, and a rejected computer is told', async ({ page, r
   expect((await told.json()).status).toBe('rejected')
 })
 
-test('the Connect page says how apps reach the API over HTTPS', async ({ page }) => {
+test('the Connect page says how apps reach the API over HTTPS', async ({ page, request }) => {
+  // the dev stack's gateway has no HTTPS port, and says so
+  const real = await (await consoleApi(request, 'GET', '/api/connect/https')).json()
+  expect(real.port).toBeNull()
   await page.goto('/connect')
-  await expect(page.getByTestId('https-panel')).toBeVisible()
+  await expect(page.getByTestId('https-panel')).toContainText("This server's API has no HTTPS port")
+  // a server with one: the port, the CA's fingerprint in groups of four, and where the CA is
+  const fp = Array.from({ length: 32 }, (_, i) => (i * 7 + 3).toString(16).padStart(2, '0').toUpperCase().slice(-2)).join(':')
+  await page.route('**/api/connect/https', (route) =>
+    route.fulfill({ json: { port: 8443, ca: '/v1/outcrop/ca.crt', ca_sha256: fp, ca_from: 'console', startos: false } }),
+  )
+  await page.reload()
+  const panel = page.getByTestId('https-panel')
+  await expect(panel).toContainText('port 8443')
+  const shown = (await panel.getByTestId('https-fingerprint').innerText()).replace(/\s+/g, ':')
+  expect(shown).toBe(fp)
+  await expect(panel.getByRole('link', { name: /\/v1\/outcrop\/ca\.crt$/ })).toBeVisible()
 })
