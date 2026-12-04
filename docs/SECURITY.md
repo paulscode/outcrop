@@ -216,9 +216,12 @@ network path can and cannot do with that:
 - **Changing traffic during the pairing** (active, on path at that moment): they can swap the fingerprint and the CA
   for their own, and so keep reading the computer's later "HTTPS" requests. But such an attacker can already take the
   token from the pairing answer, or show the user their own request's code, so the fingerprint gives them nothing they
-  did not have: no weaker than using a token over HTTP. What they do not get: a CA trusted beyond this server, because
-  an app must trust the CA for this server's address only, never in the computer's system store. The console's CA is
-  also name-constrained to this server's names; an attacker's need not be, which is why the scope must be the app's.
+  did not have: no weaker than using a token over HTTP. What they do not get, from an app that follows CHAT-API.md: a
+  CA trusted beyond this server. An app either trusts the CA for this server's address alone (as the CA of its own
+  requests to it), or, where it can trust it only process-wide (`NODE_EXTRA_CA_CERTS`), takes a CA from a pairing
+  answer alone only when its name constraints (critical, for DNS names and IP addresses both) permit nothing but this
+  server's names, as the console's do. An attacker's CA without such constraints is then refused unless the person
+  compares its fingerprint. Never the computer's system store.
 - **Arriving after the pairing** (active later): they cannot substitute a CA any more; the computer checks the
   certificate against the fingerprint it already has, and refuses theirs.
 - **Checking:** an app can show the fingerprint it received, and the Connect page and `outcrop console ca` show the

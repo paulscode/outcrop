@@ -501,9 +501,13 @@ feature is `"ca"` in `features`.
 A certificate fetched over plain HTTP proves nothing by itself. Trust it only once its SHA-256 fingerprint (over the
 DER bytes, upper-case hex pairs separated by colons, as `openssl x509 -noout -fingerprint -sha256` prints it) matches one
 you got another way: the `https.ca_sha256` of a pairing's answer, the console's Connect page (HTTPS for apps), or
-`outcrop console ca` on the server. Trust it for this server's address only (as the app's own CA for these requests,
-`NODE_EXTRA_CA_CERTS` for a Node app it starts), never in the computer's system store. The console's CA can sign only
-for this server's own names and addresses; StartOS's root can sign for the StartOS server's.
+`outcrop console ca` on the server. Never put it in the computer's system store. How far the trust reaches depends
+on how you give it: as the CA of your own requests to this server (Node's `ca` option, an agent for this origin), it
+is trusted for this server alone; to a Node process as `NODE_EXTRA_CA_CERTS`, it is trusted by that process, and by
+whatever inherits its environment, for every name it may sign. The console's CA is name-constrained (critical;
+permitted DNS names and addresses of this server only), so that is still this server; StartOS's root CA is not, and
+signs for any site. Take an unconstrained CA's fingerprint from the person (the Connect page, StartOS), never from a
+pairing answer alone, and say that it will be trusted beyond this server.
 
 ## Thinking controls on Strata
 
