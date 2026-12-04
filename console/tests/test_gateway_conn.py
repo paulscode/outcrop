@@ -112,7 +112,8 @@ def _send(stack, t: str, stream: bool) -> socket.socket:
 @pytest.mark.parametrize("how", ["timed_out", "reset"])
 @pytest.mark.parametrize("stream", [False, True])
 def test_a_broken_connection_cancels_its_request(gstack, how, stream):
-    """timed_out: the error keep-alive gives once a peer stops answering (ETIMEDOUT on the next read), raised on the
+    """The gateway's existing disconnect path, not keepalive() itself (test_a_vanished_client_is_noticed_by_keepalive
+    covers that): timed_out: the error keep-alive gives once a peer stops answering (ETIMEDOUT on the next read), raised on the
     gateway's end as asyncio's transport does, while the client stays open (no FIN, no RST).  reset: the client sends a
     RST.  Either way Strata's work stops within a second."""
     t = gstack.token()
@@ -137,12 +138,26 @@ def test_a_broken_connection_cancels_its_request(gstack, how, stream):
         gstack.fake.state.cfg["first_delay_s"] = 0.0
 
 
-def _namespaces() -> bool:
-    if not sys.platform.startswith("linux") or not all(shutil.which(x) for x in ("unshare", "ip", "iptables")):
-        return False
+def _namespace_problem() -> str | None:
+    """Why the namespace test cannot run here, or None when it can."""
+    if not sys.platform.startswith("linux"):
+        return "needs Linux (user and network namespaces)"
+    missing = [x for x in ("unshare", "ip", "iptables") if not shutil.which(x)]
+    if missing:
+        return f"needs {', '.join(missing)}"
     r = subprocess.run(["unshare", "-rn", "sh", "-c", "ip link set lo up && iptables -L INPUT -n"],
-                       capture_output=True, timeout=20)
-    return r.returncode == 0
+                       capture_output=True, text=True, timeout=20)
+    if r.returncode == 0:
+        return None
+    why = "unshare -rn with iptables failed: " + (r.stderr.strip().splitlines() or ["no message"])[-1][:200]
+    aa = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+    if aa.exists() and aa.read_text().strip() == "1":
+        why += ("; AppArmor restricts unprivileged user namespaces here "
+                "(sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 allows them)")
+    return why
+
+
+_NS_PROBLEM = _namespace_problem()
 
 
 def _probe(*args) -> dict:
@@ -153,7 +168,7 @@ def _probe(*args) -> dict:
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.skipif(not _namespaces(), reason="needs unshare -rn and iptables (Linux user namespaces)")
+@pytest.mark.skipif(_NS_PROBLEM is not None, reason=f"NOT RUN, a vanished client is untested: {_NS_PROBLEM}")
 def test_a_vanished_client_is_noticed_by_keepalive():
     """A real vanished client, in a user and network namespace of its own: its packets are dropped (nothing reaches
     the gateway, no FIN or RST) while its request waits in the prompt read.  Keep-alive is shortened to about 3 s and

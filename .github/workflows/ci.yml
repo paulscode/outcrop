@@ -22,8 +22,10 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: uv sync --project console --frozen
+      - name: Allow user namespaces (Ubuntu 24.04's AppArmor restricts them; test_gateway_conn.py drops a client's packets in one)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tests
-        run: uv run --project console pytest console/tests -q
+        run: uv run --project console pytest console/tests -q -rs
       - name: Lint
         run: uv run --project console ruff check console/outcrop console/tests lib --select E,F,W,B --ignore E501,E701,E702,B008,B905
       - name: Audit Python dependencies
