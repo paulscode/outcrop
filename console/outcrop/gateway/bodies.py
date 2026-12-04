@@ -4,6 +4,7 @@
 - Images must be data: URLs (or Ollama's base64, or Anthropic's base64 source): Strata reads a local file path given as
   an image and downloads an http(s) image URL itself, from a process that is not sandboxed, so an API token could read
   pictures on this computer or reach this machine's loopback services and the LAN.
+- Claude Code's billing line is dropped from an Anthropic request's system prompt (drop_billing_line below).
 - `model` and `stream` are noted for the request log, and `prompt_cache_key` (the conversation a request belongs to) for
   the status endpoint (gateway/status.py).
 
@@ -58,6 +59,7 @@ class Seen:
     model: str | None = None
     stream: bool | None = None
     removed_mcp: bool = False
+    removed_billing: bool = False   # Claude Code's billing line was dropped from the system prompt
     parsed: bool = False
     cache_key: str | None = None    # prompt_cache_key, when it is short printable text (cache_key below)
 
@@ -127,8 +129,40 @@ def check_ollama_images(req: dict) -> None:
                                    "files or download image links")
 
 
-def inspect(body: bytes, ollama: bool, generating_ollama: bool) -> Seen:
-    """Read one POST body (see the module's docstring).  Refused for a body that must not go on."""
+# Claude Code's first system block: `x-anthropic-billing-header: cc_version=2.1.37.abc; cc_entrypoint=cli;`, which differs
+# from one session to the next.  Only `key=value;` pairs on one line, nothing else
+_BILLING = re.compile(r"x-anthropic-billing-header:(?:[ \t]*[A-Za-z0-9_.\-]+=[^;\s]*;)+")
+
+
+def drop_billing_line(req: dict) -> bool:
+    """Drop Claude Code's billing line from an Anthropic request's system prompt: True when it was dropped.
+
+    The line changes every session, so a system prompt that begins with it makes the engine read the whole prompt again
+    in every new session (its cache reuses a prompt's beginning only); the model gains nothing from it.  Dropped only
+    as the system prompt's first block (the list form: a text block of that line alone, with no other field such as
+    cache_control) or its first line (the string form), and only when something follows it.  Blocks keep their own
+    cache_control, so the others' are unchanged."""
+    system = req.get("system")
+    if isinstance(system, list):
+        if len(system) < 2 or not isinstance(system[0], dict) or set(system[0]) != {"type", "text"}:
+            return False
+        first = system[0]
+        if first["type"] != "text" or not isinstance(first["text"], str) or not _BILLING.fullmatch(first["text"].strip()):
+            return False
+        del system[0]
+        return True
+    if isinstance(system, str):
+        line, nl, rest = system.partition("\n")
+        if not nl or not rest.strip() or not _BILLING.fullmatch(line.strip()):
+            return False
+        req["system"] = rest
+        return True
+    return False
+
+
+def inspect(body: bytes, ollama: bool, generating_ollama: bool, anthropic: bool = False) -> Seen:
+    """Read one POST body (see the module's docstring).  Refused for a body that must not go on.  `anthropic`: the
+    body is an Anthropic Messages request (/v1/messages, its count_tokens)."""
     seen = Seen(body)
     if not body.strip():
         return seen
@@ -149,7 +183,9 @@ def inspect(body: bytes, ollama: bool, generating_ollama: bool) -> Seen:
     check_images(req)
     if ollama:
         check_ollama_images(req)
-    if seen.removed_mcp:
+    if anthropic:
+        seen.removed_billing = drop_billing_line(req)
+    if seen.removed_mcp or seen.removed_billing:
         seen.body = json.dumps(req).encode()
     m = req.get("model")
     seen.model = str(m)[:120] if m is not None else None

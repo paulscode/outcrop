@@ -725,10 +725,11 @@ class Gateway:
         """bodies.inspect: on the event loop for a small body, else on a thread, one large body at a time."""
         ollama = route.dialect == policy.D_OLLAMA
         gen = ollama and route.kind in ("ollama-chat", "ollama-generate")
+        anthropic = route.dialect == policy.D_ANTHROPIC and route.kind in ("messages", "count")
         if len(body) <= INLINE_PARSE:
-            return bodies.inspect(body, ollama, gen)
+            return bodies.inspect(body, ollama, gen, anthropic)
         async with self._parse_lock:
-            return await asyncio.to_thread(bodies.inspect, body, ollama, gen)
+            return await asyncio.to_thread(bodies.inspect, body, ollama, gen, anthropic)
 
     def _capturing(self, f: Flight) -> bool:
         c = self.settings.capture

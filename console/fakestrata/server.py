@@ -17,7 +17,8 @@ Test controls (no key needed, fake only):
   POST /_fake/config {"prefill_tps": 2000, "decode_tps": 200, "loaded": true, "think_tokens": 0, "fail_next": 500,
                       "slots": 2, "prefill_cap": 8192, "cache": true, "cache_slots": 16, "cache_budget_mib": 49152,
                       "ram_total_gib": 64, "queue_delay_s": 0, "count_tps": 0, ...}
-  GET  /_fake/seen      the last requests' method, path and headers as received
+  GET  /_fake/seen      the last requests' method, path and headers as received (a POST's also its body's keys, its
+                        system prompt, its messages and the SHA-256 of its bytes)
   POST /_fake/reset
 
   python -m fakestrata.server --port 18080 [--api-key KEY] [--slow] [--cache]
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import itertools
 import json
 import re
@@ -259,6 +261,8 @@ def make_handler(st: State):
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if n else b"{}"
+            if st.seen:
+                st.seen[-1]["body_sha256"] = hashlib.sha256(raw).hexdigest()
             try:
                 return json.loads(raw or b"{}")
             except ValueError:
@@ -351,6 +355,8 @@ def make_handler(st: State):
             req = self._body()
             if st.seen and isinstance(req, dict):
                 st.seen[-1]["body_keys"] = sorted(req)
+                st.seen[-1]["system"] = req.get("system")
+                st.seen[-1]["messages"] = req.get("messages")
             if path == "/_fake/config":
                 if "preset" in req:
                     st.preset = str(req.pop("preset"))

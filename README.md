@@ -128,6 +128,9 @@ outcrop token create home-assistant --listener ollama --cidr 192.168.1.20
 - **HTTPS:** the same API is on port 8443 with the console's certificate, for apps that can trust it.
 - **Thinking** is on by default. A request can turn it off with `"chat_template_kwargs": {"enable_thinking": false}`
   (`"think": false` on the Ollama API); replies come much sooner.
+- **Claude Code** begins its system prompt with a line `x-anthropic-billing-header: cc_version=...;` that changes every
+  session. The gateway drops that line (only it, and only as the system prompt's first block or line on the Anthropic
+  API), so the engine can reuse the rest of a long prompt from one session to the next instead of reading it all again.
 - **One request at a time.** Others wait their turn. The engine is fastest with one stream.
 - **Tokens** can be limited to one port, to addresses, to a scope, to a rate, and can expire.
   [docs/SECURITY.md](docs/SECURITY.md) has the details, and [docs/CONNECT-WEB.md](docs/CONNECT-WEB.md) how apps can use
