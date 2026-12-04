@@ -220,6 +220,7 @@ def test_startos_a_presets_file_made_before_the_start_still_tells_its_pack_choic
     """The install's password step runs prepare.sh, which makes presets.json (and the one-pack choice) before the
     service's first start: the start passes the message on, once."""
     run_profile_py(tmp_path, "follow", ram=31)                          # stands in for prepare.sh making the file
+    (tmp_path / "state").mkdir(exist_ok=True)                           # made only when the disk is short of space
     (tmp_path / "state" / "packs-notice.txt").write_text("only the boot preset's pack\n")
     out = json.loads(run_profile_py(tmp_path, "follow", ram=31).stdout)
     assert out["first"] is False and out["packs_message"] == "only the boot preset's pack"
