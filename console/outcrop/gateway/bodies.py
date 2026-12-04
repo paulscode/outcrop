@@ -186,7 +186,7 @@ def inspect(body: bytes, ollama: bool, generating_ollama: bool, anthropic: bool 
     if anthropic:
         seen.removed_billing = drop_billing_line(req)
     if seen.removed_mcp or seen.removed_billing:
-        seen.body = json.dumps(req).encode()
+        seen.body = dump(req)
     m = req.get("model")
     seen.model = str(m)[:120] if m is not None else None
     s = req.get("stream")
@@ -194,6 +194,17 @@ def inspect(body: bytes, ollama: bool, generating_ollama: bool, anthropic: bool 
     seen.cache_key = cache_key(req.get("prompt_cache_key"))
     del req
     return seen
+
+
+def dump(req) -> bytes:
+    """A changed body, written again: compact UTF-8, so about the size the client sent and the gateway counted (with
+    json.dumps' defaults text in Chinese or Cyrillic grows two- to threefold).  Text with a lone surrogate, which UTF-8
+    cannot hold, is written with \\u escapes instead.  It can still come out larger than the client's body (a body sent
+    in UTF-16, or numbers written out longer): the gateway counts the difference (app.py)."""
+    try:
+        return json.dumps(req, ensure_ascii=False, separators=(",", ":")).encode()
+    except UnicodeEncodeError:
+        return json.dumps(req, separators=(",", ":")).encode()
 
 
 def cache_key(v) -> str | None:

@@ -90,6 +90,7 @@ class Flight:
     conversation: str | None = None     # the client's prompt_cache_key (bodies.cache_key), for the status endpoint
     held_since: float | None = None     # held now, since then
     noted: bool = False                 # among the recent conversations (Gateway._note_conversation)
+    removed_billing: bool = False       # Claude Code's billing line was dropped from its system prompt (bodies.py)
 
     def public(self) -> dict:
         s = self.parser.stats if self.parser else None
@@ -677,6 +678,12 @@ class Gateway:
                         return await self._error(send, route.dialect, e.status, str(e), rid, h)
                     if seen.removed_mcp:
                         log.info("removed strata_mcp from a request by %s", getattr(tok, "name", None) or ip)
+                    if seen.removed_billing:
+                        f.removed_billing = True
+                        log.debug("%s: dropped Claude Code's billing line from the system prompt", rid)
+                    if len(seen.body) > f.budget and not self._budget_more(f, len(seen.body) - f.budget, budget):
+                        f.outcome, f.status = "refused", 503
+                        return await self._error(send, route.dialect, 503, busy, rid, h, [(b"retry-after", b"5")])
                     body = seen.body
                     f.bytes_in = len(body)
                     f.model, f.stream = seen.model, seen.stream
@@ -707,6 +714,15 @@ class Gateway:
         status = self.tokens.check(f.decision.secret).status
         return None if status == "ok" else {"revoked": "this API key was revoked", "expired": "this API key has expired"}.get(
             status, "this API key was replaced by a new one (rotated)")
+
+    def _budget_more(self, f: Flight, n: int, budget: int) -> bool:
+        """A body the gateway changed came out n bytes larger than what was counted for it (bodies.dump): count those
+        too, if the budget has room; False when it has not."""
+        if self.body_inflight + n > budget:
+            return False
+        self.body_inflight += n
+        f.budget += n
+        return True
 
     def _drop_body(self, f: Flight) -> None:
         """The body has been passed on (or the request ended): give its bytes back to the budget and let it go."""

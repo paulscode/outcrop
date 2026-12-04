@@ -108,13 +108,18 @@ def last_seen(stack, path):
     return [x for x in stack.fake.state.seen if x["path"].split("?")[0] == path][-1]
 
 
-@pytest.mark.parametrize("path", ["/v1/messages", "/v1/messages/count_tokens", "/v1/v1/messages"])
-def test_the_engine_never_sees_it(stack, path):
+@pytest.mark.parametrize("port,path", [
+    ("openai", "/v1/messages"), ("openai", "/v1/messages?beta=true"),        # Claude Code sends ?beta=true
+    ("openai", "/v1/messages/count_tokens"), ("openai", "/v1/messages/count_tokens?beta=true"),
+    ("openai", "/v1/v1/messages"), ("openai", "/v1/v1/messages/count_tokens"), ("ollama", "/v1/messages"),
+])
+def test_the_engine_never_sees_it(stack, port, path):
     t = stack.token()
+    base = stack.url if port == "openai" else stack.ollama_url
     for system, want in (([block(BILL), block(SYS)], [block(SYS)]), (f"{BILL}\n{SYS}", SYS)):
-        r = httpx.post(stack.url + path, json=messages(system), headers=auth(t))
+        r = httpx.post(base + path, json=messages(system), headers=auth(t))
         assert r.status_code == (404 if path.startswith("/v1/v1/") else 200), r.text   # the fake has no /v1/v1
-        assert last_seen(stack, path)["system"] == want
+        assert last_seen(stack, path.split("?")[0])["system"] == want
 
 
 def test_two_sessions_give_the_engine_the_same_prompt(stack):
@@ -139,3 +144,65 @@ def test_kept_on_the_openai_and_ollama_routes(stack):
                    headers=auth(t))
     assert r.status_code == 200
     assert last_seen(stack, "/v1/chat/completions")["messages"][0]["content"] == f"{BILL}\n{SYS}"
+
+
+# ------------------------------------------------------------------------------------------- the body written again
+
+@pytest.mark.parametrize("text", ["你好，世界" * 200, "Привет, мир " * 200, "🙂👍🏽 " * 200, "plain"])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_a_changed_body_is_no_larger(text, encoding):
+    req = messages([block(BILL), block(text)], messages=[{"role": "user", "content": text}])
+    raw = json.dumps(req, ensure_ascii=False).encode(encoding)
+    s = bodies.inspect(raw, False, False, True)
+    assert s.removed_billing and len(s.body) <= len(raw)
+    assert json.loads(s.body) == {**req, "system": [block(text)]}
+    raw = json.dumps({**req, "strata_mcp": True}, ensure_ascii=False).encode(encoding)
+    s = bodies.inspect(raw, False, False, False)
+    assert s.removed_mcp and len(s.body) <= len(raw) and "strata_mcp" not in json.loads(s.body)
+
+
+def test_a_lone_surrogate_is_written_escaped():
+    raw = ('{"model":"m","system":[{"type":"text","text":"' + BILL + '"},{"type":"text","text":"a\\ud800b"}],'
+           '"messages":[{"role":"user","content":"\\udfff"}]}').encode()
+    s = bodies.inspect(raw, False, False, True)
+    assert s.removed_billing and len(s.body) <= len(raw)
+    assert json.loads(s.body) == {"model": "m", "system": [block("a\ud800b")], "messages": [{"role": "user",
+                                                                                            "content": "\udfff"}]}
+
+
+def test_a_body_that_grows_is_counted(stack):
+    """Sent in UTF-16, Chinese text takes 2 bytes a character, and 3 in the UTF-8 passed on: the difference is counted
+    in the body budget while the body is held, and given back with it."""
+    t = stack.token()
+    text = "你好，世界" * 20_000
+    raw = json.dumps(messages([block(BILL), block(text)]), ensure_ascii=False).encode("utf-16")
+    grew = {}
+    real = stack.gw._budget_more
+
+    def spy(f, n, budget):
+        grew["n"], grew["inflight"] = n, stack.gw.body_inflight
+        ok = real(f, n, budget)
+        grew["after"], grew["budget"] = stack.gw.body_inflight, f.budget
+        return ok
+
+    stack.gw._budget_more = spy
+    try:
+        r = httpx.post(stack.url + "/v1/messages", content=raw, headers={**auth(t), "Content-Type": "application/json"})
+    finally:
+        del stack.gw._budget_more
+    assert r.status_code == 200, r.text
+    seen = last_seen(stack, "/v1/messages")
+    assert seen["system"] == [block(text)]
+    sent = int({k.lower(): v for k, v in seen["headers"].items()}["content-length"])
+    assert sent > len(raw) and grew["n"] == sent - len(raw)
+    assert grew["after"] == grew["inflight"] + grew["n"] and grew["budget"] == sent
+    assert stack.gw.body_inflight == 0
+
+
+def test_a_body_that_grows_past_the_budget_is_refused(stack, monkeypatch):
+    t = stack.token()
+    monkeypatch.setattr(stack.gw, "_budget_more", lambda f, n, budget: False)
+    raw = json.dumps(messages([block(BILL), block("你好" * 1000)]), ensure_ascii=False).encode("utf-16")
+    r = httpx.post(stack.url + "/v1/messages", content=raw, headers={**auth(t), "Content-Type": "application/json"})
+    assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    assert stack.gw.body_inflight == 0
