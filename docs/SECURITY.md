@@ -155,12 +155,13 @@ someone signed in to the console saying yes.
 | The token works | on the API port and its HTTPS twin, not the Ollama port; from the LAN subnet the request came from (by default) when that is a real LAN address, else only from its address |
 | Waiting at once | 5 in a window, 3 from one address (an IPv6 /64 counts as one address) |
 | Asking | 6 a minute from one address (or /64), then 429 |
-| Collecting | once a second for one request, 120 a minute from one address; with the request's id, its secret and from the address it asked from (for IPv6, the same /64) |
+| Collecting | once a second for one request; 120 failed collections a minute from one address (or /64), a right one never refused by that; with the request's id, its secret and from the address it asked from (for IPv6, the same /64; once approved for "only this address", that exact address) |
 | The code | 8 characters from 31 that cannot be confused (no `0 O 1 I L`); the console shows the first 4, you type the last 4 (one guess in 923,521) |
 | The secret | 256 random bits; the gateway keeps only its HMAC |
 | A wrong secret, an unknown id, another address, a collected request | the same 404 |
-| The token while it waits | made at approval with a two-minute expiry; its plaintext only in the gateway's memory, never in a log; collecting it sets the expiry you chose; not collected in time, it is revoked; a gateway restart revokes it at start |
-| "Replace my-laptop" | the old token is revoked when the new one is collected, not when you approve; the server's own tokens cannot be replaced |
+| The token while it waits | made at approval with a two-minute expiry; its plaintext only in the gateway's memory, never in a log; collecting it sets the expiry you chose, counted from the collection and an hour at least; not collected in time, it is revoked (its computer told once with a 410); a gateway restart revokes it at start |
+| "Replace my-laptop" | the old token is revoked when the new one is collected, not when you approve; the server's own tokens cannot be replaced. While one approval waits to be collected under a name, another approval for that name (replacing or not) is refused until the first is collected or ends, so two approvals never both replace one token |
+| "Only this address" | the exact address: an IPv4 /32, an IPv6 /128. A computer whose IPv6 address changes (privacy addresses) must pair again, or be given its subnet |
 | Browsers | any `Origin` or `Sec-Fetch-Site` header, or a `Host` that is not one of the server's names: 403, without CORS headers whatever the CORS settings; no preflight is answered for these paths |
 | Body | 1 KiB at most; the name is checked against the token-name rule when the request arrives |
 | Every step | an audit entry: `pair.open`, `pair.ask` (name, address), `pair.approve` (by whom, scopes, network), `pair.reject`, `pair.collect`, `pair.close`, `pair.expire` (a request the window took with it), `pair.uncollected` (revoked) |
@@ -170,7 +171,8 @@ counts toward the alert for a burst of refused requests.
 
 **"A real LAN address."** The subnet is offered only for a request that arrived straight from the client (not
 through the port behind a reverse proxy, nor from a trusted proxy's own address) on a server that sees its LAN, from an
-address inside the network of one of the server's own LAN interfaces (no container, VPN or tunnel interfaces): a
+address inside the network of one of the server's own LAN interfaces (no container, VPN or tunnel interfaces: `tun`,
+`tap`, `ppp`, `wg`, `nebula`, `tailscale`, `zt` and the like, which get only that address): a
 private IPv4 network, or an IPv6 /64 or narrower. A request through a tunnel, a proxy on the server or its internal
 bridge comes from an address whose "subnet" would be all such traffic, so only that address is offered. Inside
 StartOS's container the gateway cannot see the LAN's interfaces, so on StartOS a paired token is always limited to the
@@ -191,6 +193,10 @@ computer's own address.
 | Ask for `admin` | Refused before it reaches your list |
 | Get a token you approved for someone else, later | The request is forgotten when the token is collected; an uncollected token is revoked after two minutes |
 | Listen on the network | **On plain HTTP they can read the code, the secret and the token as they pass**, as they can read a token on every later request over HTTP. A computer that already trusts the server's certificate pairs over HTTPS and none of it is readable. Pairing over HTTP is no worse than using a token over HTTP, and no better |
+
+Between the moment the gateway records a collection and the moment its answer reaches the computer, a dropped
+connection can leave a token that exists and nobody holds. It shows on the Access page under its name, with "paired
+from" its address in its notes and no use; revoke it there and pair again.
 
 What remains is approving a request you did not check; typing four characters from the other screen is there to make
 that hard to do by habit. `/health` says whether a window is open, to anyone on the LAN: they could find that out by

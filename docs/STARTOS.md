@@ -54,9 +54,14 @@ that opens pairing; open it in the console.
 
 **HTTPS for apps:** the API's HTTPS interface uses StartOS's certificate, which chains to your StartOS server's root
 CA. Outcrop asks StartOS for that root at every start and serves it at `http://YOUR-SERVER.local:8080/v1/outcrop/ca.crt`;
-`/health` lists the port StartOS assigned (it can change), and a paired computer gets the root's fingerprint with its
-token. The Connect page shows the fingerprint. If StartOS does not give the root, the route answers 404 and the
+`/health` lists the port StartOS assigned to the interface's `.local` name (it can change), and a paired computer gets
+the port for the name it paired under, with the root's fingerprint. The Connect page shows the fingerprint. If StartOS does not give the root, the route answers 404 and the
 Connect page says so: download the root CA from StartOS itself and trust it on the computer.
+
+Not yet checked on a running StartOS server (written against the SDK 4.1.0's types and source only): that
+`sdk.getRootCa` returns the root that signs the HTTPS interface's certificate; that the interface's address list holds
+one SSL entry per name with its port (a missing port is taken as 443); and that the names there are the ones apps put
+in `Host`. Until then, compare the fingerprint on the Connect page with the one StartOS shows for its root CA.
 
 ## What is different from Ubuntu
 

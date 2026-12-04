@@ -421,11 +421,16 @@ a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
 - **201:** `{"id": "pr_…", "code": "WXYZ-4821", "secret": "…", "name": "my-laptop", "wants": ["inference"],
   "expires_at": 1794019600.0, "expires_in": 587, "poll_s": 2}`. `expires_at` is when the window closes, and the request
   with it unless approved by then.
-- **403** `pairing_closed` (no window open: nothing is stored), `browser_refused`, `host_refused`. **400**
-  `invalid_request` (not a JSON object), `invalid_name`, `invalid_wants`. **413** `body_too_large`. **429**
-  `rate_limit_exceeded` (6 asks a minute from one address or IPv6 /64) or `pairing_full` (5 requests already wait in
-  the window, or 3 from this address or /64), with `Retry-After`. **503** `unavailable` (the server cannot write its
-  audit log).
+- Every error, with its `error.code`:
+  - **400** `invalid_request`: the body is not a JSON object, or `Content-Length` is not a number; `invalid_name`;
+    `invalid_wants`.
+  - **403** `pairing_closed`: no window is open (judged once the body is in; nothing is stored). `browser_refused`: an
+    `Origin` or `Sec-Fetch-Site` header, or a preflight. `host_refused`: no `Host`, or one that is not the server's.
+  - **408** `timeout`: the body did not arrive within 30 s.
+  - **413** `body_too_large`: over 1 KiB.
+  - **429**, with `Retry-After`: `rate_limit_exceeded` (6 asks a minute from one address or IPv6 /64, invalid ones
+    included) or `pairing_full` (5 requests already wait in the window, or 3 from this address or /64).
+  - **503** `unavailable`: the server cannot write its audit log.
 
 **`POST /v1/outcrop/pair/collect`** `{"id": string, "secret": string}`
 
@@ -440,21 +445,31 @@ a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
              "ca_sha256": "3F:A2:…:9C"}}
   ```
 
-  `networks` is where the token works from: the LAN subnet the request came from, or only its address (`/32`, `/128`).
-  `listeners: ["openai"]`: the API port and its HTTPS twin, not the Ollama port. `expires_at` is null for a token that
-  does not expire. `replaced` names the token this one replaced (revoked now), if the console chose that. `https` is null
+  `networks` is where the token works from: the LAN subnet the request came from, or only its address (`/32`, or the
+  exact IPv6 address, `/128`: a computer whose IPv6 address changes, by privacy addresses for one, must pair again).
+  `listeners: ["openai"]`: the API port and its HTTPS twin, not the Ollama port. `expires_at` is the expiry chosen in
+  the console counted from this collection (an hour at least), or null for a token that does not expire. `replaced` names the token this one replaced (revoked now), if the console chose that. `https` is null
   when the server's API has no HTTPS port; its `ca` and `ca_sha256` are null when the server cannot give the CA
   (StartOS without its root: trust StartOS's root CA instead). See [HTTPS for apps](#https-for-apps) for how to use it.
 - **410** `{"status": "rejected", "error": {…, "code": "pairing_rejected"}}` or `{"status": "expired", …
-  "pairing_expired"}`: rejected in the console, or the window closed first, or the approved token was not collected in
-  time. Said once; ask again from step 1.
-- **404** `not_found`: a wrong secret, an unknown id, another address, or a request already collected; the same answer
-  for each. **429** `rate_limit_exceeded`: more than once a second for one request, or 120 a minute from one address,
-  with `Retry-After`. **403** `pairing_closed`: no window is open and nothing waits to be collected. **503**: the server
-  cannot write its database; ask again (the approval waits).
+  "pairing_expired"}`: rejected in the console, the window closed before approval, or the approved token was not
+  collected in its two minutes (it is revoked). Said once, for up to two minutes after; start over from step 1.
+- Every other error, with its `error.code`:
+  - **404** `not_found`: a wrong secret, an unknown id, another address (for a request approved for its address alone,
+    any other address, also in the same /64), or a request already collected; the same answer for each.
+  - **403** `pairing_closed`: no window is open and nothing waits to be told or collected. `browser_refused`,
+    `host_refused`: as above.
+  - **400** `invalid_request`: not a JSON object, or a bad `Content-Length`. **408** `timeout`. **413**
+    `body_too_large`.
+  - **429** `rate_limit_exceeded`, with `Retry-After`: more than once a second for one request, or more than 120 failed
+    collections (404s) a minute from one address or /64. A right collection is never refused by the second limit.
+  - **503** `unavailable`: the server cannot write its database; ask again (the approval waits).
+- **A 403 or 404 while collecting means start over:** the request is gone. That happens after a restart of the gateway
+  (it forgets every request, and revokes any token it had approved), or when the 410 was already given. Ask again from
+  step 1.
 
 The approved token is made at approval with an expiry two minutes away, and gets the expiry chosen in the console when
-it is collected. A token not collected in those two minutes is revoked; so is one the gateway still held when it
+it is collected, counted from then. A token not collected in those two minutes is revoked; so is one the gateway still held when it
 restarted. The request and the token's plaintext live only in the gateway's memory, never in a log.
 
 ```sh
