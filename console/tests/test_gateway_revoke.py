@@ -307,9 +307,9 @@ def test_answered_during_a_hold_with_no_flight_and_no_limit_of_the_token(stack):
 def test_health_and_the_status_list_the_feature(stack):
     t = stack.token()
     for url in (stack.url, stack.ollama_url):
-        assert httpx.get(url + "/health").json()["features"] == ["status", "self-revoke"]
+        assert httpx.get(url + "/health").json()["features"] == ["status", "self-revoke", "pairing", "ca"]
     st = httpx.get(stack.url + "/v1/outcrop/status", headers=auth(t)).json()
-    assert st["server"]["features"] == ["status", "self-revoke"]
+    assert st["server"]["features"] == ["status", "self-revoke", "pairing", "ca"]
 
 
 # ------------------------------------------------------------------------------------------------------ failures

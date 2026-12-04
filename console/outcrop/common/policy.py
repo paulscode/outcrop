@@ -14,6 +14,8 @@ PUBLIC, INFERENCE, TELEMETRY, ADMIN, WEB = "public", "inference", "telemetry", "
 # a token asking about itself and the server (GET /v1/outcrop/status), or revoking itself (DELETE /v1/outcrop/token): any
 # valid token, whatever its scopes; never without one, not even in open mode or with the token-less Ollama option
 SELF = "self"
+# pairing a computer (gateway/pairing.py): no token, answered only while a pairing window is open, never from a browser
+PAIR = "pair"
 OPENAI, OLLAMA = "openai", "ollama"
 
 # dialects, for the error format
@@ -46,6 +48,9 @@ _OPENAI_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "/api/health": [(_GET, R(PUBLIC, D_OPENAI, T_LOCAL, "health"))],
     "/v1/outcrop/status": [(_GET, R(SELF, D_OPENAI, T_LOCAL, "status"))],      # gateway/status.py
     "/v1/outcrop/token": [(_DELETE, R(SELF, D_OPENAI, T_LOCAL, "revoke"))],    # the token revokes itself (gateway/app.py)
+    "/v1/outcrop/pair": [(_POST, R(PAIR, D_OPENAI, T_LOCAL, "pair-ask"))],     # a computer asks to pair (gateway/pairing.py)
+    "/v1/outcrop/pair/collect": [(_POST, R(PAIR, D_OPENAI, T_LOCAL, "pair-collect"))],
+    "/v1/outcrop/ca.crt": [(_GET, R(PUBLIC, D_OPENAI, T_LOCAL, "ca"))],       # the CA that signs the API's HTTPS port
     "/v1/chat/completions": [(_POST, R(INFERENCE, D_OPENAI, T_STRATA, "chat", True))],
     "/v1/messages": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "messages", True))],
     "/v1/messages/count_tokens": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "count", True))],
@@ -136,6 +141,14 @@ def classify(listener: str, method: str, raw_path: str) -> Route | None:
                 return None
             return route
     return None
+
+
+PAIR_PATHS = frozenset({"/v1/outcrop/pair", "/v1/outcrop/pair/collect"})
+
+
+def pair_path(raw_path: str) -> bool:
+    """Whether a path is one of pairing's, whatever the method: no CORS preflight is answered for them."""
+    return norm_path(raw_path) in PAIR_PATHS
 
 
 def known_path(listener: str, raw_path: str) -> bool:

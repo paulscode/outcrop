@@ -14,17 +14,19 @@ import ipaddress
 import json
 import logging
 import math
+import os
 import secrets
 import socket
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 import httpx
 
-from ..common import apps, config, db, policy, tokens
-from ..common.policy import INFERENCE, OLLAMA, OPENAI, PUBLIC, SELF, TELEMETRY
-from . import bodies, status, streams
+from ..common import apps, cafile, config, db, policy, tokens
+from ..common.policy import INFERENCE, OLLAMA, OPENAI, PAIR, PUBLIC, SELF, TELEMETRY
+from . import bodies, pairing, status, streams
 from .state import DenyLog, Hold, Hub, Limits, Recorder, Settings, Store, json_dumps
 
 log = logging.getLogger("outcrop.gateway")
@@ -44,6 +46,7 @@ STATUS_FETCH_S = 2.0        # the status endpoint's reading of the engine's /met
 STATUS_WAIT_S = STATUS_FETCH_S + 0.5    # its callers wait for it this long at most: longer than the reading may take, so
                                         # that it always lands first, fresh or empty, and none gets an older one instead
 STATUS_USE_S = 60.0         # asking for the status is noted as a use of the token at most this often
+CA_PATH = "/v1/outcrop/ca.crt"  # the CA that signs the API's HTTPS port, public
 
 
 class ClientGone(Exception):
@@ -199,11 +202,23 @@ class Gateway:
         self.presets = status.Presets()
         self.parking = status.Parking()
         self._status_used: dict[tuple, float] = {}  # (token id, address) -> when asking was last noted as a use
+        # pairing (gateway/pairing.py): all in memory; one change at a time (approving writes a token meanwhile)
+        self.pairing = pairing.Pairing(self.pepper)
+        self._pair_lock = asyncio.Lock()
+        self._lan_nets: list = []                   # this machine's LAN networks, read once at start (pairing's subnet)
+        self.startos = os.environ.get("OUTCROP_PLATFORM") == "startos"
+        # HTTPS for apps: the gateway's own TLS port runs when it has the console's certificate (as __main__ decides), or
+        # StartOS's proxy serves it (https_public_port); the CA apps need for it, read again when its file changes
+        self.https_live = bool(net.https_port and (config.TLS_DIR / "server-chain.pem").exists()
+                               and (config.TLS_DIR / "server.key").exists())
+        self._cafile = cafile.CAFile()
 
     # ---------------------------------------------------------------------------------------------------------- startup
     async def start(self) -> None:
         await self.store.call(self.store.open)
         self._lan = await asyncio.to_thread(config.lan_addresses)
+        self._lan_nets = await asyncio.to_thread(config.lan_networks)
+        await self._revoke_unpaired()
         self._dv = await self.store.call(self.store.data_version)
         await self.reload()
         await self._probe()
@@ -299,6 +314,7 @@ class Gateway:
                     log.exception("recording the end of the open window failed")
             if self.hold.explicit and self.hold.update():
                 self._publish_hold()
+            await self._pair_tick(now)
             row = self.denylog.summary(now)
             if row:
                 self.recorder.add(row, want_match=False)
@@ -557,6 +573,10 @@ class Gateway:
             dialect = policy.D_OLLAMA if listener == OLLAMA and raw_path.startswith("/api/") else policy.D_OPENAI
             msg = "method not allowed" if status == 405 else "not found"
             return await self._error(send, dialect, status, msg, rid, h)
+        if route.cls == PAIR or (route.kind == "preflight" and policy.pair_path(raw_path)):
+            proxied = bool(server and server[1] in self.proxied_ports)
+            local_ip = norm_ip(server[0]) if server and server[0] else ""
+            return await self._pair(route, receive, send, h, ip, rid, now, local_ip, listener, method, raw_path, proxied)
         if route.kind == "preflight":
             return await self._preflight(send, h, rid, listener, raw_path)
         ua = h.get("user-agent", "")
@@ -602,6 +622,8 @@ class Gateway:
                 return await self._revoke_self(send, rid, h, decision.token, decision.secret, ip, app)
             if route.kind == "home":
                 return await self._home(send, h, local_ip, rid)
+            if route.kind == "ca":
+                return await self._ca_route(send, rid, h)
 
             # the body: read whole (the gateway needs `stream` and `model`), within the limit, the memory budget and
             # the time limits (a client that sends a body slowly or never cannot hold the connection for ever)
@@ -1164,7 +1186,8 @@ class Gateway:
                 "auth": "open" if w is not None and time.time() < w.until else "enforced",
                 "open_until": datetime.fromtimestamp(w.until).astimezone().isoformat(timespec="seconds")
                 if w is not None and time.time() < w.until else None,
-                "gateway": config.VERSION, "features": list(status.FEATURES)}
+                "gateway": config.VERSION, "features": list(status.FEATURES),
+                "pairing": "open" if self.pairing.is_open(time.time()) else "closed", "https": self.https_info()}
         await self._plain(send, 200, json_dumps(body), rid, self._cors_headers(h))
 
     # ------------------------------------------------------------------------------------------------- the status
@@ -1323,6 +1346,396 @@ class Gateway:
         out = {"revoked": True, "name": row["name"], **({"secret_only": True} if secret_only else {})}
         await self._plain(send, 200, json_dumps(out), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
 
+    # ------------------------------------------------------------------------------------------ HTTPS for apps: the CA
+    def _ca(self) -> cafile.CA | None:
+        """The CA that signs what apps see on the API's HTTPS port: StartOS's root CA behind StartOS (net.https_ca, which
+        docker/prepare.sh writes), else the console's private CA, which signs the gateway's own TLS port."""
+        if self.net.https_ca:
+            return self._cafile.get(Path(self.net.https_ca))
+        return self._cafile.get(config.TLS_DIR / "ca.crt") if self.https_live else None
+
+    def https_info(self) -> dict | None:
+        """/health's `https`: the API's HTTPS port, and where its CA is when this server can serve it.  None: no HTTPS.
+        No fingerprint here: /health travels over plain HTTP too, so the fingerprint comes from the console, outcrop
+        console ca, or a pairing's answer."""
+        port = self.net.https_public_port or (self.net.https_port if self.https_live else 0)
+        if not port:
+            return None
+        return {"port": port, **({"ca": CA_PATH} if self._ca() is not None else {})}
+
+    def https_details(self) -> dict | None:
+        """For the console and outcrop (the control socket): https_info and the CA's fingerprint."""
+        info = self.https_info()
+        if info is None:
+            return None
+        ca = self._ca()
+        return {**info, "ca": CA_PATH if ca else None, "ca_sha256": ca.sha256 if ca else None,
+                "ca_from": ("startos" if self.net.https_ca or self.startos else "console") if ca else None,
+                "startos": self.startos or bool(self.net.proxied_port)}
+
+    async def _ca_route(self, send, rid: str, h: dict) -> None:
+        """GET /v1/outcrop/ca.crt: the CA certificate, PEM.  Public: a certificate is no secret, and an app compares its
+        fingerprint with one it got another way (the console, a pairing's answer) before trusting it."""
+        ca = self._ca() if self.https_info() is not None else None
+        if ca is None:
+            if self.startos or self.net.proxied_port:
+                msg = ("this server's HTTPS port uses StartOS's certificate and the server could not read StartOS's root "
+                       "CA: trust your StartOS server's root CA instead (download it from StartOS's own interface)")
+            else:
+                msg = "this server's API has no HTTPS port, so there is no certificate authority for it"
+            return await self._plain(send, 404, json_dumps({"error": {"message": msg, "type": "not_found_error",
+                                                                      "code": "no_ca"}}), rid, self._cors_headers(h))
+        await send({"type": "http.response.start", "status": 200,
+                    "headers": [(b"content-type", b"application/x-pem-file"), (b"content-length", str(len(ca.pem)).encode()),
+                                (b"content-disposition", b'attachment; filename="outcrop-ca.crt"'),
+                                (b"cache-control", b"no-cache"), (b"x-request-id", rid.encode()), *self._cors_headers(h)]})
+        await send({"type": "http.response.body", "body": ca.pem})
+
+    def _https_for(self, host: str) -> dict | None:
+        """What a paired computer needs to move to HTTPS: the address (on the name it paired under), and the CA's
+        fingerprint, which it checks the certificate it fetches from CA_PATH against."""
+        info = self.https_info()
+        if info is None:
+            return None
+        ca = self._ca()
+        h = f"[{host}]" if ":" in host else host
+        return {"url": f"https://{h}:{info['port']}", "port": info["port"], "ca": CA_PATH if ca else None,
+                "ca_sha256": ca.sha256 if ca else None}
+
+    # ------------------------------------------------------------------------------------------------------- pairing
+    async def _audit(self, kind: str, summary: str, *, actor: str = "gateway", source: str = "", level: str = "info",
+                     details: dict | None = None) -> None:
+        def write():
+            db.add_event(self.store.open(), kind, summary, actor=actor, source=source, level=level, details=details)
+        await self.store.call(write)
+
+    def _pair_publish(self) -> None:
+        self.hub.publish("pair", **self.pairing.public(time.time()))
+
+    async def _revoke_unpaired(self) -> None:
+        """At start: a token approved by pairing and not collected before the gateway stopped has no holder (its plaintext
+        was only in the gateway's memory).  Revoked now rather than left to its two-minute expiry."""
+        def sweep():
+            con = self.store.open()
+            gone = tokens.revoke_unpaired(con, by="gateway", reason="not collected: the gateway restarted")
+            for t in gone:
+                db.add_event(con, "pair.uncollected", f"pairing: token {t['name']!r} was not collected before the gateway "
+                             "restarted; revoked", actor="gateway", level="warn", details={"token_id": t["id"]})
+            return gone
+        try:
+            if await self.store.call(sweep):
+                await self.reload()
+        except Exception:
+            log.exception("revoking uncollected pairing tokens failed (they expire by themselves)")
+
+    async def _pair_tick(self, now: float) -> None:
+        """Once a second: the window that ran out, the waiting requests it took, the approved tokens nobody collected."""
+        async with self._pair_lock:
+            closed, dropped, uncollected = self.pairing.tick(now)
+        if not (closed or dropped or uncollected):
+            return
+        try:
+            if closed is not None:
+                await self._audit("pair.close", "pairing closed by itself (its time ran out)", details={"reason": "expired"})
+            for r in dropped:
+                await self._audit("pair.expire", f"pairing: the request from {r.name!r} ({r.ip}) ended with the window, "
+                                  "not approved", source=r.ip, details={"request": r.id, "name": r.name})
+            for r in uncollected:
+                tid = r.approval.token_id
+
+                def revoke(tid=tid, r=r):
+                    con = self.store.open()
+                    try:
+                        tokens.revoke(con, tid, by="gateway", reason="not collected")
+                    except tokens.TokenError:
+                        pass                    # revoked meanwhile in the console, or gone
+                    db.add_event(con, "pair.uncollected", f"pairing: {r.name!r} did not collect its token in "
+                                 f"{pairing.UNCOLLECTED_S / 60:.0f} minutes; revoked", actor="gateway", source=r.ip,
+                                 level="warn", details={"token_id": tid, "request": r.id})
+                await self.store.call(revoke)
+            if uncollected:
+                await self.reload()
+        except Exception:
+            log.exception("recording the end of a pairing failed")
+        self._pair_publish()
+
+    async def _pair_refuse(self, send, rid: str, ip: str, listener: str, method: str, path: str, ua: str, app: str,
+                           now: float, status_: int, code: str, message: str, retry_after: float | None = None) -> None:
+        """A pairing request refused: counted, logged and told to the console like any refused request (an address
+        trying pairing shows on the Access page), and answered without CORS headers whatever the settings allow."""
+        self.counts["denied"] += 1
+        reason = f"pairing: {code}"
+        self.hub.publish("auth.fail", rid=rid, ip=ip, app=app, path=path, listener=listener, status=status_, reason=reason,
+                         token=None, bad_credential=False)
+        if self.denylog.allow(ip, now):
+            self.recorder.add({"rid": rid, "started_at": now, "ended_at": now, "listener": listener, "client_ip": ip,
+                               "user_agent": ua[:300], "app": app, "token_id": None, "auth": "denied",
+                               "auth_reason": reason, "method": method, "path": path[:300], "route_class": PAIR,
+                               "status": status_, "outcome": "denied"}, want_match=False)
+        extra = [(b"cache-control", b"no-store")]
+        if retry_after:
+            extra.append((b"retry-after", str(max(1, math.ceil(retry_after))).encode()))
+        await self._plain(send, status_, error_body(policy.D_OPENAI, status_, message, code), rid, extra)
+
+    async def _pair_body(self, receive, h: dict) -> dict | tuple[int, str, str]:
+        """The request's JSON object, 1 KiB at most, or (status, code, message)."""
+        cl = h.get("content-length")
+        if cl is not None:
+            try:
+                if int(cl) > pairing.BODY_MAX:
+                    return 413, "body_too_large", f"the body is over {pairing.BODY_MAX} bytes"
+            except ValueError:
+                return 400, "invalid_request", "invalid Content-Length"
+        data = b""
+        deadline = time.monotonic() + BODY_IDLE_S
+        while True:
+            try:
+                m = await asyncio.wait_for(receive(), max(0.1, deadline - time.monotonic()))
+            except asyncio.TimeoutError:
+                return 408, "timeout", "the request body did not arrive in time"
+            if m["type"] == "http.disconnect":
+                raise ClientGone()
+            data += m.get("body", b"")
+            if len(data) > pairing.BODY_MAX:
+                return 413, "body_too_large", f"the body is over {pairing.BODY_MAX} bytes"
+            if not m.get("more_body"):
+                break
+        try:
+            body = json.loads(data or b"{}")
+        except (ValueError, RecursionError):
+            return 400, "invalid_request", "send a JSON object"
+        if not isinstance(body, dict):
+            return 400, "invalid_request", "send a JSON object"
+        return body
+
+    async def _pair(self, route: policy.Route, receive, send, h: dict, ip: str, rid: str, now: float, local_ip: str,
+                    listener: str, method: str, raw_path: str, proxied: bool) -> None:
+        """POST /v1/outcrop/pair and /v1/outcrop/pair/collect (docs/CHAT-API.md, "Pairing"): answered here, never held,
+        never passed on.  A browser can neither start nor collect a pairing: any Origin or Sec-Fetch-Site header, or a
+        Host that is not one of this server's names, is refused, and no CORS preflight is answered."""
+        path = raw_path.split("?")[0]
+        ua = h.get("user-agent", "")
+        app = apps.recognize(ua, h)
+
+        async def refuse(status_: int, code: str, message: str, retry_after: float | None = None):
+            await self._pair_refuse(send, rid, ip, listener, method, path, ua, app, now, status_, code, message,
+                                    retry_after)
+
+        if route.kind == "preflight":
+            return await refuse(403, "browser_refused", "pairing does not answer web pages")
+        if "origin" in h or "sec-fetch-site" in h:
+            return await refuse(403, "browser_refused", "pairing does not answer web pages: send no Origin or "
+                                "Sec-Fetch-Site header")
+        host = policy.host_of(h.get("host"))
+        if not host or host not in (self.names | {local_ip} if local_ip else self.names):
+            return await refuse(403, "host_refused", "this server does not answer to that host name (add it to the "
+                                "gateway's hosts if it is yours)")
+        ask = route.kind == "pair-ask"
+        if not (self.pairing.is_open(now) if ask else self.pairing.answers(now)):
+            return await refuse(403, "pairing_closed", "pairing is not open on this server: in the Outcrop console "
+                                "choose Connect, then Pair a device (or run outcrop pair open on the server)")
+        body = await self._pair_body(receive, h)
+        if isinstance(body, tuple):
+            return await refuse(*body)
+        try:
+            if ask:
+                out_status, out = await self._pair_ask(body, ip, host, app, proxied, now)
+            else:
+                out_status, out = await self._pair_collect(body, ip, now)
+        except pairing.PairError as e:
+            return await refuse(e.status, e.code, str(e), e.retry_after)
+        extra = [(b"cache-control", b"no-store")]
+        if out_status == 503:
+            extra.append((b"retry-after", b"5"))
+        await self._plain(send, out_status, json_dumps(out), rid, extra)
+
+    async def _pair_ask(self, body: dict, ip: str, host: str, app: str, proxied: bool, now: float) -> tuple[int, dict]:
+        subnet = pairing.lan_subnet(ip, self._lan_nets, proxied=proxied, trusted=self.trusted_proxies,
+                                    startos=self.startos)
+        async with self._pair_lock:
+            r, secret = self.pairing.ask(now, ip, body, subnet=subnet, app=app, host=host)
+            try:
+                await self._audit("pair.ask", f"pairing: {r.name!r} asks from {ip} ({', '.join(r.wants)})", source=ip,
+                                  details={"request": r.id, "name": r.name, "wants": r.wants, "app": app,
+                                           "subnet": subnet, "code": r.code[:4]})
+            except Exception:
+                self.pairing.forget(r)
+                log.exception("recording a pairing request failed")
+                return 503, {"error": {"message": "the server cannot write its audit log right now; try again shortly",
+                                       "type": "server_error", "code": "unavailable"}}
+        self._pair_publish()
+        w = self.pairing.window
+        return 201, {"id": r.id, "code": f"{r.code[:4]}-{r.code[4:]}", "secret": secret, "name": r.name,
+                     "wants": r.wants, "expires_at": w.until, "expires_in": max(0, round(w.until - now)),
+                     "poll_s": pairing.POLL_S}
+
+    async def _pair_collect(self, body: dict, ip: str, now: float) -> tuple[int, dict]:
+        async with self._pair_lock:
+            r = self.pairing.collect(now, ip, body)
+            if r.state == "waiting":
+                w = self.pairing.window
+                until = w.until if w else now
+                return 202, {"status": "waiting", "expires_at": until, "expires_in": max(0, round(until - now)),
+                             "poll_s": pairing.POLL_S}
+            if r.state in ("rejected", "expired"):
+                self.pairing.forget(r)
+                msg = ("the request was rejected in the console" if r.state == "rejected"
+                       else "pairing closed before the request was approved")
+                return 410, {"status": r.state, "error": {"message": msg, "type": "invalid_request_error",
+                                                          "code": f"pairing_{r.state}"}}
+            a = r.approval
+
+            def finish():
+                con = self.store.open()
+                tok, old = tokens.finish_pairing(con, a.token_id, name=a.name, expires_at=a.expires_at,
+                                                 replace_id=a.replace_id, by="pairing", source=ip)
+                db.add_event(con, "pair.collect", f"pairing: {tok['name']!r} collected its token from {ip}"
+                             + (f"; token {old['name']!r} it replaces revoked" if old else ""), actor="gateway",
+                             source=ip, details={"token_id": tok["id"], "request": r.id,
+                                                 "replaced": old["id"] if old else None})
+                return tok, old
+            try:
+                tok, old = await self.store.call(finish)
+            except tokens.TokenError:
+                self.pairing.forget(r)
+                return 410, {"status": "expired", "error": {"message": "the approved token is no longer waiting (revoked "
+                                                            "in the console, or not collected in time)",
+                                                            "type": "invalid_request_error", "code": "pairing_expired"}}
+            except Exception:
+                log.exception("finishing a pairing failed")
+                return 503, {"error": {"message": "the server cannot write its database right now; ask again shortly",
+                                       "type": "server_error", "code": "unavailable"}}
+            self.pairing.forget(r)
+            if old is not None:
+                self.tokens.mark_revoked(old["id"], old["revoked_at"])
+                self.cancel(token_id=old["id"], reason="the token was replaced by pairing", by="the gateway")
+            await self.reload()
+        self._pair_publish()
+        return 200, {"status": "approved", "token": a.plaintext, "token_id": tok["id"], "name": tok["name"],
+                     "scopes": tok["scopes"], "networks": tok["cidrs"], "listeners": tok["listeners"],
+                     "expires_at": tok["expires_at"], "replaced": old["name"] if old else None,
+                     "https": self._https_for(r.host)}
+
+    async def pair_control(self, method: str, path: str, req: dict) -> tuple[int, dict]:
+        """The control socket's /pair routes (the console, outcrop pair): the list, open, close, approve, reject."""
+        now = time.time()
+        by, source = str(req.get("by") or "console")[:64], str(req.get("source") or "")[:64]
+        if method == "GET" and path == "/pair":
+            return 200, {**self.pairing.public(now), "https": self.https_details()}
+        if method != "POST":
+            return 404, {"error": "not found"}
+        async with self._pair_lock:
+            if path == "/pair/open":
+                try:
+                    seconds = float(req.get("seconds") or pairing.WINDOW_MAX_S)
+                except (TypeError, ValueError):
+                    return 400, {"error": "seconds must be a number"}
+                if not 0 < seconds <= pairing.WINDOW_MAX_S:
+                    return 400, {"error": f"a pairing window lasts {pairing.WINDOW_MAX_S / 60:.0f} minutes at most"}
+                multi = bool(req.get("multi"))
+                w = self.pairing.open(now, seconds, by, multi)
+                await self._audit("pair.open", f"pairing opened for {seconds / 60:.0f} min "
+                                  f"({'several computers' if multi else 'one computer'})", actor=by, source=source,
+                                  details={"until": w.until, "multi": multi})
+                out = (200, self.pairing.public(now))
+            elif path == "/pair/close":
+                dropped = self.pairing.close(now)
+                await self._audit("pair.close", "pairing closed", actor=by, source=source, details={"reason": "closed"})
+                for r in dropped:
+                    await self._audit("pair.expire", f"pairing: the request from {r.name!r} ({r.ip}) ended with the "
+                                      "window, not approved", source=r.ip, details={"request": r.id, "name": r.name})
+                out = (200, self.pairing.public(now))
+            elif path == "/pair/reject":
+                r = self.pairing.find(str(req.get("id") or req.get("code") or ""))
+                if r is None or r.state != "waiting":
+                    return 404, {"error": "no such waiting request"}
+                r.state, r.gone_at = "rejected", now
+                await self._audit("pair.reject", f"pairing: the request from {r.name!r} ({r.ip}) rejected", actor=by,
+                                  source=source, details={"request": r.id, "name": r.name, "ip": r.ip})
+                out = (200, self.pairing.public(now))
+            elif path == "/pair/approve":
+                out = await self._pair_approve(req, by, source, now)
+            else:
+                return 404, {"error": "not found"}
+        self._pair_publish()
+        return out
+
+    async def _pair_approve(self, req: dict, by: str, source: str, now: float) -> tuple[int, dict]:
+        """Approve a waiting request: by its id and the last four characters of its code (the console), or by its whole
+        code (outcrop pair approve, on the server).  The token is made now, valid for two minutes; collecting it sets the
+        expiry chosen here, and revokes the token it replaces."""
+        if req.get("id"):
+            r = self.pairing.requests.get(str(req["id"]))
+            if r is None or r.state != "waiting":
+                return 404, {"error": "no such waiting request"}
+            if not pairing.Pairing.code_matches(r, str(req.get("last4") or "")):
+                return 400, {"error": "those are not the last four characters of the code on the computer's screen",
+                             "field": "code"}
+        else:
+            code = pairing.norm_code(req.get("code"))
+            r = next((x for x in self.pairing.requests.values() if x.code == code), None)
+            if r is None or r.state != "waiting":
+                return 404, {"error": "no waiting request has that code (give the whole code the computer shows)"}
+        scopes = req.get("scopes") or list(r.wants)
+        if not isinstance(scopes, list) or not scopes or any(s not in r.wants for s in scopes):
+            return 400, {"error": f"scopes: what it asked for ({', '.join(r.wants)}) or less", "field": "scopes"}
+        scopes = [s for s in pairing.WANTS if s in scopes]
+        network = req.get("network") or ("subnet" if r.subnet else "address")
+        if network == "subnet" and r.subnet:
+            cidrs = [r.subnet]
+        elif network == "address":
+            cidrs = [pairing.host_network(r.ip)]
+        else:
+            return 400, {"error": "network: subnet (only for a request from this server's LAN) or address",
+                         "field": "network"}
+        try:
+            expires_at = tokens.parse_expiry(str(req.get("expires") or "90d"), now)
+            name = tokens.check_name(str(req.get("name") or r.name))
+        except tokens.TokenError as e:
+            return 400, {"error": str(e)}
+        replace = bool(req.get("replace"))
+
+        def make():
+            con = self.store.open()
+            old = con.execute("SELECT id, kind FROM tokens WHERE name=? AND revoked_at IS NULL", (name,)).fetchone()
+            if old is not None and not replace:
+                raise tokens.TokenError(f"a token named {name!r} already exists: replace it, or choose another name")
+            if old is not None and old["kind"] != "user":
+                raise tokens.TokenError(f"token {name!r} is one of the server's own; choose another name")
+            if replace and old is None:
+                raise tokens.TokenError(f"there is no token named {name!r} to replace")
+            made_as = f"{name[:40]} pairing {secrets.token_hex(3)}" if old is not None else name
+            tok, plain = tokens.create(con, self.pepper, made_as, scopes=scopes, listeners=pairing.LISTENERS,
+                                       cidrs=cidrs, expires_at=now + pairing.UNCOLLECTED_S, kind="pairing",
+                                       notes=f"paired from {r.ip}" + (f" ({r.app})" if r.app and r.app != "unknown" else ""),
+                                       by=by, source=source)
+            db.add_event(con, "pair.approve", f"pairing: {name!r} from {r.ip} approved ({', '.join(scopes)}; "
+                         f"{cidrs[0]}" + (f"; replaces token {name!r} once collected" if old is not None else "") + ")",
+                         actor=by, source=source, details={"request": r.id, "token_id": tok["id"], "scopes": scopes,
+                                                           "cidrs": cidrs, "expires_at": expires_at, "ip": r.ip,
+                                                           "replace": old["id"] if old is not None else None})
+            return tok, plain, (old["id"] if old is not None else None)
+        try:
+            tok, plain, replace_id = await self.store.call(make)
+        except tokens.TokenError as e:
+            return 400, {"error": str(e), "field": "name"}
+        except Exception:
+            log.exception("approving a pairing failed")
+            return 503, {"error": "the server cannot write its database right now; try again shortly"}
+        r.state = "approved"
+        r.approval = pairing.Approval(tok["id"], plain, name, scopes, cidrs, expires_at, replace_id, by, now,
+                                      now + pairing.UNCOLLECTED_S)
+        await self.reload()
+        w = self.pairing.window
+        if w is not None and not w.multi:
+            dropped = self.pairing.close(now)
+            await self._audit("pair.close", "pairing closed: its one computer was approved", actor=by, source=source,
+                              details={"reason": "paired"})
+            for d in dropped:
+                await self._audit("pair.expire", f"pairing: the request from {d.name!r} ({d.ip}) ended with the "
+                                  "window, not approved", source=d.ip, details={"request": d.id, "name": d.name})
+        return 200, {"ok": True, "request": r.public(now), **self.pairing.public(now)}
+
     # ------------------------------------------------------------------------------------------------------- control
     def state(self) -> dict:
         w = self.settings.open
@@ -1342,6 +1755,7 @@ class Gateway:
             "counts": dict(self.counts), "tokens": len([t for t in self.tokens.by_id.values() if not t.revoked_at]),
             "capture": self.settings.capture, "listen": {"openai": self.net.openai_port, "ollama": self.net.ollama_port,
                                                          "https": self.net.https_port or None},
+            "https": self.https_details(), "pairing": self.pairing.public(now),
         }
 
     def cancel(self, request_id: str | None = None, token_id: str | None = None, reason: str = "",
@@ -1421,6 +1835,11 @@ class Control:
             if not isinstance(hid, (str, type(None))):
                 return await self._json(send, 400, {"error": "hold_id is a string"})
             return await self._json(send, 200, {"released": gw.release(hid)})
+        if path == "/https" and method == "GET":
+            return await self._json(send, 200, gw.https_details() or {"port": None})
+        if path.startswith("/pair"):
+            status_, out = await gw.pair_control(method, path, req)
+            return await self._json(send, status_, out)
         if method == "POST" and path == "/cancel":
             rid, tid = req.get("request_id"), req.get("token_id")
             if not isinstance(rid, (str, type(None))) or not isinstance(tid, (str, type(None))):

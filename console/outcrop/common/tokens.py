@@ -300,6 +300,46 @@ def end_secret(con: sqlite3.Connection, token_id: str, secret: str, by: str = ""
     return tok
 
 
+def finish_pairing(con: sqlite3.Connection, token_id: str, *, name: str, expires_at: float | None,
+                   replace_id: str | None, by: str = "", source: str = "") -> tuple[dict, dict | None]:
+    """A paired token is collected (gateway/pairing.py): in one transaction, the token it replaces is revoked, it takes
+    its name, the expiry chosen at approval replaces its two-minute one, and it becomes an ordinary token (kind 'user').
+    Returns (the token, the one revoked or None).  TokenError when it is no longer a pairing token waiting to be collected
+    (revoked meanwhile, past its two minutes, or gone)."""
+    now = time.time()
+    with db.tx(con):
+        tok = get(con, token_id)
+        if tok is None or tok["kind"] != "pairing" or tok["revoked_at"] or (tok["expires_at"] or 0) <= now:
+            raise TokenError("this pairing's token is no longer waiting to be collected")
+        old = None
+        if replace_id:
+            o = get(con, replace_id)
+            if o is not None and not o["revoked_at"] and o["kind"] == "user":
+                con.execute("UPDATE tokens SET revoked_at=?, revoked_by=?, revoke_reason=? WHERE id=?",
+                            (now, by, "replaced by pairing", o["id"]))
+                db.add_event(con, "token.revoke", f"token {o['name']!r} revoked (replaced by pairing)", actor=by,
+                             source=source, level="warn", details={"token_id": o["id"], "replaced_by": token_id})
+                old = get(con, o["id"])
+        final = check_name(name)
+        if final != tok["name"] and con.execute("SELECT 1 FROM tokens WHERE name=? AND revoked_at IS NULL AND id != ?",
+                                                (final, token_id)).fetchone():
+            final = tok["name"]             # taken meanwhile by another token: it keeps the name it was made with
+        con.execute("UPDATE tokens SET kind='user', name=?, expires_at=? WHERE id=?", (final, expires_at, token_id))
+    return get(con, token_id), old
+
+
+def revoke_unpaired(con: sqlite3.Connection, by: str = "gateway", reason: str = "not collected") -> list[dict]:
+    """Revoke every pairing token still waiting to be collected (kind 'pairing'): when the gateway starts, nothing holds
+    their plaintext any more.  Returns the ones revoked."""
+    out = []
+    for r in con.execute("SELECT id FROM tokens WHERE kind='pairing' AND revoked_at IS NULL").fetchall():
+        try:
+            out.append(revoke(con, r["id"], by=by, reason=reason))
+        except TokenError:
+            continue
+    return out
+
+
 def update(con: sqlite3.Connection, ref: str, *, by: str = "", source: str = "", **fields) -> dict:
     """Change a token's settings: name, notes, scopes, listeners, cidrs, expires_at, rpm, concurrency."""
     tok = find(con, ref)

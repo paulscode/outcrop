@@ -112,6 +112,13 @@ class Net:
     # The console on plain HTTP behind that same proxy (presets.json console.proxied_port): no certificate of its own and
     # no port 80; 0: off (HTTPS on console_port with the private CA, as on Ubuntu).
     console_proxied_port: int = 0
+    # The port apps reach the API's HTTPS at when it is not https_port: behind StartOS's proxy (proxied_port), the port
+    # StartOS assigned, which docker/prepare.sh writes here from the package's interface; 0: https_port when it runs.
+    https_public_port: int = 0
+    # The certificate authority that signs what apps see on that HTTPS port, served at GET /v1/outcrop/ca.crt: behind
+    # StartOS, StartOS's root CA (written by docker/prepare.sh); empty: the console's private CA (tls/ca.crt) when the
+    # gateway's own HTTPS port runs.
+    https_ca: str = ""
 
     @property
     def strata_url(self) -> str:
@@ -148,6 +155,8 @@ def net(cfg: dict | None = None) -> Net:
         console_port=int(c.get("port", 443)),
         console_http_port=int(c.get("http_port", 80)),
         console_proxied_port=int(c.get("proxied_port", 0) or 0),
+        https_public_port=int(g.get("https_public_port", 0) or 0),
+        https_ca=str(g.get("https_ca", "") or ""),
     )
 
 
@@ -176,6 +185,26 @@ def lan_addresses() -> list[str]:
             out.append(a)
     except (OSError, subprocess.SubprocessError):
         pass
+    return out
+
+
+def lan_networks() -> list:
+    """The networks of this machine's LAN interfaces (192.168.1.0/24, an IPv6 /64), from `ip`, with the same interfaces
+    left out as lan_addresses(): no loopback, link-local, container or VPN networks.  Empty when `ip` cannot say."""
+    out: list = []
+    try:
+        r = subprocess.run(["ip", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return out
+    if r.returncode != 0:
+        return out
+    for line in r.stdout.splitlines():
+        f = line.split()
+        if len(f) >= 4 and f[2] in ("inet", "inet6") and not f[1].startswith(VIRTUAL_IF):
+            try:
+                out.append(ipaddress.ip_interface(f[3]).network)
+            except ValueError:
+                continue
     return out
 
 
