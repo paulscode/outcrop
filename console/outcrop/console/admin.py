@@ -117,6 +117,13 @@ def cmd_ca(a) -> int:
         print(f"{B}Server certificate:{X} {', '.join(st['server_names'])}; valid until {st['server_not_after'][:10]} "
               f"({st['days_left']} days; renewed 30 days before)")
     print(f"{D}The certificate file: {tls.paths()['ca_crt']}  (also at http://{socket.gethostname()}.local/ca.crt){X}")
+    try:
+        net = config.net()
+    except (OSError, ValueError):
+        net = None
+    if net is not None and net.https_port:
+        print(f"{D}Apps: the API's HTTPS port {net.https_port} uses this CA; they can fetch it from "
+              f"http://{socket.gethostname()}.local:{net.openai_port}/v1/outcrop/ca.crt and compare its fingerprint.{X}")
     return 0
 
 

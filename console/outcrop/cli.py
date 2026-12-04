@@ -1,4 +1,4 @@
-"""The outcrop commands for API access and the console: token, auth, gateway, audit, console, alerts, desktop.
+"""The outcrop commands for API access and the console: token, pair, auth, gateway, audit, console, alerts, desktop.
 
 Standard library only (outcrop runs it with the system Python); the few commands that need the console's packages
 (`console passwd`) run themselves again with the console's Python.
@@ -341,6 +341,90 @@ def cmd_gateway(a):
     die(f"unknown gateway command {act!r}")
 
 
+# ----------------------------------------------------------------------------------------------------------- pairing
+
+def pair_line(r: dict) -> str:
+    a = r.get("approved")
+    if a:
+        left = max(0, a["collect_by"] - time.time())
+        state = f"{G}approved{X} as {a['name']!r}, waiting to be collected ({left:.0f} s left)"
+    else:
+        state = f"{Y}waiting{X} for approval"
+    return (f"  {B}{r['code']}-····{X}  {r['name']:20s} {r['ip']:15s} {r['app'] or '':14s} wants "
+            f"{', '.join(r['wants'])}; {state}")
+
+
+def cmd_pair(a):
+    """outcrop pair: the server's side of pairing a computer (gateway/pairing.py).  On the server you are already the
+    administrator, so approve takes the whole code the computer shows."""
+    act = a.action or "list"
+
+    def call(method, path, body=None):
+        r = LC.gateway(method, path, {**(body or {}), "by": WHO, "source": src()} if method == "POST" else None)
+        if r is None:
+            die("the gateway is not running: pairing needs it (outcrop gateway status)")
+        if r.get("error"):
+            die(r["error"])
+        return r
+
+    if act == "open":
+        try:
+            secs = tokens.parse_duration(a.arg or "10m")
+        except TokenError as e:
+            die(str(e))
+        if not 0 < secs <= 600:
+            die("a pairing window lasts 10 minutes at most")
+        w = call("POST", "/pair/open", {"seconds": secs, "multi": a.multi})
+        print(f"pairing is {G}open{X} for {secs / 60:.0f} min, until {when(w['until'], False)} "
+              f"({'several computers' if a.multi else 'it closes once one computer is approved'})")
+        print(f"{D}On the computer: fieldbook setup (or its pairing step). Then here: outcrop pair list, and "
+              f"outcrop pair approve CODE with the whole code it shows.{X}")
+        return
+    if act == "close":
+        call("POST", "/pair/close")
+        print("pairing closed; requests still waiting ended")
+        return
+    if act == "list":
+        st = call("GET", "/pair")
+        if st["open"]:
+            print(f"{B}Pairing:{X} {G}open{X} until {when(st['until'], False)} (by {st['by']}"
+                  f"{', several computers' if st['multi'] else ''})")
+        else:
+            print(f"{B}Pairing:{X} closed  {D}(outcrop pair open [10m] opens it){X}")
+        for r in st["requests"]:
+            print(pair_line(r))
+        if st["open"] and not st["requests"]:
+            print(f"  {D}no computer has asked yet{X}")
+        return
+    if act == "approve":
+        if not a.arg:
+            die("outcrop pair approve CODE: the whole code the computer shows, like ABCD-EFGH")
+        body = {"code": a.arg, "expires": a.expires or "90d", "replace": a.replace}
+        if a.scope:
+            body["scopes"] = tokens.norm_scopes(a.scope)
+        if a.address_only:
+            body["network"] = "address"
+        if a.new_name:
+            body["name"] = a.new_name
+        r = call("POST", "/pair/approve", body)["request"]
+        ap = r["approved"]
+        print(f"{G}approved{X}: token {ap['name']!r} ({', '.join(ap['scopes'])}; from {', '.join(ap['networks'])}"
+              f"{'; replaces the token of that name once collected' if ap['replace'] else ''}). The computer collects it "
+              f"within {pairing_left(ap)}; if it does not, the token is revoked.")
+        return
+    if act == "reject":
+        if not a.arg:
+            die("outcrop pair reject CODE: the code as outcrop pair list shows it (its first four characters)")
+        call("POST", "/pair/reject", {"code": a.arg})
+        print("rejected")
+        return
+    die(f"unknown pair command {act!r}")
+
+
+def pairing_left(ap: dict) -> str:
+    return f"{max(0, ap['collect_by'] - time.time()):.0f} s"
+
+
 def bypass():
     """Emergency: Strata itself serves the LAN on port 8080 with one new token as its key (a model restart)."""
     if LC.SP.bypass():
@@ -587,6 +671,17 @@ def parser() -> argparse.ArgumentParser:
     sc.add_argument("action", nargs="?", choices=["list", "add", "remove", "on", "off"])
     sc.add_argument("args", nargs="*")
     sc.add_argument("--days", help="mon,tue,... (default every day)")
+    pa = sub.add_parser("pair", help="pair a computer: it asks, you approve")
+    pa.add_argument("action", nargs="?", choices=["open", "close", "list", "approve", "reject"])
+    pa.add_argument("arg", nargs="?", help="(open) how long, 10m at most; (approve) the whole code; (reject) its code")
+    pa.add_argument("--multi", action="store_true", help="(open) for several computers: stay open after one is approved")
+    pa.add_argument("--scope", help="(approve) inference, web: what it asked for or less (default: what it asked for)")
+    pa.add_argument("--address-only", action="store_true",
+                    help="(approve) only from its address, not its LAN subnet (the default when it came from your LAN)")
+    pa.add_argument("--expires", help="(approve) 30d, 90d (default), 365d, never or a date")
+    pa.add_argument("--name", dest="new_name", help="(approve) another name for the token")
+    pa.add_argument("--replace", action="store_true",
+                    help="(approve) revoke the token of the same name once the computer has its new one")
     sub.add_parser("console", help="console account, sessions, URL, CA").add_argument("rest", nargs=argparse.REMAINDER)
     sub.add_parser("alerts", help="Telegram alerts").add_argument("rest", nargs=argparse.REMAINDER)
     d = sub.add_parser("desktop", help="the graphical desktop")
@@ -597,7 +692,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     a = parser().parse_args(argv)
     fn = {"token": cmd_token, "auth": cmd_auth, "gateway": cmd_gateway, "audit": cmd_audit, "console": cmd_console,
-          "alerts": cmd_alerts, "desktop": cmd_desktop, "schedule": cmd_schedule}.get(a.cmd)
+          "alerts": cmd_alerts, "desktop": cmd_desktop, "schedule": cmd_schedule, "pair": cmd_pair}.get(a.cmd)
     if a.cmd == "desktop" and os.environ.get("OUTCROP_PLATFORM") == "startos":
         print("outcrop desktop is for an Ubuntu server; a StartOS server has no desktop of its own", file=sys.stderr)
         return 2

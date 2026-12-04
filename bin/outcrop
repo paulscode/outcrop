@@ -24,6 +24,8 @@ API access (the gateway on ports 8080 and 11434):
   outcrop token list | create NAME [--save FILE] | import NAME | show NAME | rotate NAME [--grace 24h]
                | revoke NAME [--disconnect]
                | set NAME [--scope ...] [--expires 30d] [--cidr 192.168.1.0/24] [--listener ollama] [--rpm N] [--concurrency N]
+  outcrop pair open [10m] [--multi] | close | list | approve CODE [--scope inference] [--address-only]
+               [--expires 90d] [--name NAME] [--replace] | reject CODE     a computer asks for a token, you approve
   outcrop auth [open 30m [--only IP] [--listener ollama] | close | tokenless on|off [--only IP]]
   outcrop gateway status | restart [--when-idle] [--timeout S] | wait-idle [--console] [--timeout S] | bypass | restore
   outcrop audit [-n 50] [--kind token.*]
@@ -526,7 +528,7 @@ CMDS = {"status": cmd_status, "list": cmd_list, "switch": cmd_switch, "use": cmd
         "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart, "logs": cmd_logs, "log": cmd_logs, "test": cmd_test,
         "bench": cmd_bench, "connect": cmd_connect, "presets": cmd_list, "boot-start": cmd_boot_start,
         "profile": cmd_profile, "profiles": cmd_profile, "setting": cmd_setting, "settings": cmd_setting}
-OUTCROP = {"token", "tokens", "auth", "gateway", "audit", "console", "alerts", "desktop", "schedule"}
+OUTCROP = {"token", "tokens", "pair", "auth", "gateway", "audit", "console", "alerts", "desktop", "schedule"}
 
 if __name__ == "__main__":
     a = sys.argv[1:] or ["status"]
