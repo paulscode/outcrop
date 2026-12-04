@@ -161,3 +161,23 @@ def test_an_expiry_under_an_hour_is_refused(c):
     r = c.post(f"/api/pairing/{d['id']}/approve", json={"code": d["code"][5:], "scopes": ["inference"], "expires": "30m"},
                headers=H)
     assert r.status_code == 400 and r.json()["field"] == "expires"
+
+
+def test_the_console_answers_at_a_tunnel_address(stack, tmp_path, monkeypatch):
+    """An OpenVPN tun0 address is still one of the server's own names: the console accepts its page's changes there."""
+    from outcrop.common import config
+
+    class R:
+        returncode = 0
+        stdout = ("2: eth0    inet 10.20.30.4/24 scope global eth0\n"
+                  "5: tun0    inet 10.8.0.1/24 scope global tun0\n")
+    monkeypatch.setattr(config.subprocess, "run", lambda *a, **kw: R())
+    auth.set_password(stack.con, "dev", PW)
+    app = create_app(Options(dev=False, https=False, strata_url=stack.fake.url, db_path=stack.db_path, fake_units=True,
+                             gateway_sock=stack.sock_path, web_dist=tmp_path / "dist"))
+    with TestClient(app, base_url="http://10.8.0.1") as cl:
+        hdr = {"X-Outcrop": "1", "Origin": "http://10.8.0.1"}
+        assert cl.post("/api/auth/login", json={"username": "dev", "password": PW}, headers=hdr).status_code == 200
+        assert cl.post("/api/pairing/open", json={}, headers=hdr).status_code == 200
+        bad = cl.post("/api/pairing/close", headers={"X-Outcrop": "1", "Origin": "http://10.99.0.1"})
+        assert bad.status_code == 403

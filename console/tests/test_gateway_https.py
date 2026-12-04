@@ -5,6 +5,8 @@ import base64
 import hashlib
 import time
 
+from pathlib import Path
+
 import httpx
 import pytest
 from cryptography import x509
@@ -199,3 +201,39 @@ def test_startos_gives_the_port_of_the_name_the_computer_paired_under(startos, t
 def test_net_reads_the_ports_by_name():
     n = config.net({"gateway": {"https_ports": {"Your-Server.local": 49443, "192.0.2.5": "50443", "bad": "x", "z": 0}}})
     assert n.https_ports == {"your-server.local": 49443, "192.0.2.5": 50443}
+
+
+def test_ipv6_names_are_one_key_whatever_their_form(startos, tmp_path):
+    n = config.net({"gateway": {"https_ports": {"[2001:DB8:0::1]": 50443, "Your-Server.local": 49443}}})
+    assert n.https_ports == {"2001:db8::1": 50443, "your-server.local": 49443}
+    startos.gw.net.https_ports = n.https_ports
+    for host in ("2001:db8:0:0::1", "2001:DB8::1", "[2001:db8::1]"):
+        assert startos.gw._https_for(host)["port"] == 50443
+    assert startos.gw._https_for("2001:db8::1")["url"] == "https://[2001:db8::1]:50443"
+    assert startos.gw._https_for("YOUR-SERVER.local")["port"] == 49443
+
+
+def test_ports_with_other_digits_are_left_out():
+    n = config.net({"gateway": {"https_ports": {"a": "٤٤٣", "b": "²", "c": "443", "d": "123456"}}})
+    assert n.https_ports == {"c": 443}
+
+
+def test_prepare_reads_ports_without_failing_on_strange_digits(tmp_path):
+    """docker/prepare.sh's presets step, run alone: odd ports are left out rather than stopping the start (set -e)."""
+    import re
+    import subprocess
+    import sys as _sys
+    src = (Path(__file__).resolve().parents[2] / "docker" / "prepare.sh").read_text()
+    py = re.search(r"<<'PY'\n(.*?)\nPY\n", src, re.S).group(1)
+    presets = tmp_path / "presets.json"
+    presets.write_text("{}")
+    ca = tmp_path / "root.crt"
+    ca.write_text("x")
+    r = subprocess.run([_sys.executable, "-", str(presets), "10.0.3.1", "your-server.local", "٤٤٣", str(ca),
+                        "your-server.local=49443,[2001:DB8::1]=50443,bad=²,x=99999"], input=py, text=True,
+                       capture_output=True)
+    assert r.returncode == 0, r.stderr
+    import json as _json
+    g = _json.loads(presets.read_text())["gateway"]
+    assert g["https_public_port"] == 0 and g["https_ca"] == str(ca)
+    assert g["https_ports"] == {"your-server.local": 49443, "2001:db8::1": 50443}

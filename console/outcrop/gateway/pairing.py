@@ -62,12 +62,13 @@ class Approval:
     name: str                       # the name the token gets when collected
     scopes: list[str]
     cidrs: list[str]
-    expires_s: float | None         # the expiry chosen, counted from the collection; None: it does not expire
+    expires_s: float | None         # the expiry chosen as a duration (90d), counted from the collection
     exact: bool                     # "only this address": collected from that very address, not its IPv6 /64
     replace_id: str | None          # the token revoked when this one is collected
     by: str
     at: float
     collect_by: float
+    expires_on: float | None = None     # the expiry chosen as a date (2030-01-31): that very moment; neither: never
 
 
 @dataclass
@@ -94,7 +95,7 @@ class Request:
         return {"id": self.id, "name": self.name, "ip": self.ip, "app": self.app, "wants": list(self.wants),
                 "code": self.code[:4], "created_at": self.created_at, "state": self.state, "subnet": self.subnet,
                 "approved": None if a is None else {"name": a.name, "scopes": a.scopes, "networks": a.cidrs,
-                                                    "expires_s": a.expires_s, "replace": a.replace_id is not None,
+                                                    "expires_s": a.expires_s, "expires_on": a.expires_on, "replace": a.replace_id is not None,
                                                     "by": a.by, "collect_by": a.collect_by}}
 
 

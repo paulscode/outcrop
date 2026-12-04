@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import socket
 import time
@@ -1400,7 +1401,7 @@ class Gateway:
         ca = self._ca()
         # behind StartOS each name can have its own HTTPS port (net.https_ports, from the package's interface): the one
         # for the name the computer paired under, else the one /health lists
-        port = self.net.https_ports.get(host.lower(), info["port"])
+        port = self.net.https_ports.get(config.host_key(host), info["port"])
         h = f"[{host}]" if ":" in host else host
         return {"url": f"https://{h}:{port}", "port": port, "ca": CA_PATH if ca else None,
                 "ca_sha256": ca.sha256 if ca else None}
@@ -1596,7 +1597,7 @@ class Gateway:
             a = r.approval
 
             # the expiry chosen counts from now, the collection, not from the approval
-            expires_at = now + a.expires_s if a.expires_s is not None else None
+            expires_at = now + a.expires_s if a.expires_s is not None else a.expires_on
 
             def finish():
                 con = self.store.open()
@@ -1703,13 +1704,17 @@ class Gateway:
         else:
             return 400, {"error": "network: subnet (only for a request from this server's LAN) or address",
                          "field": "network"}
+        expires_text = str(req.get("expires") or "90d").strip()
         try:
-            expires_at = tokens.parse_expiry(str(req.get("expires") or "90d"), now)
+            expires_at = tokens.parse_expiry(expires_text, now)
             name = tokens.check_name(str(req.get("name") or r.name))
         except tokens.TokenError as e:
             return 400, {"error": str(e)}
-        expires_s = None if expires_at is None else expires_at - now
-        if expires_s is not None and expires_s < pairing.EXPIRY_MIN_S:
+        # a duration (90d) counts from the collection; a date (2030-01-31) stays that date
+        on_date = expires_at is not None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires_text) is not None
+        expires_s = None if expires_at is None or on_date else expires_at - now
+        expires_on = expires_at if on_date else None
+        if expires_at is not None and expires_at - now < pairing.EXPIRY_MIN_S:
             return 400, {"error": "a paired token expires an hour after it is collected at the soonest",
                          "field": "expires"}
         replace = bool(req.get("replace"))
@@ -1739,7 +1744,8 @@ class Gateway:
             db.add_event(con, "pair.approve", f"pairing: {name!r} from {r.ip} approved ({', '.join(scopes)}; "
                          f"{cidrs[0]}" + (f"; replaces token {name!r} once collected" if old is not None else "") + ")",
                          actor=by, source=source, details={"request": r.id, "token_id": tok["id"], "scopes": scopes,
-                                                           "cidrs": cidrs, "expires_s": expires_s, "ip": r.ip,
+                                                           "cidrs": cidrs, "expires_s": expires_s,
+                                                           "expires_on": expires_on, "ip": r.ip,
                                                            "replace": old["id"] if old is not None else None})
             return tok, plain, (old["id"] if old is not None else None)
         try:
@@ -1751,7 +1757,7 @@ class Gateway:
             return 503, {"error": "the server cannot write its database right now; try again shortly"}
         r.state = "approved"
         r.approval = pairing.Approval(tok["id"], plain, name, scopes, cidrs, expires_s, network == "address", replace_id,
-                                      by, now, now + pairing.UNCOLLECTED_S)
+                                      by, now, now + pairing.UNCOLLECTED_S, expires_on)
         await self.reload()
         w = self.pairing.window
         if w is not None and not w.multi:

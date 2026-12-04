@@ -790,8 +790,11 @@ def test_tunnels_and_vpns_are_no_lan(monkeypatch):
             ("wg0", "10.11.0.2/24"), ("nebula1", "10.12.0.2/16"), ("tailscale0", "100.64.0.2/32"),
             ("zt0", "10.13.0.2/24"), ("docker0", "172.17.0.1/16")])
     monkeypatch.setattr(config.subprocess, "run", lambda *a, **kw: R())
+    # pairing's subnet offer: the LAN alone, never a tunnel's or a VPN's network
     assert config.lan_networks() == [ipaddress.ip_network("10.20.30.0/24")]
-    assert config.lan_addresses() == ["10.20.30.4"]
+    # the server's own addresses (its names, its certificate, the console's Origin check): every interface but the
+    # containers' bridges, tailscale, ZeroTier and WireGuard, as before pairing: the console stays reachable over a tunnel
+    assert config.lan_addresses() == ["10.20.30.4", "10.8.0.2", "10.9.0.2", "10.10.0.2", "10.12.0.2"]
 
 
 def test_a_name_held_by_a_pairing_token_in_the_database_has_the_same_message(stack):
@@ -819,3 +822,20 @@ def test_the_replaced_token_is_refused_at_once_even_when_the_reload_fails(stack,
     assert got["replaced"] == "swap"
     r = httpx.post(stack.url + "/v1/chat/completions", json=chat(), headers={"Authorization": f"Bearer {old}"})
     assert r.status_code == 401
+
+
+def test_a_date_expiry_stays_that_date(stack, monkeypatch):
+    open_(stack)
+    d = ask(stack.url, "dated").json()
+    ap = approve(stack, d["id"], last4(d), expires="2030-01-31")["request"]["approved"]
+    on = tokens.parse_expiry("2030-01-31")
+    assert ap["expires_s"] is None and ap["expires_on"] == on
+    real = time.time
+    time.sleep(1.05)
+    late = real() + 90
+    monkeypatch.setattr(time, "time", lambda: late)
+    try:
+        got = collect(stack.url, d["id"], d["secret"]).json()
+    finally:
+        monkeypatch.setattr(time, "time", real)
+    assert got["expires_at"] == on                         # not moved by the 90 s it waited

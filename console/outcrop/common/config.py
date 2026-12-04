@@ -13,6 +13,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -160,15 +161,18 @@ def net(cfg: dict | None = None) -> Net:
         console_proxied_port=int(c.get("proxied_port", 0) or 0),
         https_public_port=int(g.get("https_public_port", 0) or 0),
         https_ca=str(g.get("https_ca", "") or ""),
-        https_ports={str(k).lower(): int(v) for k, v in (g.get("https_ports") or {}).items()
-                     if str(v).isdigit() and 0 < int(v) < 65536},
+        https_ports={host_key(k): int(v) for k, v in (g.get("https_ports") or {}).items()
+                     if re.fullmatch(r"[0-9]{1,5}", str(v)) and 0 < int(v) < 65536},
     )
 
 
-# interfaces that are not the LAN: containers' bridges, and tunnels and VPNs (whose "subnet" would be everyone on them)
-VIRTUAL_IF = ("docker", "br-", "veth", "virbr", "lxc", "cni", "flannel", "tailscale", "zt", "wg", "tun", "tap", "ppp",
-              "nebula", "ipsec", "gre", "vti", "sit", "ip6tnl", "ip6gre", "l2tp", "vpn", "ham", "utun", "nordlynx",
-              "mullvad", "proton")
+# interfaces whose addresses are not this server's own names on the LAN (containers' bridges, tailscale, ZeroTier,
+# WireGuard): lan_addresses() leaves them out of the names the console and the gateway answer to and of the certificate
+VIRTUAL_IF = ("docker", "br-", "veth", "virbr", "lxc", "cni", "flannel", "tailscale", "zt", "wg")
+# and, for pairing's subnet offer only (lan_networks()), every tunnel and VPN too: a request over one comes from a
+# network that is everyone on it, so it is offered only its own address.  The console stays reachable at their addresses
+NOT_LAN_IF = VIRTUAL_IF + ("tun", "tap", "ppp", "nebula", "ipsec", "gre", "vti", "sit", "ip6tnl", "ip6gre", "l2tp", "vpn",
+                           "ham", "utun", "nordlynx", "mullvad", "proton")
 
 
 def lan_addresses() -> list[str]:
@@ -196,9 +200,19 @@ def lan_addresses() -> list[str]:
     return out
 
 
+def host_key(host) -> str:
+    """A host name or address as a key: lower case, without brackets, an IP address in its one canonical form
+    (2001:DB8:0::1 and [2001:db8::1] are the same key)."""
+    h = str(host).strip().strip("[]").lower()
+    try:
+        return str(ipaddress.ip_address(h))
+    except ValueError:
+        return h
+
+
 def lan_networks() -> list:
-    """The networks of this machine's LAN interfaces (192.168.1.0/24, an IPv6 /64), from `ip`, with the same interfaces
-    left out as lan_addresses(): no loopback, link-local, container or VPN networks.  Empty when `ip` cannot say."""
+    """The networks of this machine's LAN interfaces (192.168.1.0/24, an IPv6 /64), from `ip`: no loopback, link-local,
+    container, tunnel or VPN networks (NOT_LAN_IF).  Empty when `ip` cannot say."""
     out: list = []
     try:
         r = subprocess.run(["ip", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=3)
@@ -208,7 +222,7 @@ def lan_networks() -> list:
         return out
     for line in r.stdout.splitlines():
         f = line.split()
-        if len(f) >= 4 and f[2] in ("inet", "inet6") and not f[1].startswith(VIRTUAL_IF):
+        if len(f) >= 4 and f[2] in ("inet", "inet6") and not f[1].startswith(NOT_LAN_IF):
             try:
                 out.append(ipaddress.ip_interface(f[3]).network)
             except ValueError:

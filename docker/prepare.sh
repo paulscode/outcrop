@@ -68,15 +68,20 @@ if [ -s "$OUTCROP_HOME/presets.json" ]; then
   fi
   as python3 - "$OUTCROP_HOME/presets.json" "$proxy" "${OUTCROP_HOSTS:-}" "${OUTCROP_HTTPS_PORT:-}" "$root_ca" \
     "${OUTCROP_HTTPS_PORTS:-}" <<'PY'
-import json, os, sys
+import ipaddress, json, os, re, sys
 path, proxy, hosts = sys.argv[1], sys.argv[2], [h for h in sys.argv[3].split(",") if h]
-https_port = int(sys.argv[4]) if sys.argv[4].isdigit() else 0
+https_port = int(sys.argv[4]) if re.fullmatch(r"[0-9]{1,5}", sys.argv[4]) else 0
 root_ca = sys.argv[5] if os.path.exists(sys.argv[5]) else ""
 ports = {}
 for item in sys.argv[6].split(","):
     name, _, port = item.rpartition("=")
-    if name and port.isdigit() and 0 < int(port) < 65536:
-        ports[name.strip("[]").lower()] = int(port)
+    if name and re.fullmatch(r"[0-9]{1,5}", port) and 0 < int(port) < 65536:
+        key = name.strip("[]").lower()
+        try:
+            key = str(ipaddress.ip_address(key))  # one form per address, as the gateway looks it up (config.host_key)
+        except ValueError:
+            pass
+        ports[key] = int(port)
 c = json.load(open(path))
 g = c.setdefault("gateway", {})
 g.update({"enabled": True, "listen": "::", "port": 8080, "ollama_port": 11434, "https_port": 0, "proxied_port": 8443,
