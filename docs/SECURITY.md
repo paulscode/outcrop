@@ -87,7 +87,8 @@ outcrop token import NAME < value.txt       # keep a key your apps already use
 
 | Class | Routes | Needs |
 | --- | --- | --- |
-| public | `GET /` and Strata's page assets (`/web/*`, `/fonts/*`); `GET /health`; `OPTIONS` | nothing |
+| public | `GET /` and Strata's page assets (`/web/*`, `/fonts/*`); `GET /health`; `GET /v1/outcrop/ca.crt` (the CA of the API's HTTPS port, 8080 only); `OPTIONS` | nothing |
+| pair | `POST /v1/outcrop/pair`, `/v1/outcrop/pair/collect` (8080 and its HTTPS twin only) | no token: an open pairing window and pairing's own rules ([Pairing](#pairing)); never from a browser |
 | self | `GET /v1/outcrop/status`, `DELETE /v1/outcrop/token` (both ports) | any valid token, whatever its scopes; never without one, not even while open or with the token-less option, nor beside a key that is no token |
 | inference | `POST /v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/responses` (and sub-paths), `/v1/images/generations`; `GET /v1/models`, `/models`, `/v1/images/files/*`; on 11434: `/api/tags`, `/api/show`, `/api/chat`, `/api/generate`, `/api/version`, `/api/ps` and the `/v1` chat routes | `inference` or `admin` |
 | telemetry | `GET /metrics`, `/metrics/prometheus`, `/v1/telemetry`, `/v1/status`, `/slots`, `/props` | `telemetry` or `admin` |
@@ -101,8 +102,9 @@ every route. Credentials are read from `Authorization: Bearer …` or `x-api-key
 API's own error format (OpenAI, Anthropic, Ollama), so SDKs show a readable message.
 
 `/health` is public and carries what Strata's own `/health` does (model name, context, picture support, loaded), which
-Strata's chat page needs, plus the auth mode and `features` (`["status", "self-revoke"]`: the two endpoints below
-exist).
+Strata's chat page needs, plus the auth mode, `features` (`["status", "self-revoke", "pairing", "ca"]`: the endpoints
+below exist), whether a pairing window is open (`pairing`), and the API's HTTPS port with where its CA is (`https`, no
+fingerprint: it travels over plain HTTP).
 
 `/v1/outcrop/status` ([CHAT-API.md](CHAT-API.md#the-servers-status-for-apps)) is answered by the gateway itself, like
 `/health`: never held during a switch, and not against the token's own limits (rate or concurrency), so polling it cannot
@@ -135,6 +137,88 @@ rotation replaced (still in its grace, or rotated away a moment before), it ends
 must not take the new computer's key with it, and an old key that leaked cannot. A request carrying two different
 valid tokens (`Authorization` and `x-api-key`) gets a 400 and revokes neither. A page on an origin listed for CORS
 may call it: the gateway's preflight allows `DELETE` on this path, and on no other.
+
+## Pairing
+
+Pairing ([CHAT-API.md](CHAT-API.md#pairing-a-computer-for-apps)) lets a computer get a token without anyone copying one:
+it asks, you approve it where you are signed in, and the token goes to that computer, named after it and limited to
+your network. It adds two endpoints that answer without a token, so it must never become a way to get a token without
+someone signed in to the console saying yes.
+
+| Rule | Value |
+| --- | --- |
+| Pairing answers | only while a window is open; otherwise both endpoints answer 403 and store nothing |
+| A window | 10 minutes at most; closed when you close it, when the gateway restarts, and once its one computer is approved unless you chose "more than one computer" |
+| Who opens it | someone signed in to the console (Connect → Pair a device); `outcrop pair open` on the server |
+| What can be asked for | `inference`, `web`; anything else is refused before it reaches your list |
+| What is granted | what was asked for, or less; `web` needs your password again, as for any token |
+| The token works | on the API port and its HTTPS twin, not the Ollama port; from the LAN subnet the request came from (by default) when that is a real LAN address, else only from its address |
+| Waiting at once | 5 in a window, 3 from one address (an IPv6 /64 counts as one address) |
+| Asking | 6 a minute from one address (or /64), then 429 |
+| Collecting | once a second for one request, 120 a minute from one address; with the request's id, its secret and from the address it asked from (for IPv6, the same /64) |
+| The code | 8 characters from 31 that cannot be confused (no `0 O 1 I L`); the console shows the first 4, you type the last 4 (one guess in 923,521) |
+| The secret | 256 random bits; the gateway keeps only its HMAC |
+| A wrong secret, an unknown id, another address, a collected request | the same 404 |
+| The token while it waits | made at approval with a two-minute expiry; its plaintext only in the gateway's memory, never in a log; collecting it sets the expiry you chose; not collected in time, it is revoked; a gateway restart revokes it at start |
+| "Replace pauls-laptop" | the old token is revoked when the new one is collected, not when you approve; the server's own tokens cannot be replaced |
+| Browsers | any `Origin` or `Sec-Fetch-Site` header, or a `Host` that is not one of the server's names: 403, without CORS headers whatever the CORS settings; no preflight is answered for these paths |
+| Body | 1 KiB at most; the name is checked against the token-name rule when the request arrives |
+| Every step | an audit entry: `pair.open`, `pair.ask` (name, address), `pair.approve` (by whom, scopes, network), `pair.reject`, `pair.collect`, `pair.close`, `pair.expire` (a request the window took with it), `pair.uncollected` (revoked) |
+
+A refused pairing request is logged and counted like any refused request: it shows on the Access page's list and
+counts toward the alert for a burst of refused requests.
+
+**"A real LAN address."** The subnet is offered only for a request that arrived straight from the client (not
+through the port behind a reverse proxy, nor from a trusted proxy's own address) on a server that sees its LAN, from an
+address inside the network of one of the server's own LAN interfaces (no container, VPN or tunnel interfaces): a
+private IPv4 network, or an IPv6 /64 or narrower. A request through a tunnel, a proxy on the server or its internal
+bridge comes from an address whose "subnet" would be all such traffic, so only that address is offered. Inside
+StartOS's container the gateway cannot see the LAN's interfaces, so on StartOS a paired token is always limited to the
+computer's own address.
+
+**What someone on your network can and cannot do:**
+
+| Attempt | Result |
+| --- | --- |
+| Ask while no window is open | 403; nothing is stored |
+| Ask while your window is open | A request appears in your list, with their address. Without your approval it is nothing, and it ends with the window |
+| Call themselves `pauls-laptop`, hoping you approve the wrong one | Their code is not the one on your laptop's screen; you type the four characters from that screen, and theirs do not match |
+| Fill the list so your computer cannot ask | They hold 3 places from one address, so two addresses can fill a window. You see their addresses and can reject them, which frees the places |
+| Collect your computer's token | They need its secret, sent only to your computer, and must come from its address |
+| Guess a secret | 256 bits; one try a second per request; the same answer for every failure |
+| Approve their own request | That needs your console session and its own protections (session cookie, `X-Outcrop` header, same-origin check) |
+| A web page in your browser starting or collecting a pairing | Refused: it carries an `Origin` |
+| Ask for `admin` | Refused before it reaches your list |
+| Get a token you approved for someone else, later | The request is forgotten when the token is collected; an uncollected token is revoked after two minutes |
+| Listen on the network | **On plain HTTP they can read the code, the secret and the token as they pass**, as they can read a token on every later request over HTTP. A computer that already trusts the server's certificate pairs over HTTPS and none of it is readable. Pairing over HTTP is no worse than using a token over HTTP, and no better |
+
+What remains is approving a request you did not check; typing four characters from the other screen is there to make
+that hard to do by habit. `/health` says whether a window is open, to anyone on the LAN: they could find that out by
+asking. While an approved token waits to be collected, or a rejected request has not yet been told, the collect
+endpoint answers (404 for anyone else) rather than 403: someone probing it learns that a pairing is under way, nothing
+more.
+
+**HTTPS through pairing.** A paired computer's answer carries what it needs to move to HTTPS: the HTTPS address (on the
+name it paired under) and the fingerprint of the CA that signs that port. It then fetches the CA from
+`/v1/outcrop/ca.crt` and trusts it only if the fingerprint matches. Over plain HTTP, here is what an attacker on the
+network path can and cannot do with that:
+
+- **Only listening** (passive): they read the fingerprint, which is no secret, and the token, as above. They cannot
+  make the computer trust anything; once it has moved to HTTPS with the real CA, its later requests are unreadable to
+  them. So pairing over HTTP and then moving to HTTPS is strictly better than staying on HTTP: the exposure is the
+  pairing itself, not every request after it.
+- **Changing traffic during the pairing** (active, on path at that moment): they can swap the fingerprint and the CA
+  for their own, and so keep reading the computer's later "HTTPS" requests. But such an attacker can already take the
+  token from the pairing answer, or show the user their own request's code, so the fingerprint gives them nothing they
+  did not have: no weaker than using a token over HTTP. What they do not get: a CA trusted beyond this server, because
+  an app must trust the CA for this server's address only, never in the computer's system store. The console's CA is
+  also name-constrained to this server's names; an attacker's need not be, which is why the scope must be the app's.
+- **Arriving after the pairing** (active later): they cannot substitute a CA any more; the computer checks the
+  certificate against the fingerprint it already has, and refuses theirs.
+- **Checking:** an app can show the fingerprint it received, and the Connect page and `outcrop console ca` show the
+  real one, so a person can compare them once. A computer that already trusts the server's certificate pairs over HTTPS,
+  and none of the above applies.
+- `/health` lists the HTTPS port but no fingerprint, since it travels over plain HTTP and proves nothing.
 
 ## What the gateway sends on
 

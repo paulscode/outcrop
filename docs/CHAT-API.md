@@ -228,7 +228,7 @@ needs no token, says whether the server is up.
 
 ```ts
 interface Status {
-  server: { version: string; features: string[] } // features: ['status', 'self-revoke'], as /health has them
+  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca'], as /health has them
   engine: {
     state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
     reason: string // why it is not ready, in words; '' when it is
@@ -336,7 +336,7 @@ interface Request {
 
 ```json
 {
-  "server":  {"version": "0.1.0", "features": ["status", "self-revoke"]},
+  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
   "speed":   {"reads_tok_s": 200.0, "writes_tok_s": 44.0},
@@ -388,6 +388,127 @@ curl -s -X DELETE http://YOUR-SERVER.local:8080/v1/outcrop/token -H "Authorizati
 ```json
 {"revoked": true, "name": "laptop"}
 {"revoked": true, "name": "laptop", "secret_only": true}
+```
+
+## Pairing a computer, for apps
+
+An app gets its own token without anyone copying one: it asks the server, someone signed in to the console approves it
+by typing four characters from the app's screen, and the token goes straight to the app. Pairing answers only while a
+window is open (Connect → **Pair a device** in the console, or `outcrop pair open` on the server), never from a web
+page. `/health` lists `"pairing"` in its `features` and says `"pairing": "open"` or `"closed"`, so an app can say "open
+pairing in your console first" instead of failing. The rules and what they defend against are in
+[SECURITY.md](SECURITY.md#pairing).
+
+**The flow:**
+
+1. `GET /health`. With `"pairing": "closed"`, tell the person to open it (Connect → Pair a device), then ask again.
+2. `POST /v1/outcrop/pair` with `{"name": "pauls-laptop", "wants": ["inference"]}` (`"web"` too for the web tools).
+   Show the `code` it returns (`WXYZ-4821`) and the time left; keep the `id` and the `secret` to yourself.
+3. `POST /v1/outcrop/pair/collect` with `{"id": …, "secret": …}` every `poll_s` seconds (2), from the same address
+   (for IPv6, the same /64) and over the same address family. A 202 says it still waits; the 200 carries the token,
+   once. Write it where only the user can read it (a 0600 file).
+
+Both are on the API port (`:8080`) and its HTTPS twin, not the Ollama port, and both take a JSON body of 1 KiB at
+most. Send no `Origin` and no `Sec-Fetch-Site` header, and a `Host` that is one of the server's names: anything else is
+a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
+
+**`POST /v1/outcrop/pair`** `{"name": string, "wants"?: ["inference"] | ["inference", "web"] | ["web"]}`
+
+- `name`: 1 to 64 letters, digits, spaces or `. _ @ -`, starting with a letter or digit (a token's name). Checked now:
+  400 `invalid_name`.
+- `wants`: what the token may do; `["inference"]` when left out. Anything but `inference` and `web` (`admin`,
+  `telemetry`) is a 400 `invalid_wants`.
+- **201:** `{"id": "pr_…", "code": "WXYZ-4821", "secret": "…", "name": "pauls-laptop", "wants": ["inference"],
+  "expires_at": 1794019600.0, "expires_in": 587, "poll_s": 2}`. `expires_at` is when the window closes, and the request
+  with it unless approved by then.
+- **403** `pairing_closed` (no window open: nothing is stored), `browser_refused`, `host_refused`. **400**
+  `invalid_request` (not a JSON object), `invalid_name`, `invalid_wants`. **413** `body_too_large`. **429**
+  `rate_limit_exceeded` (6 asks a minute from one address or IPv6 /64) or `pairing_full` (5 requests already wait in
+  the window, or 3 from this address or /64), with `Retry-After`. **503** `unavailable` (the server cannot write its
+  audit log).
+
+**`POST /v1/outcrop/pair/collect`** `{"id": string, "secret": string}`
+
+- **202** `{"status": "waiting", "expires_at": …, "expires_in": 412, "poll_s": 2}`: not approved yet.
+- **200**, once:
+
+  ```json
+  {"status": "approved", "token": "lls_Ab12Cd34_…", "token_id": "Ab12Cd34", "name": "pauls-laptop",
+   "scopes": ["inference"], "networks": ["192.168.1.0/24"], "listeners": ["openai"], "expires_at": 1801795200.0,
+   "replaced": null,
+   "https": {"url": "https://YOUR-SERVER.local:8443", "port": 8443, "ca": "/v1/outcrop/ca.crt",
+             "ca_sha256": "3F:A2:…:9C"}}
+  ```
+
+  `networks` is where the token works from: the LAN subnet the request came from, or only its address (`/32`, `/128`).
+  `listeners: ["openai"]`: the API port and its HTTPS twin, not the Ollama port. `expires_at` is null for a token that
+  does not expire. `replaced` names the token this one replaced (revoked now), if the console chose that. `https` is null
+  when the server's API has no HTTPS port; its `ca` and `ca_sha256` are null when the server cannot give the CA
+  (StartOS without its root: trust StartOS's root CA instead). See [HTTPS for apps](#https-for-apps) for how to use it.
+- **410** `{"status": "rejected", "error": {…, "code": "pairing_rejected"}}` or `{"status": "expired", …
+  "pairing_expired"}`: rejected in the console, or the window closed first, or the approved token was not collected in
+  time. Said once; ask again from step 1.
+- **404** `not_found`: a wrong secret, an unknown id, another address, or a request already collected; the same answer
+  for each. **429** `rate_limit_exceeded`: more than once a second for one request, or 120 a minute from one address,
+  with `Retry-After`. **403** `pairing_closed`: no window is open and nothing waits to be collected. **503**: the server
+  cannot write its database; ask again (the approval waits).
+
+The approved token is made at approval with an expiry two minutes away, and gets the expiry chosen in the console when
+it is collected. A token not collected in those two minutes is revoked; so is one the gateway still held when it
+restarted. The request and the token's plaintext live only in the gateway's memory, never in a log.
+
+```sh
+curl -s http://YOUR-SERVER.local:8080/v1/outcrop/pair -H 'Content-Type: application/json' \
+  -d '{"name": "pauls-laptop", "wants": ["inference"]}'
+curl -s http://YOUR-SERVER.local:8080/v1/outcrop/pair/collect -H 'Content-Type: application/json' \
+  -d '{"id": "pr_…", "secret": "…"}'
+```
+
+## HTTPS for apps
+
+The API answers over HTTPS too: on Ubuntu on the gateway's port 8443 with the console's certificate (its private,
+name-constrained CA); on StartOS on the port StartOS assigned to the "OpenAI and Anthropic API (HTTPS)" interface, with
+StartOS's certificate. `/health` says where:
+
+```json
+"https": {"port": 8443, "ca": "/v1/outcrop/ca.crt"}
+```
+
+`https` is null when the API has no HTTPS port, and `ca` is missing when the server cannot serve its CA. `/health`
+carries no fingerprint on purpose: it travels over plain HTTP, where it could be changed.
+
+`GET /v1/outcrop/ca.crt` (API port, no token) is the CA certificate that signs the HTTPS port's certificate, PEM
+(`application/x-pem-file`): on Ubuntu the console's CA, on StartOS StartOS's root CA. A 404 `no_ca` when there is none
+(no HTTPS port, or StartOS did not give its root: then trust StartOS's root CA, downloaded from StartOS itself). The
+feature is `"ca"` in `features`.
+
+A certificate fetched over plain HTTP proves nothing by itself. Trust it only once its SHA-256 fingerprint (over the
+DER bytes, upper-case hex pairs separated by colons, as `openssl x509 -noout -fingerprint -sha256` prints it) matches one
+you got another way: the `https.ca_sha256` of a pairing's answer, the console's Connect page (HTTPS for apps), or
+`outcrop console ca` on the server. Trust it for this server's address only (as the app's own CA for these requests,
+`NODE_EXTRA_CA_CERTS` for a Node app it starts), never in the computer's system store. The console's CA can sign only
+for this server's own names and addresses; StartOS's root can sign for the StartOS server's.
+
+## Thinking controls on Strata
+
+What changes how the model thinks, as **measured** on the real engine (Strata 0.1.57) through the gateway, not as
+documented by Strata, which does not document these. Other engines (the dense preset's llama.cpp) differ.
+
+- **On or off:** `"chat_template_kwargs": {"enable_thinking": false}` turns thinking off for a request, `true` on. A
+  top-level `"enable_thinking"` is ignored.
+- **How hard, per request:** `"reasoning_effort"` at the top level or inside `chat_template_kwargs`, with `low`,
+  `medium` or `xhigh`; `high` is taken as `xhigh` and `max` as `xhigh`, and `minimal` or `none` turn thinking off. It
+  only adds a sentence to the system prompt. `low` shortens the reasoning modestly; `medium` reasons about as long as
+  `xhigh`. Because it changes the prompt, every change of effort within a conversation makes the engine read the whole
+  prompt again (no cache reuse for that turn): keep one effort for a conversation.
+- **A cap:** `"thinking_budget_tokens"` at the top level caps the reasoning without touching the prompt, so the cache is
+  kept. Small budgets cost accuracy. `thinking_budget` and `thinking_token_budget` are ignored.
+- **The default:** with none of these, the reasoning appears to stop at about `max_tokens − 1024`.
+
+```json
+{"model": "qwen3.8-flash-next", "max_tokens": 8192, "reasoning_effort": "low",
+ "chat_template_kwargs": {"enable_thinking": true}, "thinking_budget_tokens": 2048,
+ "messages": [{"role": "user", "content": "…"}]}
 ```
 
 ## The dev stack

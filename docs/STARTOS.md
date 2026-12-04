@@ -47,6 +47,17 @@ sideloaded package installs anywhere, but its engine starts only on hardware a [
 Every app needs a token, as on Ubuntu. The two plain-HTTP API ports are the ones most apps expect, and on them Outcrop
 sees each app's own address, so a token can be limited to the address of the device that uses it.
 
+**Pairing** (Connect → Pair a device in the console) works on StartOS as on Ubuntu, with one difference: inside its
+container Outcrop cannot see your LAN's subnet, so a paired token is always limited to the computer's own address. A
+computer whose address changes is paired again, or its token's networks widened on Access. There is no StartOS action
+that opens pairing; open it in the console.
+
+**HTTPS for apps:** the API's HTTPS interface uses StartOS's certificate, which chains to your StartOS server's root
+CA. Outcrop asks StartOS for that root at every start and serves it at `http://YOUR-SERVER.local:8080/v1/outcrop/ca.crt`;
+`/health` lists the port StartOS assigned (it can change), and a paired computer gets the root's fingerprint with its
+token. The Connect page shows the fingerprint. If StartOS does not give the root, the route answers 404 and the
+Connect page says so: download the root CA from StartOS itself and trust it on the computer.
+
 ## What is different from Ubuntu
 
 - **Security of the server itself** (firewall, SSH, updates) is StartOS's. The console's Security page checks only what
