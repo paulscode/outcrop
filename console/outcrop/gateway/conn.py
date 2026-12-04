@@ -12,8 +12,8 @@
   closes the request's connection to Strata, which cancels the work, as for a client that hangs up.  Keep-alive probes
   only a connection with nothing unacknowledged in flight, so it covers a request held or answered without streaming;
   once the gateway writes to a vanished client (a streamed answer, or the engine's SSE keep-alives passed on while it
-  reads the prompt), the kernel's retransmission timeout notices it instead: 15 minutes or more with Linux's
-  defaults (tcp_retries2).
+  reads the prompt), TCP_USER_TIMEOUT breaks the connection when what was written stays unacknowledged for
+  KEEPALIVE_USER_TIMEOUT_S (Linux's retransmissions alone take 15 minutes or more).  Either way about two minutes.
 
 The body's own time limits are in app.py (BODY_IDLE_S, BODY_TOTAL_S).
 """
@@ -34,11 +34,22 @@ MAX_PER_IP = 256
 KEEPALIVE_IDLE_S = 60       # silence before the first probe
 KEEPALIVE_INTVL_S = 10      # between probes
 KEEPALIVE_CNT = 5           # unanswered probes before the connection is broken: 60 + 5 * 10 s
+# Keep-alive probes only while nothing sent is unacknowledged, so it never fires for a client vanished mid-stream (a
+# streamed answer, or the engine's SSE keep-alives passed on while it reads the prompt): Linux's retransmissions give up
+# after 15 minutes or more.  TCP_USER_TIMEOUT bounds that to two minutes: the connection is broken once data sent stays
+# unacknowledged this long.  A live client's kernel acknowledges at once, whatever its app does.  But Linux also breaks a
+# connection whose peer keeps its window shut (zero) this long, though it answers the window probes: a client that
+# stops reading altogether once its buffers are full (megabytes, minutes of a streamed answer), not one that reads
+# slowly (reading about a sixteenth of its receive buffer within the timeout opens the window again).  With keep-alive
+# on, Linux also uses it in place of KEEPALIVE_CNT: an idle connection is broken this long after the peer was last
+# heard, once a probe has gone unanswered (120 s here, against 110 s from the three options alone).
+# test_gateway_conn.py checks all three
+KEEPALIVE_USER_TIMEOUT_S = 120
 
 
 def keepalive(sock) -> None:
-    """Turn on TCP keep-alive with the timings above on a client connection; where the system lacks one of the timing
-    options (they are Linux's; macOS has TCP_KEEPALIVE for the idle time), its own default stays."""
+    """Turn on TCP keep-alive with the timings above, and TCP_USER_TIMEOUT, on a client connection; where the system
+    lacks one of these options (they are Linux's; macOS has TCP_KEEPALIVE for the idle time), its own default stays."""
     if sock is None:
         return
     with contextlib.suppress(OSError):
@@ -48,6 +59,9 @@ def keepalive(sock) -> None:
             opt = getattr(socket, name, None)
             if opt is not None:
                 sock.setsockopt(socket.IPPROTO_TCP, opt, value)
+        opt = getattr(socket, "TCP_USER_TIMEOUT", None)
+        if opt is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, opt, int(KEEPALIVE_USER_TIMEOUT_S * 1000))     # milliseconds
 
 
 class GatewayProtocol(HttpToolsProtocol):

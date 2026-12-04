@@ -1,6 +1,7 @@
 """TCP keep-alive on the gateway's client connections (gateway/conn.py), and a connection that breaks without a FIN
 cancelling its request at the engine."""
 import asyncio
+import contextlib
 import errno
 import json
 import os
@@ -52,6 +53,8 @@ def test_client_connections_carry_tcp_keepalive(gstack):
                 assert sk.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) == conn.KEEPALIVE_IDLE_S == 60
                 assert sk.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL) == conn.KEEPALIVE_INTVL_S == 10
                 assert sk.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT) == conn.KEEPALIVE_CNT == 5
+                assert sk.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) == conn.KEEPALIVE_USER_TIMEOUT_S * 1000
+                assert conn.KEEPALIVE_USER_TIMEOUT_S == 120
 
 
 def test_keepalive_never_raises():
@@ -59,6 +62,43 @@ def test_keepalive_never_raises():
     a, b = socket.socketpair()               # a unix socket: no TCP options
     with a, b:
         conn.keepalive(a)
+
+
+def _zero_window(monkeypatch, read_every: float | None, seconds: float) -> OSError | None:
+    """Send as fast as possible for `seconds` on a connection with the gateway's options (TCP_USER_TIMEOUT 1 s) to a
+    live client that reads 64 KiB every `read_every` seconds, or never (None): the error the sender got, if any."""
+    monkeypatch.setattr(conn, "KEEPALIVE_USER_TIMEOUT_S", 1)
+    lsock = socket.create_server(("127.0.0.1", 0))
+    with lsock, socket.create_connection(lsock.getsockname()) as client:
+        server, _ = lsock.accept()
+        with server:
+            conn.keepalive(server)
+            server.setblocking(False)
+            end = time.time() + seconds
+            nxt = time.time()
+            client.setblocking(False)
+            while time.time() < end:
+                if read_every is not None and time.time() >= nxt:
+                    with contextlib.suppress(BlockingIOError):
+                        client.recv(65536)
+                    nxt = time.time() + read_every
+                try:
+                    server.send(b"x" * 65536)
+                except BlockingIOError:
+                    time.sleep(0.01)
+                except OSError as e:
+                    return e
+            err = server.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            return OSError(err, os.strerror(err)) if err else None
+
+
+@pytest.mark.skipif(not hasattr(socket, "TCP_USER_TIMEOUT"), reason="TCP_USER_TIMEOUT is Linux's")
+def test_user_timeout_keeps_a_slow_reader_and_drops_a_stalled_one(monkeypatch):
+    """A live client that reads, however slowly, keeps its connection past TCP_USER_TIMEOUT; one that stops reading
+    while its window is shut loses it after the timeout, though it answers the window probes (Linux's choice)."""
+    assert _zero_window(monkeypatch, 0.05, 4) is None
+    e = _zero_window(monkeypatch, None, 4)
+    assert e is not None and e.errno == errno.ETIMEDOUT, e
 
 
 def _send(stack, t: str, stream: bool) -> socket.socket:
@@ -116,9 +156,17 @@ def _probe(*args) -> dict:
 @pytest.mark.skipif(not _namespaces(), reason="needs unshare -rn and iptables (Linux user namespaces)")
 def test_a_vanished_client_is_noticed_by_keepalive():
     """A real vanished client, in a user and network namespace of its own: its packets are dropped (nothing reaches
-    the gateway, no FIN or RST) while its request waits in the prompt read, with no answer being written.  Keep-alive,
-    shortened to about 3 s, breaks the connection and Strata's work is cancelled; without it nothing happens."""
-    on = _probe("--wait", "10")
-    assert on["cancelled"] and on["after_s"] < 8, on
-    off = _probe("--off", "--wait", "6")
+    the gateway, no FIN or RST) while its request waits in the prompt read.  Keep-alive is shortened to about 3 s and
+    TCP_USER_TIMEOUT to 5 s.
+
+    - Not streamed, nothing written: keep-alive breaks the connection, after the user timeout (which replaces the probe
+      count), not sooner; Strata's work is cancelled.
+    - Streamed (the engine's SSE keep-alives passed on, unacknowledged, so keep-alive never probes): the user timeout
+      breaks it, and Strata's work is cancelled.
+    - With neither, nothing happens."""
+    idle = _probe("--wait", "12")
+    assert idle["cancelled"] and 3.5 < idle["after_s"] < 9, idle
+    streamed = _probe("--stream", "--wait", "12")
+    assert streamed["cancelled"] and streamed["after_s"] < 9, streamed
+    off = _probe("--stream", "--off", "--wait", "8")
     assert not off["cancelled"], off
