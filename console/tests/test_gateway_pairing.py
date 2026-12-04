@@ -803,3 +803,19 @@ def test_a_name_held_by_a_pairing_token_in_the_database_has_the_same_message(sta
     for kw in ({}, {"replace": True}):
         r = approve(stack, d["id"], last4(d), **kw)
         assert "about to take the name 'held'" in r["error"]
+
+
+def test_the_replaced_token_is_refused_at_once_even_when_the_reload_fails(stack, monkeypatch):
+    old = stack.token("swap")
+    open_(stack)
+    d = ask(stack.url, "swap").json()
+    assert approve(stack, d["id"], last4(d), replace=True)["ok"]
+
+    async def no_reload():
+        return False
+    monkeypatch.setattr(stack.gw, "reload", no_reload)
+    time.sleep(1.05)
+    got = collect(stack.url, d["id"], d["secret"]).json()
+    assert got["replaced"] == "swap"
+    r = httpx.post(stack.url + "/v1/chat/completions", json=chat(), headers={"Authorization": f"Bearer {old}"})
+    assert r.status_code == 401
