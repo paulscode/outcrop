@@ -1723,10 +1723,10 @@ class Gateway:
         def make():
             con = self.store.open()
             old = con.execute("SELECT id, kind FROM tokens WHERE name=? AND revoked_at IS NULL", (name,)).fetchone()
-            if old is not None and not replace:
-                raise tokens.TokenError(f"a token named {name!r} already exists: replace it, or choose another name")
             if old is not None and old["kind"] == "pairing":
                 raise tokens.TokenError(held.format(name))
+            if old is not None and not replace:
+                raise tokens.TokenError(f"a token named {name!r} already exists: replace it, or choose another name")
             if old is not None and old["kind"] != "user":
                 raise tokens.TokenError(f"token {name!r} is one of the server's own; choose another name")
             if replace and old is None:

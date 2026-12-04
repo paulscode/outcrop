@@ -792,3 +792,14 @@ def test_tunnels_and_vpns_are_no_lan(monkeypatch):
     monkeypatch.setattr(config.subprocess, "run", lambda *a, **kw: R())
     assert config.lan_networks() == [ipaddress.ip_network("10.20.30.0/24")]
     assert config.lan_addresses() == ["10.20.30.4"]
+
+
+def test_a_name_held_by_a_pairing_token_in_the_database_has_the_same_message(stack):
+    # a pairing token the gateway did not make in this run (between a restart and its sweep, say) holds its name too
+    tokens.create(stack.con, stack.pepper, "held", kind="pairing", expires_at=time.time() + 100)
+    stack.reload()
+    open_(stack, multi=True)
+    d = ask(stack.url, "held").json()
+    for kw in ({}, {"replace": True}):
+        r = approve(stack, d["id"], last4(d), **kw)
+        assert "about to take the name 'held'" in r["error"]
