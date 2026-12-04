@@ -4,6 +4,7 @@
 # and the console behind StartOS's proxy, and the names this server answers to.
 #   OUTCROP_HOSTS  the server's addresses from StartOS (comma-separated: its .local name, LAN addresses, onion ...)
 #   OUTCROP_HTTPS_PORT  the port StartOS assigned to the API's HTTPS interface (empty: unknown)
+#   OUTCROP_HTTPS_PORTS that interface's port for each name it is published under: name=port,name=port
 #   OUTCROP_ROOT_CA     StartOS's root CA, PEM (empty: StartOS did not give it)
 set -euo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
@@ -65,16 +66,22 @@ if [ -s "$OUTCROP_HOME/presets.json" ]; then
   else
     rm -f "$root_ca"
   fi
-  as python3 - "$OUTCROP_HOME/presets.json" "$proxy" "${OUTCROP_HOSTS:-}" "${OUTCROP_HTTPS_PORT:-}" "$root_ca" <<'PY'
+  as python3 - "$OUTCROP_HOME/presets.json" "$proxy" "${OUTCROP_HOSTS:-}" "${OUTCROP_HTTPS_PORT:-}" "$root_ca" \
+    "${OUTCROP_HTTPS_PORTS:-}" <<'PY'
 import json, os, sys
 path, proxy, hosts = sys.argv[1], sys.argv[2], [h for h in sys.argv[3].split(",") if h]
 https_port = int(sys.argv[4]) if sys.argv[4].isdigit() else 0
 root_ca = sys.argv[5] if os.path.exists(sys.argv[5]) else ""
+ports = {}
+for item in sys.argv[6].split(","):
+    name, _, port = item.rpartition("=")
+    if name and port.isdigit() and 0 < int(port) < 65536:
+        ports[name.strip("[]").lower()] = int(port)
 c = json.load(open(path))
 g = c.setdefault("gateway", {})
 g.update({"enabled": True, "listen": "::", "port": 8080, "ollama_port": 11434, "https_port": 0, "proxied_port": 8443,
           "trusted_proxies": [proxy] if proxy else [], "hosts": hosts, "https_public_port": https_port,
-          "https_ca": root_ca})
+          "https_ca": root_ca, "https_ports": ports})
 c.setdefault("console", {}).update({"proxied_port": 8800, "http_port": 0})
 tmp = path + ".tmp"
 with open(tmp, "w") as f:

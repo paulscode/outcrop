@@ -34,6 +34,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const tlsPick =
     tlsInfo.find((h) => h.hostname.endsWith('.local')) ?? tlsInfo[0]
   const httpsPort = tlsPick ? String(tlsPick.port ?? 443) : ''
+  // every name the HTTPS interface is published under, with its port (they can differ): a paired computer is given the
+  // port for the name it paired under.  "name=port,name=port"; IPv6 addresses have colons, never = or a comma
+  const httpsPorts = [
+    ...new Map(tlsInfo.map((h) => [h.hostname, h.port ?? 443])).entries(),
+  ]
+    .map(([h, p]) => `${h}=${p}`)
+    .join(',')
   const rootCa = await sdk.getRootCa(effects).catch(() => '')
 
   const sub = sdk.SubContainer.of(
@@ -73,6 +80,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
         env: {
           OUTCROP_HOSTS: hosts.join(','),
           OUTCROP_HTTPS_PORT: httpsPort,
+          OUTCROP_HTTPS_PORTS: httpsPorts,
           OUTCROP_ROOT_CA: rootCa,
         },
       },
