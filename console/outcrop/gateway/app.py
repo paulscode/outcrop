@@ -1664,6 +1664,8 @@ class Gateway:
         """Approve a waiting request: by its id and the last four characters of its code (the console), or by its whole
         code (outcrop pair approve, on the server).  The token is made now, valid for two minutes; collecting it sets the
         expiry chosen here, and revokes the token it replaces."""
+        if not self.pairing.is_open(now):
+            return 404, {"error": "pairing is closed: its waiting requests ended with it"}
         if req.get("id"):
             r = self.pairing.requests.get(str(req["id"]))
             if r is None or r.state != "waiting":

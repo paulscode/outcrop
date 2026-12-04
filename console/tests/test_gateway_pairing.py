@@ -238,6 +238,21 @@ def test_a_browser_can_neither_start_nor_collect(stack, headers):
     assert stack.gw.pairing.requests == {}
 
 
+def test_what_nodes_fetch_sends_is_no_browser(stack):
+    """Node's fetch (Fieldbook's) sends Sec-Fetch-Mode: cors, but neither Origin nor Sec-Fetch-Site."""
+    open_(stack)
+    hdr = {"sec-fetch-mode": "cors", "accept-language": "*", "user-agent": "node"}
+    assert httpx.post(stack.url + PAIR, json={"name": "node"}, headers=hdr).status_code == 201
+
+
+def test_approving_after_the_window_ran_out(stack):
+    open_(stack)
+    d = ask(stack.url, "late").json()
+    stack.gw.pairing.window.until = time.time() - 0.1      # ran out; the tick has not closed it yet
+    assert "closed" in approve(stack, d["id"], last4(d))["error"]
+    assert stack.con.execute("SELECT count(*) FROM tokens WHERE name='late'").fetchone()[0] == 0
+
+
 def test_no_preflight_is_answered_for_pairing(stack):
     stack.set("cors.origins", ["*"])
     open_(stack)
