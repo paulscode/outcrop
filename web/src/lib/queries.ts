@@ -5,11 +5,13 @@ import type {
   AlertsSummary,
   BenchRun,
   CaptureState,
+  ConnectHttps,
   EnergyInfo,
   EngineSettings,
   EventRow,
   MemoryInfo,
   MetricsSeries,
+  PairingState,
   PresetsResponse,
   RequestDetail,
   RequestRow,
@@ -57,6 +59,8 @@ export const qk = {
   bench: ['bench'] as const,
   capture: ['capture'] as const,
   engineSettings: ['engine-settings'] as const,
+  pairing: ['pairing'] as const,
+  connectHttps: ['connect-https'] as const,
 }
 
 type Opts<T> = Omit<UseQueryOptions<T, Error, T, readonly unknown[]>, 'queryKey' | 'queryFn'>
@@ -154,3 +158,11 @@ export const useEngineSettings = () =>
 
 export const useCapture = () =>
   useQuery({ queryKey: qk.capture, queryFn: () => getOptional<CaptureState>('/api/capture'), refetchInterval: 10_000 })
+
+/** Pairing's window and the computers waiting (Connect → Pair a device); the live topic `pairing` refreshes it at once. */
+export const usePairing = (o?: Opts<PairingState>) =>
+  useQuery({ queryKey: qk.pairing, queryFn: () => api.get<PairingState>('/api/pairing'), refetchInterval: 5_000, ...o })
+
+/** The API's HTTPS port and the fingerprint of the CA that signs it. */
+export const useConnectHttps = () =>
+  useQuery({ queryKey: qk.connectHttps, queryFn: () => api.get<ConnectHttps>('/api/connect/https'), refetchInterval: 60_000 })

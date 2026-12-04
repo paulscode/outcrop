@@ -14,6 +14,7 @@ import { Field, Input, Select } from '@/components/ui/input'
 import { Badge, CopyButton, LiveRegion, Panel, PanelHeader } from '@/components/ui/misc'
 import { Qr } from '@/components/viz/Qr'
 import { WebForApps } from '@/components/connect/WebForApps'
+import { HttpsForApps, PairDevice } from '@/components/connect/PairDevice'
 
 type Step = 'pick' | 'token' | 'settings'
 
@@ -274,6 +275,13 @@ export default function Connect() {
             ))}
           </div>
         </Panel>
+      ) : null}
+
+      {step === 'pick' ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <PairDevice />
+          <HttpsForApps />
+        </div>
       ) : null}
 
       {step === 'pick' ? <WebForApps /> : null}

@@ -804,3 +804,47 @@ export interface PresetsValidation {
   diff: string
   rendered: Record<string, { args: string[]; env: Record<string, string> }>
 }
+
+// ---------------------------------------------------------------------------------------------- pairing (Connect)
+/** A computer waiting to pair, as the gateway lists it: half its code, never the rest, its secret or its token. */
+export interface PairRequest {
+  id: string
+  name: string
+  ip: string
+  app: string
+  wants: Array<'inference' | 'web'>
+  code: string
+  created_at: number
+  state: 'waiting' | 'approved'
+  /** the LAN network it came from, when that is a real LAN address; null: only its address is offered */
+  subnet: string | null
+  approved: {
+    name: string
+    scopes: string[]
+    networks: string[]
+    expires_at: number | null
+    replace: boolean
+    by: string
+    collect_by: number
+  } | null
+}
+
+/** The API's HTTPS port for apps and the CA that signs it (GET /api/connect/https). */
+export interface ConnectHttps {
+  port: number | null
+  ca?: string | null
+  ca_sha256?: string | null
+  ca_from?: 'console' | 'startos' | null
+  startos?: boolean
+}
+
+export interface PairingState {
+  open: boolean
+  until: number | null
+  opened_at: number | null
+  by: string | null
+  multi: boolean
+  max_s: number
+  requests: PairRequest[]
+  https?: ConnectHttps | null
+}
