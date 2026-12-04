@@ -6,6 +6,9 @@ export const PASSWORD = 'harbor glacier lantern velvet orbit moss'
 /** The dev gateway (console/dev.py): OpenAI/Anthropic API and Ollama API */
 export const GATEWAY = process.env.OUTCROP_GATEWAY ?? 'http://127.0.0.1:18088'
 export const GATEWAY_OLLAMA = process.env.OUTCROP_GATEWAY_OLLAMA ?? 'http://127.0.0.1:11444'
+/** The console (playwright.config.ts's baseURL) and the dev stack's state folder (console/dev.py's OUTCROP_DEV_STATE) */
+export const CONSOLE = process.env.OUTCROP_URL ?? 'http://localhost:8800'
+export const DEV_STATE = process.env.OUTCROP_DEV_STATE ?? '/tmp/outcrop-dev'
 
 export const PAGES = [
   '/chat',
@@ -25,7 +28,7 @@ export const PAGES = [
 ]
 
 /** The console API from a test: our header and origin on every change. */
-export async function consoleApi(request: APIRequestContext, method: string, path: string, body?: unknown, base = 'http://localhost:8800') {
+export async function consoleApi(request: APIRequestContext, method: string, path: string, body?: unknown, base = CONSOLE) {
   const r = await request.fetch(base + path, {
     method,
     data: body,
@@ -37,7 +40,7 @@ export async function consoleApi(request: APIRequestContext, method: string, pat
 /** The dev tokens dev.py made (name -> plaintext). */
 export function devTokens(): Record<string, string> {
   try {
-    return JSON.parse(readFileSync('/tmp/outcrop-dev/tokens.json', 'utf8'))
+    return JSON.parse(readFileSync(`${DEV_STATE}/tokens.json`, 'utf8'))
   } catch {
     return {}
   }
