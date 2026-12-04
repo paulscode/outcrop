@@ -27,7 +27,7 @@ def c(stack, tmp_path):
         yield cl
 
 
-def ask(stack, name="pauls-laptop", wants=None):
+def ask(stack, name="my-laptop", wants=None):
     r = httpx.post(stack.url + "/v1/outcrop/pair", json={"name": name, **({"wants": wants} if wants else {})})
     assert r.status_code == 201, r.text
     return r.json()
@@ -40,7 +40,7 @@ def test_open_list_approve_collect(c):
     assert o["open"] and o["by"] == "dev" and o["multi"] is False
     d = ask(c.stack)
     (item,) = c.get("/api/pairing").json()["requests"]
-    assert item["code"] == d["code"][:4] and item["name"] == "pauls-laptop" and "secret" not in item
+    assert item["code"] == d["code"][:4] and item["name"] == "my-laptop" and "secret" not in item
     wrong = c.post(f"/api/pairing/{item['id']}/approve", json={"code": "ZZZZ" if d["code"][5:] != "ZZZZ" else "YYYY",
                                                               "scopes": ["inference"]}, headers=H)
     assert wrong.status_code == 400 and wrong.json()["field"] == "code"
@@ -104,14 +104,14 @@ def test_reject_and_close(c):
 
 
 def test_the_name_taken_and_replace(c):
-    c.stack.token("pauls-laptop")
+    c.stack.token("my-laptop")
     c.post("/api/pairing/open", json={}, headers=H)
     d = ask(c.stack)
     r = c.post(f"/api/pairing/{d['id']}/approve", json={"code": d["code"][5:], "scopes": ["inference"]}, headers=H)
     assert r.status_code == 400 and r.json()["field"] == "name" and "already exists" in r.json()["error"]
     other = c.post(f"/api/pairing/{d['id']}/approve", json={"code": d["code"][5:], "scopes": ["inference"],
-                                                            "name": "pauls-laptop-2"}, headers=H)
-    assert other.status_code == 200 and other.json()["request"]["approved"]["name"] == "pauls-laptop-2"
+                                                            "name": "my-laptop-2"}, headers=H)
+    assert other.status_code == 200 and other.json()["request"]["approved"]["name"] == "my-laptop-2"
 
 
 def test_without_the_gateway_pairing_says_so(tmp_path, stack):

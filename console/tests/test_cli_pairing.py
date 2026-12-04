@@ -32,9 +32,9 @@ def test_open_list_approve(run, stack):
     code, out = run("open", "5m")
     assert code == 0 and "open" in out and "closes once one computer is approved" in out
     assert run("list")[1].count("no computer has asked yet") == 1
-    d = ask(stack, "pauls-laptop")
+    d = ask(stack, "my-laptop")
     code, out = run("list")
-    assert d["code"][:4] + "-····" in out and "pauls-laptop" in out and d["code"][5:] not in out.replace(d["code"][:4], "")
+    assert d["code"][:4] + "-····" in out and "my-laptop" in out and d["code"][5:] not in out.replace(d["code"][:4], "")
     # the first half is not enough to approve
     assert run("approve", d["code"][:4])[0] == 1
     code, out = run("approve", d["code"], "--expires", "30d", "--address-only")

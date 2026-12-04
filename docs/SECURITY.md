@@ -160,7 +160,7 @@ someone signed in to the console saying yes.
 | The secret | 256 random bits; the gateway keeps only its HMAC |
 | A wrong secret, an unknown id, another address, a collected request | the same 404 |
 | The token while it waits | made at approval with a two-minute expiry; its plaintext only in the gateway's memory, never in a log; collecting it sets the expiry you chose; not collected in time, it is revoked; a gateway restart revokes it at start |
-| "Replace pauls-laptop" | the old token is revoked when the new one is collected, not when you approve; the server's own tokens cannot be replaced |
+| "Replace my-laptop" | the old token is revoked when the new one is collected, not when you approve; the server's own tokens cannot be replaced |
 | Browsers | any `Origin` or `Sec-Fetch-Site` header, or a `Host` that is not one of the server's names: 403, without CORS headers whatever the CORS settings; no preflight is answered for these paths |
 | Body | 1 KiB at most; the name is checked against the token-name rule when the request arrives |
 | Every step | an audit entry: `pair.open`, `pair.ask` (name, address), `pair.approve` (by whom, scopes, network), `pair.reject`, `pair.collect`, `pair.close`, `pair.expire` (a request the window took with it), `pair.uncollected` (revoked) |
@@ -182,7 +182,7 @@ computer's own address.
 | --- | --- |
 | Ask while no window is open | 403; nothing is stored |
 | Ask while your window is open | A request appears in your list, with their address. Without your approval it is nothing, and it ends with the window |
-| Call themselves `pauls-laptop`, hoping you approve the wrong one | Their code is not the one on your laptop's screen; you type the four characters from that screen, and theirs do not match |
+| Call themselves `my-laptop`, hoping you approve the wrong one | Their code is not the one on your laptop's screen; you type the four characters from that screen, and theirs do not match |
 | Fill the list so your computer cannot ask | They hold 3 places from one address, so two addresses can fill a window. You see their addresses and can reject them, which frees the places |
 | Collect your computer's token | They need its secret, sent only to your computer, and must come from its address |
 | Guess a secret | 256 bits; one try a second per request; the same answer for every failure |

@@ -402,7 +402,7 @@ pairing in your console first" instead of failing. The rules and what they defen
 **The flow:**
 
 1. `GET /health`. With `"pairing": "closed"`, tell the person to open it (Connect → Pair a device), then ask again.
-2. `POST /v1/outcrop/pair` with `{"name": "pauls-laptop", "wants": ["inference"]}` (`"web"` too for the web tools).
+2. `POST /v1/outcrop/pair` with `{"name": "my-laptop", "wants": ["inference"]}` (`"web"` too for the web tools).
    Show the `code` it returns (`WXYZ-4821`) and the time left; keep the `id` and the `secret` to yourself.
 3. `POST /v1/outcrop/pair/collect` with `{"id": …, "secret": …}` every `poll_s` seconds (2), from the same address
    (for IPv6, the same /64) and over the same address family. A 202 says it still waits; the 200 carries the token,
@@ -418,7 +418,7 @@ a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
   400 `invalid_name`.
 - `wants`: what the token may do; `["inference"]` when left out. Anything but `inference` and `web` (`admin`,
   `telemetry`) is a 400 `invalid_wants`.
-- **201:** `{"id": "pr_…", "code": "WXYZ-4821", "secret": "…", "name": "pauls-laptop", "wants": ["inference"],
+- **201:** `{"id": "pr_…", "code": "WXYZ-4821", "secret": "…", "name": "my-laptop", "wants": ["inference"],
   "expires_at": 1794019600.0, "expires_in": 587, "poll_s": 2}`. `expires_at` is when the window closes, and the request
   with it unless approved by then.
 - **403** `pairing_closed` (no window open: nothing is stored), `browser_refused`, `host_refused`. **400**
@@ -433,7 +433,7 @@ a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
 - **200**, once:
 
   ```json
-  {"status": "approved", "token": "lls_Ab12Cd34_…", "token_id": "Ab12Cd34", "name": "pauls-laptop",
+  {"status": "approved", "token": "lls_Ab12Cd34_…", "token_id": "Ab12Cd34", "name": "my-laptop",
    "scopes": ["inference"], "networks": ["192.168.1.0/24"], "listeners": ["openai"], "expires_at": 1801795200.0,
    "replaced": null,
    "https": {"url": "https://YOUR-SERVER.local:8443", "port": 8443, "ca": "/v1/outcrop/ca.crt",
@@ -459,7 +459,7 @@ restarted. The request and the token's plaintext live only in the gateway's memo
 
 ```sh
 curl -s http://YOUR-SERVER.local:8080/v1/outcrop/pair -H 'Content-Type: application/json' \
-  -d '{"name": "pauls-laptop", "wants": ["inference"]}'
+  -d '{"name": "my-laptop", "wants": ["inference"]}'
 curl -s http://YOUR-SERVER.local:8080/v1/outcrop/pair/collect -H 'Content-Type: application/json' \
   -d '{"id": "pr_…", "secret": "…"}'
 ```

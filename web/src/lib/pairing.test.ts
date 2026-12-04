@@ -34,13 +34,13 @@ describe('the network', () => {
 })
 
 describe('the name', () => {
-  const active = new Set(['pauls-laptop', 'pauls-laptop-2'])
+  const active = new Set(['my-laptop', 'my-laptop-2'])
   it('is taken or free', () => {
-    expect(nameChoice('pauls-laptop', active)).toBe('taken')
+    expect(nameChoice('my-laptop', active)).toBe('taken')
     expect(nameChoice(' desk ', active)).toBe('free')
   })
   it('finds another free name', () => {
-    expect(freeName('pauls-laptop', active)).toBe('pauls-laptop-3')
+    expect(freeName('my-laptop', active)).toBe('my-laptop-3')
     expect(freeName('desk', active)).toBe('desk')
   })
 })

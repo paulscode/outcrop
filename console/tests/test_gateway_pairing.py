@@ -28,7 +28,7 @@ def pstack(tmp_path):
         s.stop()
 
 
-def ask(url, name="pauls-laptop", wants=None, **headers):
+def ask(url, name="my-laptop", wants=None, **headers):
     body = {"name": name, **({"wants": wants} if wants is not None else {})}
     return httpx.post(url + PAIR, json=body, headers=headers, timeout=10)
 
@@ -110,7 +110,7 @@ def test_ask_approve_collect_and_the_token_works(stack):
     # the console sees the name, the address, what it wants and half the code: never the secret or the other half
     lst = stack.control("GET", "/pair")
     (item,) = lst["requests"]
-    assert item["code"] == d["code"][:4] and item["ip"] == "127.0.0.1" and item["name"] == "pauls-laptop"
+    assert item["code"] == d["code"][:4] and item["ip"] == "127.0.0.1" and item["name"] == "my-laptop"
     assert item["subnet"] is None                       # loopback is no LAN address: only this address is offered
     assert d["secret"] not in str(lst) and last4(d) not in str(lst).replace(item["code"], "")
     # waiting
@@ -122,12 +122,12 @@ def test_ask_approve_collect_and_the_token_works(stack):
     assert "error" in bad and bad["field"] == "code"
     ok = approve(stack, d["id"], last4(d).lower(), expires="30d")
     assert ok["ok"] and ok["request"]["state"] == "approved"
-    row = stack.con.execute("SELECT * FROM tokens WHERE name='pauls-laptop'").fetchone()
+    row = stack.con.execute("SELECT * FROM tokens WHERE name='my-laptop'").fetchone()
     assert row["kind"] == "pairing" and 110 < row["expires_at"] - time.time() <= 120
     c = collect(stack.url, d["id"], d["secret"])
     assert c.status_code == 200
     got = c.json()
-    assert got["status"] == "approved" and got["name"] == "pauls-laptop" and got["scopes"] == ["inference"]
+    assert got["status"] == "approved" and got["name"] == "my-laptop" and got["scopes"] == ["inference"]
     assert got["networks"] == ["127.0.0.1/32"] and got["listeners"] == ["openai"] and got["https"] is None
     assert 29 * 86400 < got["expires_at"] - time.time() <= 30 * 86400 and got["replaced"] is None
     t = tokens.get(stack.con, got["token_id"])
@@ -441,7 +441,7 @@ def test_a_rejected_request_is_told_once(stack):
 
 
 def test_replace_revokes_the_old_token_only_when_the_new_one_is_collected(stack):
-    old = stack.token("pauls-laptop")
+    old = stack.token("my-laptop")
     open_(stack)
     d = ask(stack.url).json()
     taken = approve(stack, d["id"], last4(d))
@@ -452,17 +452,17 @@ def test_replace_revokes_the_old_token_only_when_the_new_one_is_collected(stack)
     assert httpx.post(stack.url + "/v1/chat/completions", json=chat(), headers=hdr).status_code == 200
     time.sleep(1.05)
     got = collect(stack.url, d["id"], d["secret"]).json()
-    assert got["name"] == "pauls-laptop" and got["replaced"] == "pauls-laptop"
+    assert got["name"] == "my-laptop" and got["replaced"] == "my-laptop"
     assert httpx.post(stack.url + "/v1/chat/completions", json=chat(), headers=hdr).status_code == 401
     assert httpx.post(stack.url + "/v1/chat/completions", json=chat(),
                       headers={"Authorization": f"Bearer {got['token']}"}).status_code == 200
-    olds = stack.con.execute("SELECT revoke_reason FROM tokens WHERE name='pauls-laptop' AND revoked_at IS NOT NULL").fetchall()
+    olds = stack.con.execute("SELECT revoke_reason FROM tokens WHERE name='my-laptop' AND revoked_at IS NOT NULL").fetchall()
     assert [o[0] for o in olds] == ["replaced by pairing"]
 
 
 def test_replace_when_the_new_token_is_never_collected_leaves_the_old_one(stack, monkeypatch):
     monkeypatch.setattr(pairing, "UNCOLLECTED_S", 1.0)
-    old = stack.token("pauls-laptop")
+    old = stack.token("my-laptop")
     open_(stack)
     d = ask(stack.url).json()
     assert approve(stack, d["id"], last4(d), replace=True)["ok"]
@@ -579,23 +579,23 @@ def test_the_code():
     assert norm_code(" ab-cd ") == "ABCD"
 
 
-NETS = [ipaddress.ip_network("192.168.1.0/24"), ipaddress.ip_network("2001:db8:5:6::/64"),
+NETS = [ipaddress.ip_network("10.20.30.0/24"), ipaddress.ip_network("2001:db8:5:6::/64"),
         ipaddress.ip_network("93.184.215.0/24"), ipaddress.ip_network("2001:db8:7::/48"),
         ipaddress.ip_network("10.0.0.5/32")]
 
 
 @pytest.mark.parametrize("ip,kw,want", [
-    ("192.168.1.73", {}, "192.168.1.0/24"),
+    ("10.20.30.73", {}, "10.20.30.0/24"),
     ("2001:db8:5:6::abcd", {}, "2001:db8:5:6::/64"),
-    ("192.168.2.73", {}, None),                         # not one of this machine's networks
+    ("10.20.31.73", {}, None),                         # not one of this machine's networks
     ("93.184.215.9", {}, None),                         # a public network is no LAN
     ("2001:db8:7::1", {}, None),                        # an IPv6 network wider than a /64
     ("10.0.0.5", {}, None),                             # a host route
     ("127.0.0.1", {}, None),
     ("fe80::1", {}, None),
-    ("192.168.1.73", {"proxied": True}, None),          # through the proxy port
-    ("192.168.1.73", {"startos": True}, None),          # inside StartOS's container
-    ("192.168.1.73", {"trusted": frozenset({"192.168.1.73"})}, None),     # the proxy itself
+    ("10.20.30.73", {"proxied": True}, None),          # through the proxy port
+    ("10.20.30.73", {"startos": True}, None),          # inside StartOS's container
+    ("10.20.30.73", {"trusted": frozenset({"10.20.30.73"})}, None),     # the proxy itself
     ("not-an-ip", {}, None),
 ])
 def test_the_subnet_is_offered_only_for_a_real_lan_address(ip, kw, want):
