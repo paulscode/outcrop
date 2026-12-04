@@ -42,7 +42,7 @@ fetch = [
     "regex<2026.11",
     "dateparser<1.5",
     "python-dateutil<4",
-    "lxml-html-clean<0.4.6",
+    "lxml-html-clean>=0.4.7,<0.5",
     "pytz<2026.6",
     "tzdata<2026.6",
 ]
