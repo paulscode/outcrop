@@ -131,6 +131,10 @@ outcrop token create home-assistant --listener ollama --cidr 192.168.1.20
 - **Claude Code** begins its system prompt with a line `x-anthropic-billing-header: cc_version=...;` that changes every
   session. The gateway drops that line (only it, and only as the system prompt's first block or line on the Anthropic
   API), so the engine can reuse the rest of a long prompt from one session to the next instead of reading it all again.
+- **A client that goes away** (its computer asleep, off the network, or its program paused, say in a debugger) for about
+  two minutes, or stops reading the answer, has its request cancelled, so the server is free for others; it loses that
+  answer. This applies to apps connected directly to ports 8080, 11434 and 8443; behind StartOS's proxy the gateway sees
+  only the proxy.
 - **One request at a time.** Others wait their turn. The engine is fastest with one stream.
 - **Tokens** can be limited to one port, to addresses, to a scope, to a rate, and can expire.
   [docs/SECURITY.md](docs/SECURITY.md) has the details, and [docs/CONNECT-WEB.md](docs/CONNECT-WEB.md) how apps can use

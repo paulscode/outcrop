@@ -14,6 +14,9 @@
   once the gateway writes to a vanished client (a streamed answer, or the engine's SSE keep-alives passed on while it
   reads the prompt), TCP_USER_TIMEOUT breaks the connection when what was written stays unacknowledged for
   KEEPALIVE_USER_TIMEOUT_S (Linux's retransmissions alone take 15 minutes or more).  Either way about two minutes.
+  This holds for clients connected directly (ports 8080, 11434, 8443).  On the port behind StartOS's TLS proxy
+  (gateway.proxied_port) the gateway's peer is the proxy: these options notice only the proxy going away, not a
+  client behind it.
 
 The body's own time limits are in app.py (BODY_IDLE_S, BODY_TOTAL_S).
 """
@@ -37,10 +40,11 @@ KEEPALIVE_CNT = 5           # unanswered probes before the connection is broken:
 # Keep-alive probes only while nothing sent is unacknowledged, so it never fires for a client vanished mid-stream (a
 # streamed answer, or the engine's SSE keep-alives passed on while it reads the prompt): Linux's retransmissions give up
 # after 15 minutes or more.  TCP_USER_TIMEOUT bounds that to two minutes: the connection is broken once data sent stays
-# unacknowledged this long.  A live client's kernel acknowledges at once, whatever its app does.  But Linux also breaks a
+# unacknowledged this long.  A live client's kernel acknowledges at once, whatever its app does.  Linux also breaks a
 # connection whose peer keeps its window shut (zero) this long, though it answers the window probes: a client that
-# stops reading altogether once its buffers are full (megabytes, minutes of a streamed answer), not one that reads
-# slowly (reading about a sixteenth of its receive buffer within the timeout opens the window again).  With keep-alive
+# stops reading altogether once its buffers are full, not one that reads slowly (reading about a sixteenth of its
+# receive buffer within the timeout opens the window again).  Such a client is cut sooner anyway: once the buffers are
+# full a write waits, and app.py gives up after WRITE_TIMEOUT (60 s), so this adds nothing harsher.  With keep-alive
 # on, Linux also uses it in place of KEEPALIVE_CNT: an idle connection is broken this long after the peer was last
 # heard, once a probe has gone unanswered (120 s here, against 110 s from the three options alone).
 # test_gateway_conn.py checks all three
