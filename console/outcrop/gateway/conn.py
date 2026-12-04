@@ -1,16 +1,27 @@
-"""The gateway's HTTP connections: uvicorn's httptools protocol with two limits uvicorn does not have.
+"""The gateway's HTTP connections: uvicorn's httptools protocol with what uvicorn does not have.
 
 - **Headers in time.**  A request's headers must arrive within HEADER_TIMEOUT_S of the connection opening (or of the
   request's first byte on a kept-alive connection); else the connection is closed.  uvicorn waits for ever, so idle
   half-sent requests could pile up until the process runs out of file descriptors (slowloris).
 - **Connections per address.**  At most MAX_PER_IP open connections from one client address (an IPv6 /64, since a
   device can use any address in it); more are closed at once.
+- **TCP keep-alive.**  A client whose computer vanishes (asleep, unplugged, off the network) sends no FIN or RST, and an
+  idle connection to it stays open for ever: a request held, or reading a long prompt, would go on for nothing.  With
+  keep-alive the kernel asks after KEEPALIVE_IDLE_S of silence, then every KEEPALIVE_INTVL_S, and after KEEPALIVE_CNT
+  unanswered probes reports the connection broken (about two minutes): uvicorn then sends http.disconnect, and app.py
+  closes the request's connection to Strata, which cancels the work, as for a client that hangs up.  Keep-alive probes
+  only a connection with nothing unacknowledged in flight, so it covers a request held or answered without streaming;
+  once the gateway writes to a vanished client (a streamed answer, or the engine's SSE keep-alives passed on while it
+  reads the prompt), the kernel's retransmission timeout notices it instead: 15 minutes or more with Linux's
+  defaults (tcp_retries2).
 
 The body's own time limits are in app.py (BODY_IDLE_S, BODY_TOTAL_S).
 """
 from __future__ import annotations
 
 import collections
+import contextlib
+import socket
 
 from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
 
@@ -18,6 +29,25 @@ from ..common.policy import addr_keys
 
 HEADER_TIMEOUT_S = 20.0
 MAX_PER_IP = 256
+# TCP keep-alive on every client connection: constants, like the limits above (gateway settings live in presets.json,
+# but these need no tuning per server)
+KEEPALIVE_IDLE_S = 60       # silence before the first probe
+KEEPALIVE_INTVL_S = 10      # between probes
+KEEPALIVE_CNT = 5           # unanswered probes before the connection is broken: 60 + 5 * 10 s
+
+
+def keepalive(sock) -> None:
+    """Turn on TCP keep-alive with the timings above on a client connection; where the system lacks one of the timing
+    options (they are Linux's; macOS has TCP_KEEPALIVE for the idle time), its own default stays."""
+    if sock is None:
+        return
+    with contextlib.suppress(OSError):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", KEEPALIVE_IDLE_S), ("TCP_KEEPINTVL", KEEPALIVE_INTVL_S),
+                            ("TCP_KEEPCNT", KEEPALIVE_CNT)):
+            opt = getattr(socket, name, None)
+            if opt is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, opt, value)
 
 
 class GatewayProtocol(HttpToolsProtocol):
@@ -30,6 +60,7 @@ class GatewayProtocol(HttpToolsProtocol):
 
     def connection_made(self, transport) -> None:
         super().connection_made(transport)
+        keepalive(transport.get_extra_info("socket"))
         self._keys = addr_keys(self.client[0]) if self.client else []
         over = False
         for key, mult in self._keys:

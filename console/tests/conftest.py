@@ -58,8 +58,9 @@ def bound(port: int = 0) -> socket.socket:
 
 
 class Stack:
-    def __init__(self, tmp: Path, hold_max_s: float = 3.0, proxied: bool = False):
+    def __init__(self, tmp: Path, hold_max_s: float = 3.0, proxied: bool = False, http="httptools"):
         self.tmp = tmp
+        self.http = http        # uvicorn's protocol for the API ports: gateway.conn.GatewayProtocol as in production
         self.fake = FakeStrata(api_key=UPSTREAM_KEY).start()
         self.bridge_port = free_port()
         self.bridge = subprocess.Popen(
@@ -99,7 +100,7 @@ class Stack:
         await self.gw.start()
         common = dict(ws="none", lifespan="off", proxy_headers=False, server_header=False, access_log=False,
                       log_level="warning", interface="asgi3")
-        self.api = Server(uvicorn.Config(self.gw, http="httptools", timeout_keep_alive=5, **common))
+        self.api = Server(uvicorn.Config(self.gw, http=self.http, timeout_keep_alive=5, **common))
         self.ctl = Server(uvicorn.Config(Control(self.gw), http="h11", **common))
         usock = unix_socket(self.sock_path)
         socks = [self.s_openai, self.s_ollama] + ([self.s_proxied] if self.s_proxied else [])
