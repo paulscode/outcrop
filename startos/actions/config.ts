@@ -2,9 +2,18 @@ import { applyConsolePassword } from '../consolePassword'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import { applySettings, readSettings, Settings } from '../settings'
+import {
+  applySettings,
+  readPresets,
+  readSettings,
+  RESTARTS,
+  Settings,
+} from '../settings'
 
 const { InputSpec, Value } = sdk
+
+// before the first start there are no presets yet: Model at start offers only this, and changes nothing
+const FIRST_START = 'first-start'
 
 export const inputSpec = InputSpec.of({
   consolePassword: Value.text({
@@ -78,6 +87,39 @@ export const inputSpec = InputSpec.of({
       boot: i18n('Only the boot preset’s: less disk, one preset at a time'),
     },
   }),
+  // the boot preset: the same as the console's Presets page and `outcrop default`
+  bootPreset: Value.dynamicSelect(async ({ effects }) => {
+    const presets = await readPresets(effects)
+    const names = Object.keys(presets)
+    return {
+      name: i18n('Model at start'),
+      description: i18n(
+        'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality), or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.',
+      ),
+      footnote: i18n(
+        'It takes effect when Outcrop starts next; nothing restarts now. With Models to keep set to the boot preset’s only, the next start downloads its pack.',
+      ),
+      default: names[0] ?? FIRST_START,
+      values:
+        names.length > 0
+          ? presets
+          : { [FIRST_START]: i18n('Chosen at the first start') },
+    }
+  }),
+  appSwitch: Value.select({
+    name: i18n('Apps may switch the model'),
+    description: i18n(
+      'The server runs one model at a time, for everyone. An app whose token has the switch scope (pairing can ask for it) may switch the model when this is on, and only when no answer is running and no other app has used the server in the last 5 minutes: it never stops anyone’s answer, and the next start runs the Model at start again. Off, only the console, the command line and schedules switch it.',
+    ),
+    footnote: i18n(
+      'Off unless you want an app such as Fieldbook to switch the model itself. It applies at once; nothing restarts.',
+    ),
+    default: 'no',
+    values: {
+      no: i18n('No: only the console switches it (recommended)'),
+      idle: i18n('When nobody else is using it: apps allowed to switch may'),
+    },
+  }),
 })
 
 export const config = sdk.Action.withInput(
@@ -86,7 +128,7 @@ export const config = sdk.Action.withInput(
   async ({ effects }) => ({
     name: i18n('Configure'),
     description: i18n(
-      'The console password, whether answers are computed in full, how long a conversation can be, and which models to keep',
+      'The console password, whether answers are computed in full, how long a conversation can be, which models to keep, the model at start, and whether apps may switch it',
     ),
     warning: null,
     allowedStatuses: 'any',
@@ -107,6 +149,8 @@ export const config = sdk.Action.withInput(
       context: s.context,
       denseSlots: s.dense_slots,
       packs: s.packs,
+      bootPreset: s.boot_preset || FIRST_START,
+      appSwitch: s.app_switch,
     }
   },
 
@@ -122,10 +166,13 @@ export const config = sdk.Action.withInput(
       context: input.context,
       dense_slots: input.denseSlots,
       packs: input.packs,
+      app_switch: input.appSwitch,
+      boot_preset: input.bootPreset === FIRST_START ? '' : input.bootPreset,
     }
     const changed = await applySettings(effects, want)
-    // the engine reads them when a preset starts: a running Outcrop restarts to use them now
-    if (changed.length > 0) {
+    // the engine reads them when a preset starts: a running Outcrop restarts to use them now (not for who may switch,
+    // which the gateway reads at once, nor for the boot preset, which the next start takes)
+    if (changed.some((k) => RESTARTS.includes(k as keyof Settings))) {
       const st = await effects.getStatus({})
       if (st?.desired.main === 'running') await sdk.restart(effects)
     }

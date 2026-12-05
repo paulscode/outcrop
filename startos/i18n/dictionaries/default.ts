@@ -33,7 +33,7 @@ const dict = {
   'As the hardware profile sets it (recommended)': 27,
   '131,072 tokens (about 100,000 words)': 28,
   '262,144 tokens (about 200,000 words)': 29,
-  'The console password, whether answers are computed in full, how long a conversation can be, and which models to keep': 30,
+  'The console password, whether answers are computed in full, how long a conversation can be, which models to keep, the model at start, and whether apps may switch it': 30,
   'Models to keep': 47,
   'Each preset runs a model pack of 80 to 110 GB. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.': 48,
   'Keep every pack unless the disk is small. A change takes effect when Outcrop starts next: it restarts now.': 49,
@@ -69,6 +69,16 @@ const dict = {
   'Keep one at a time unless several people or apps use the dense preset at once. Changing it restarts Outcrop (a few minutes).': 60,
   'One at a time, with drafts: the fastest answers (recommended)': 61,
   'Four at once, without drafts: more answers in total': 62,
+  // the model at start and apps switching it (actions/config.ts)
+  'Model at start': 63,
+  'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality), or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.': 64,
+  'It takes effect when Outcrop starts next; nothing restarts now. With Models to keep set to the boot preset’s only, the next start downloads its pack.': 65,
+  'Chosen at the first start': 66,
+  'Apps may switch the model': 67,
+  'The server runs one model at a time, for everyone. An app whose token has the switch scope (pairing can ask for it) may switch the model when this is on, and only when no answer is running and no other app has used the server in the last 5 minutes: it never stops anyone’s answer, and the next start runs the Model at start again. Off, only the console, the command line and schedules switch it.': 68,
+  'Off unless you want an app such as Fieldbook to switch the model itself. It applies at once; nothing restarts.': 69,
+  'No: only the console switches it (recommended)': 70,
+  'When nobody else is using it: apps allowed to switch may': 71,
   // utils.ts
   'This check has not finished after one minute': 46,
 } as const
