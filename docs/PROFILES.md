@@ -50,8 +50,9 @@ What changes with RAM, and why:
   same speed when other programs push `quality` into the low-RAM mode ([FINDINGS.md](FINDINGS.md), the last sections).
   The context limit is also a setting (`outcrop setting context`, the console's Settings page, Configure on StartOS).
 - **The conversation cache.** Strata parks recent conversations in RAM, so returning to a long one (or an agent
-  switching between its helpers) does not read the whole prompt again. 2 parked conversations in 4 GiB at 32 and 64 GB,
-  up to 16 in 48 GiB on the reference system.
+  switching between its helpers) does not read the whole prompt again. 2 parked conversations in 4 GiB at 32 and 64 GB
+  (8 GiB for `speed` at 64 GB, whose experts take the least RAM: two parked conversations of 99K tokens fit, so three
+  long ones take turns without a re-read), up to 16 in 48 GiB on the reference system.
 - **The 1M-token presets.** Beyond 262K tokens of context, the attention cache past what stays in VRAM is pinned in RAM:
   about 12 GiB at a million tokens, on top of the experts. Only the 128g and 256g profiles offer them.
 

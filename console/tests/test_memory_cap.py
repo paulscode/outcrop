@@ -114,3 +114,30 @@ def test_a_switch_plans_without_the_strict_ram_check(monkeypatch, tmp_path):
         raise AssertionError("not refused")
     except ValueError:
         pass
+
+
+def test_a_presets_own_conversation_cache_replaces_the_profiles():
+    """A preset's --conversation-cache-mib or -slots stands in for the profile's, so the flag is on the command line
+    once; other flags of both stay, the profile's first."""
+    common = ["--adapt-async 1", "--conversation-cache-mib 4096", "--conversation-cache-slots 2", "--pipeline-windows 2"]
+    assert SP.joined_args(common, ["--conversation-cache-mib 8192"]) == [
+        "--adapt-async", "1", "--conversation-cache-slots", "2", "--pipeline-windows", "2", "--conversation-cache-mib", "8192"]
+    assert SP.joined_args(common, []) == " ".join(common).split()
+    assert SP.joined_args(common, ["--ple-io ram"])[-2:] == ["--ple-io", "ram"]
+    assert SP.joined_args(common, ["--ple-io ram"]).count("--conversation-cache-mib") == 1
+
+
+def test_speed_keeps_more_long_conversations_with_64_gb():
+    """With 64 GB, speed's conversation cache has 8 GiB (three conversations of 99K tokens kept, measured on two M6000s,
+    docs/FINDINGS.md); the other presets keep 4 GiB, as every other profile's do."""
+    import profiles
+    for name in ("m6000-64g", "m6000x2-64g"):
+        cfg = profiles.compose(name)
+        for preset, want in (("speed", "8192"), ("balanced", "4096"), ("quality", "4096")):
+            a = SP.joined_args(cfg["common"]["args"], cfg["presets"][preset].get("args", []))
+            assert a.count("--conversation-cache-mib") == 1, (name, preset)
+            assert a[a.index("--conversation-cache-mib") + 1] == want, (name, preset)
+            assert a[a.index("--conversation-cache-slots") + 1] == "2"
+    for name in ("m6000-32g", "m6000x2-32g", "m6000-128g", "m6000x2-128g"):
+        cfg = profiles.compose(name)
+        assert all("--conversation-cache-mib" not in " ".join(p.get("args", [])) for p in cfg["presets"].values()), name

@@ -269,6 +269,27 @@ def effective(cfg: dict) -> dict:
     return {**cfg, "presets": {n: with_settings(p, s) for n, p in (cfg.get("presets") or {}).items()}}
 
 
+# engine flags a preset's own args set in place of the profile's (common.args), so each is on the command line once
+OWN_FLAGS = ("--conversation-cache-mib", "--conversation-cache-slots")
+
+
+def joined_args(common: list, own: list) -> list[str]:
+    """The profile's engine args, then the preset's, one word each; a flag of OWN_FLAGS (and its value) the preset sets
+    leaves the profile's out (Strata would take the later one too, but the command line then says both)."""
+    def words(lst: list) -> list[str]:
+        return [str(x) for a in lst for x in (a.split() if isinstance(a, str) else [a])]
+    c, o = words(common), words(own)
+    mine = {x for x in o if x in OWN_FLAGS}
+    out, i = [], 0
+    while i < len(c):
+        if c[i] in mine:
+            i += 2
+            continue
+        out.append(c[i])
+        i += 1
+    return out + o
+
+
 def expand(x: str) -> str:
     return x.replace("{outcrop_home}", str(OUTCROP_HOME)).replace("{strata}", str(STRATA))
 
@@ -356,8 +377,7 @@ def engine_args(p: dict, top: dict, strict: bool = True) -> tuple[list[str], dic
         # (measured with 32 GB of RAM). A preset can set it back.
         env = {"STRATA_PREFILL_HOST_PLAN": "0", **env}
     env = {k: v for k, v in env.items() if v is not None and k not in p.get("drop_env", [])}
-    for a in top.get("args", []) + p.get("args", []):
-        args += [expand(x) for x in (a.split() if isinstance(a, str) else [a])]
+    args += [expand(x) for x in joined_args(top.get("args", []), p.get("args", []))]
     return args, {k: expand(str(v)) for k, v in env.items()}, notes
 
 

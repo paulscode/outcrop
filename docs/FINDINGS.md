@@ -504,3 +504,20 @@ four slots (`dense_slots` 4), eight of 4K kept about 6. Outcrop now passes `--ca
 budget as the status's `cache.budget_mib`, and counts `kept_ready` as the slots + 2 (slots + 1 under 8 GiB, from 2 GiB;
 the slots alone with the cache off): 3 with one slot, 6 with four, as the other presets' figure, an upper bound met with
 short conversations.
+
+**`speed`'s conversation cache: 8 GiB instead of 4 at 64 GB.** The cache parks two conversations (its slots) besides
+the one in use; its 4,096 MiB budget, not RAM, was the limit: a parked conversation takes about 350 MB + 20 kB a token
+(1.2 GB at 42K tokens, growing about 0.2 GB a turn; 2.35 GB at 99K). Measured with `bench/startos-variant.sh` (a copy
+of `speed` with each budget, switched to in turn on the same server state), three conversations taking turns, three
+rounds each:
+
+| Budget | 4K | 11K | 42K | 99K | Decode (chat / code / story / 4K doc) | 4K prompt | Switch | Lowest RAM available, memory pressure |
+|---|---|---|---|---|---|---|---|---|
+| 4,096 MiB | 3 kept | 3 kept | 8 of 9 turns kept (one re-read of 127 s) | 2 (the first conversation read again, 293 s) | 47.1 / 59.5 / 34.8 / 46.4 | 186 tok/s | 38 s | 17.0 GiB, none |
+| 8,192 MiB | 3 kept | 3 kept | all kept | **3: all nine turns kept** (0.6 to 1.5 s each) | 45.4 / 60.7 / 36.2 / 47.9 | 197 tok/s | 37 s | 14.3 GiB, none |
+
+Four conversations are never all kept with either budget: the cache has two slots. The larger budget used up to
+6.3 GB with three 99K conversations, about 2.7 GiB more RAM at its fullest, with no swap and no memory stalls (memory
+pressure at most 0.03% with either budget). StartOS's memory line was reached either way, by the page cache: 5,400
+memory.high events over the hour of tests with 8 GiB, 3,000 with 4 (a switch alone counts 63,000 to 70,000). So the 64 GB profiles give `speed` 8 GiB; `balanced` and
+`quality`, whose experts take 8 to 15 GiB more RAM (with `quality` on one card about 5 GiB is left), keep 4 GiB.
