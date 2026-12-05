@@ -48,6 +48,7 @@ STATUS_WAIT_S = STATUS_FETCH_S + 0.5    # its callers wait for it this long at m
                                         # that it always lands first, fresh or empty, and none gets an older one instead
 STATUS_USE_S = 60.0         # asking for the status is noted as a use of the token at most this often
 CA_PATH = "/v1/outcrop/ca.crt"  # the CA that signs the API's HTTPS port, public
+CONSOLE_TLS_S = 30.0        # /health looks again this often whether the console has its certificate (Gateway._console_tls)
 
 
 class ClientGone(Exception):
@@ -213,6 +214,7 @@ class Gateway:
         self.https_live = bool(net.https_port and (config.TLS_DIR / "server-chain.pem").exists()
                                and (config.TLS_DIR / "server.key").exists())
         self._cafile = cafile.CAFile()
+        self._console_tls_ok, self._console_tls_at = False, float("-inf")     # _console_tls
 
     # ---------------------------------------------------------------------------------------------------------- startup
     async def start(self) -> None:
@@ -616,7 +618,7 @@ class Gateway:
         held_bytes = 0
         try:
             if route.kind == "health":
-                return await self._health(send, listener, ip, rid, h, local_ip)
+                return await self._health(send, listener, ip, rid, h)
             if route.kind == "status":
                 return await self._status(send, rid, h, decision.token, ip, app)
             if route.kind == "revoke":
@@ -1176,7 +1178,7 @@ class Gateway:
             self._state = (s, time.time())
         return self._state
 
-    async def _health(self, send, listener: str, ip: str, rid: str, h: dict, local_ip: str = ""):
+    async def _health(self, send, listener: str, ip: str, rid: str, h: dict):
         hl = self.health or {}
         w = self.settings.open
         is_open = self.open_for(listener, ip)
@@ -1189,7 +1191,7 @@ class Gateway:
                 if w is not None and time.time() < w.until else None,
                 "gateway": config.VERSION, "features": list(status.FEATURES),
                 "pairing": "open" if self.pairing.is_open(time.time()) else "closed", "https": self.https_info()}
-        own = self._own_host(h, local_ip)
+        own = self._own_host(h)
         console = self.console_url(own)
         if console:
             body["console"] = console
@@ -1198,16 +1200,16 @@ class Gateway:
             body["startos"] = dashboard
         await self._plain(send, 200, json_dumps(body), rid, self._cors_headers(h))
 
-    def _own_host(self, h: dict, local_ip: str = "") -> str | None:
-        """The request's Host, without its port, when it is one of this server's names or the address the connection
-        arrived on (as pairing accepts them), as config.host_key gives it; None for no Host or any other.  So nothing this
-        server hands out is built from a name a client made up."""
+    def _own_host(self, h: dict) -> str | None:
+        """The request's Host, without its port, when it is one of this server's names, as config.host_key gives it; None
+        for no Host or any other.  So nothing this server hands out is built from a name a client made up.  Unlike
+        pairing, the address the connection arrived on does not count by itself (a VPN's, a tunnel's or a container
+        bridge's, which the console's certificate does not cover)."""
         host = policy.host_of(h.get("host"))
         if not host:
             return None
         key = config.host_key(host)
-        names = self.names | {local_ip} if local_ip else self.names
-        return key if key in {config.host_key(n) for n in names} else None
+        return key if key in {config.host_key(n) for n in self.names} else None
 
     def startos_url(self, host: str | None) -> str | None:
         """/health's `startos`: StartOS's own interface (its dashboard) on `host` (one of this server's names, _own_host),
@@ -1217,6 +1219,16 @@ class Gateway:
         if not (self.startos and host and host in self.net.lan_names):
             return None
         return f"https://{f'[{host}]' if ':' in host else host}/"
+
+    def _console_tls(self) -> bool:
+        """Whether the console has its certificate (it serves HTTPS with it), looked at most every CONSOLE_TLS_S rather
+        than at every /health: the console makes it at its first start, which can come after the gateway's."""
+        now = time.monotonic()
+        if now - self._console_tls_at >= CONSOLE_TLS_S:
+            self._console_tls_ok = ((config.TLS_DIR / "server-chain.pem").exists()
+                                    and (config.TLS_DIR / "server.key").exists())
+            self._console_tls_at = now
+        return self._console_tls_ok
 
     def console_url(self, host: str | None) -> str | None:
         """/health's `console`: the web console's address on `host` (one of this server's names, _own_host), or None when
@@ -1229,7 +1241,7 @@ class Gateway:
         n = self.net
         if n.console_proxied_port:
             port = n.console_ports.get(host)
-        elif (config.TLS_DIR / "server-chain.pem").exists() and (config.TLS_DIR / "server.key").exists():
+        elif self._console_tls():
             port = n.console_port
         else:
             port = None

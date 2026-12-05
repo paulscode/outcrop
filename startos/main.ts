@@ -26,12 +26,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
       .format('hostname-info')
       .filter((h) => h.ssl && !h.public) ?? [],
   )
-  // the server's own .local name and IP addresses among them (no domain, no onion): StartOS's own interface is, by its
-  // convention, on port 443 of these, so /health can offer "Open StartOS" there (the SDK does not give its address)
+  // the server's own .local name and private IP addresses among them (no domain, onion or public address): StartOS's
+  // own interface is, by its convention, on port 443 of these, so /health can offer "Open StartOS" there (the SDK does
+  // not give its address)
   const lanNames = [
     ...new Set(
       iface?.addressInfo.nonLocal
-        .filter({ kind: ['mdns', 'ip'] })
+        .filter({ kind: ['mdns', 'ip'], visibility: 'private' })
         .format('hostname-info')
         .map((h) => h.hostname) ?? [],
     ),

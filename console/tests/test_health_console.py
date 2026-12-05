@@ -48,7 +48,8 @@ def startos(tmp_path, monkeypatch):
 def test_standalone_on_the_name_the_client_used(stack, tmp_path, monkeypatch):
     tls_dir(tmp_path, monkeypatch)
     h = health(stack.url, "localhost").json()
-    assert h["console"] == "https://localhost/" and "console" in h["features"] and "startos" in h["features"]
+    assert h["console"] == "https://localhost/"
+    assert h["features"] == ["status", "self-revoke", "pairing", "ca"]   # the key's presence is the signal
     assert "startos" not in h                       # not on StartOS
     # the port is the console's own, never the one in Host
     assert health(stack.url, "localhost:8080").json()["console"] == "https://localhost/"
@@ -96,13 +97,28 @@ def test_no_host_gets_no_console_address(stack, tmp_path, monkeypatch):
     assert stack.gw._own_host({}) is None and stack.gw.console_url(None) is None
 
 
-def test_the_address_the_connection_arrived_on_is_an_own_name(stack, tmp_path, monkeypatch):
-    """As pairing: the local address a connection came in on is the server's, even when it is not among its names."""
+def test_the_address_the_connection_arrived_on_is_not_enough(stack, tmp_path, monkeypatch):
+    """Unlike pairing, only the server's names count: the address a connection arrived on can be a VPN's, a tunnel's or a
+    container bridge's, which the console's certificate does not cover."""
     tls_dir(tmp_path, monkeypatch)
     stack.gw.names = {"localhost"}
-    assert stack.gw._own_host({"host": "192.0.2.7:8080"}, "192.0.2.7") == "192.0.2.7"
-    assert stack.gw._own_host({"host": "192.0.2.8"}, "192.0.2.7") is None
-    assert health(stack.url, "127.0.0.1").json()["console"] == "https://127.0.0.1/"
+    assert stack.gw._own_host({"host": "192.0.2.7:8080"}) is None
+    r = health(stack.url, "127.0.0.1")              # the address this connection arrived on, not among the names now
+    assert "console" not in r.json() and b"127.0.0.1" not in r.content
+    assert health(stack.url, "localhost").json()["console"] == "https://localhost/"
+
+
+def test_the_certificate_is_looked_at_again_after_a_while(stack, tmp_path, monkeypatch):
+    """The console makes its certificate at its first start, possibly after the gateway's: /health notices within
+    CONSOLE_TLS_S, without a look at the disk at every request."""
+    from outcrop.gateway import app as gwapp
+    d = tls_dir(tmp_path, monkeypatch, files=())
+    assert "console" not in health(stack.url, "localhost").json()
+    for f in ("server-chain.pem", "server.key"):
+        (d / f).write_text("x")
+    assert "console" not in health(stack.url, "localhost").json()      # still the answer looked up a moment ago
+    stack.gw._console_tls_at -= gwapp.CONSOLE_TLS_S
+    assert health(stack.url, "localhost").json()["console"] == "https://localhost/"
 
 
 def test_startos_gives_the_port_of_the_name_asked_under(startos):
