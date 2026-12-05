@@ -364,12 +364,14 @@ def test_the_switch_in_progress_and_the_last_one(two):
         two.con.execute("INSERT INTO switches(started_at, ended_at, from_preset, to_preset, by, phases, ok, error, warm) "
                         "VALUES(?,?,?,?,?,?,?,?,?)", (2000.0, 2030.0, "speed", "dense", "admin", "[]", 1, None, None))
     two.reload()
-    assert status_of(two, t)["engine"]["last_switch"] == {"to": "dense", "at": 2030.0, "by": "the server", "ok": True}
+    assert status_of(two, t)["engine"]["last_switch"] == {"to": "dense", "at": 2030.0, "by": "the server", "ok": True,
+                                                                    "error": None}
     with db.tx(two.con):
         two.con.execute("INSERT INTO switches(started_at, ended_at, from_preset, to_preset, by, phases, ok, error, warm) "
                         "VALUES(?,?,?,?,?,?,?,?,?)", (3000.0, 3040.0, "dense", "speed", f"token:{me}", "[]", 0, "x", None))
     two.reload()
-    assert status_of(two, t)["engine"]["last_switch"] == {"to": "speed", "at": 3040.0, "by": "you", "ok": False}
+    assert status_of(two, t)["engine"]["last_switch"] == {"to": "speed", "at": 3040.0, "by": "you", "ok": False,
+                                                                    "error": "x"}
     assert status_of(two, other)["engine"]["last_switch"]["by"] == "another app"
 
 
