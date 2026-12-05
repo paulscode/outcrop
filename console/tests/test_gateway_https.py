@@ -231,10 +231,12 @@ def test_prepare_reads_ports_without_failing_on_strange_digits(tmp_path):
     ca.write_text("x")
     r = subprocess.run([_sys.executable, "-", str(presets), "10.0.3.1", "your-server.local", "٤٤٣", str(ca),
                         "your-server.local=49443,[2001:DB8::1]=50443,bad=²,x=99999",
-                        "Your-Server.local=49800,[2001:DB8::1]=443,bad=٤٤٣"], input=py, text=True, capture_output=True)
+                        "Your-Server.local=49800,[2001:DB8::1]=443,bad=٤٤٣",
+                        "Your-Server.local, [2001:DB8:0::1],192.0.2.5,"], input=py, text=True, capture_output=True)
     assert r.returncode == 0, r.stderr
     import json as _json
     g = _json.loads(presets.read_text())["gateway"]
     assert g["https_public_port"] == 0 and g["https_ca"] == str(ca)
     assert g["https_ports"] == {"your-server.local": 49443, "2001:db8::1": 50443}
     assert g["console_ports"] == {"your-server.local": 49800, "2001:db8::1": 443}
+    assert g["lan_names"] == ["192.0.2.5", "2001:db8::1", "your-server.local"]

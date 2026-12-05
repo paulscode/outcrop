@@ -228,7 +228,7 @@ needs no token, says whether the server is up.
 
 ```ts
 interface Status {
-  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca', 'console'], as /health has them
+  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca', 'console', 'startos'], as /health has them
   engine: {
     state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
     reason: string // why it is not ready, in words; '' when it is
@@ -336,7 +336,7 @@ interface Request {
 
 ```json
 {
-  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca", "console"]},
+  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca", "console", "startos"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
   "speed":   {"reads_tok_s": 200.0, "writes_tok_s": 44.0},
@@ -534,9 +534,21 @@ when the person asks (a button they press, or a prompt they confirm), never with
 when its host is the name the person gave the app (the same rule as for an HTTPS address). Ask `/health` again rather
 than keeping an old answer: on StartOS the port can change.
 
-`/health` does not say where StartOS's own interface (its dashboard) is. A StartOS package cannot learn that address: the
-StartOS SDK gives a service the addresses of its own interfaces and of other services', not the server's. An app that
-wants to offer "Open StartOS" needs that address from the person.
+**On StartOS only,** `/health` also says where StartOS's own interface (its dashboard) is, so an app can offer "Open
+StartOS", useful when Outcrop itself does not answer:
+
+```json
+"startos": "https://YOUR-SERVER.local/"
+```
+
+It is `https://`, the name the request came in on, and `/` (an IPv6 address in brackets: `"https://[fd00::20]/"`), and
+only for the server's own `.local` name or one of its IP addresses as StartOS lists them for Outcrop's console. It is
+left out (never null) on Ubuntu, for any other name (a domain, a Tor address), and for a `Host` that is missing or not
+the server's, as for `console`. It is given **by StartOS's convention** (the dashboard on port 443 of the server's own
+`.local` name and addresses): the StartOS SDK does not expose that address to a service, so it is still to be checked on
+a running StartOS. `features` lists `"startos"` on servers that know to send it (on Ubuntu too, where it is never sent).
+Treat it as the same kind of hint as `console`: open it only in the person's browser, when they ask, and only on the
+name the person gave the app.
 
 ## Thinking controls on Strata
 

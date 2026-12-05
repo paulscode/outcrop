@@ -26,6 +26,16 @@ export const main = sdk.setupMain(async ({ effects }) => {
       .format('hostname-info')
       .filter((h) => h.ssl && !h.public) ?? [],
   )
+  // the server's own .local name and IP addresses among them (no domain, no onion): StartOS's own interface is, by its
+  // convention, on port 443 of these, so /health can offer "Open StartOS" there (the SDK does not give its address)
+  const lanNames = [
+    ...new Set(
+      iface?.addressInfo.nonLocal
+        .filter({ kind: ['mdns', 'ip'] })
+        .format('hostname-info')
+        .map((h) => h.hostname) ?? [],
+    ),
+  ]
 
   // HTTPS for apps: the port StartOS assigned to the API's HTTPS interface (it can change; main runs again when it
   // does), and StartOS's root CA, which signs what apps see there.  The gateway serves that root at
@@ -85,6 +95,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           OUTCROP_HTTPS_PORT: httpsPort,
           OUTCROP_HTTPS_PORTS: httpsPorts,
           OUTCROP_CONSOLE_PORTS: consolePorts,
+          OUTCROP_LAN_NAMES: lanNames.join(','),
           OUTCROP_ROOT_CA: rootCa,
         },
       },

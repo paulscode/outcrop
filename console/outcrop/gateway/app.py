@@ -1189,9 +1189,13 @@ class Gateway:
                 if w is not None and time.time() < w.until else None,
                 "gateway": config.VERSION, "features": list(status.FEATURES),
                 "pairing": "open" if self.pairing.is_open(time.time()) else "closed", "https": self.https_info()}
-        console = self.console_url(self._own_host(h, local_ip))
+        own = self._own_host(h, local_ip)
+        console = self.console_url(own)
         if console:
             body["console"] = console
+        dashboard = self.startos_url(own)
+        if dashboard:
+            body["startos"] = dashboard
         await self._plain(send, 200, json_dumps(body), rid, self._cors_headers(h))
 
     def _own_host(self, h: dict, local_ip: str = "") -> str | None:
@@ -1204,6 +1208,15 @@ class Gateway:
         key = config.host_key(host)
         names = self.names | {local_ip} if local_ip else self.names
         return key if key in {config.host_key(n) for n in names} else None
+
+    def startos_url(self, host: str | None) -> str | None:
+        """/health's `startos`: StartOS's own interface (its dashboard) on `host` (one of this server's names, _own_host),
+        only on StartOS and only for the server's own .local name or IP addresses as the package gave them (net.lan_names;
+        never a domain or an onion).  By StartOS's convention it is on port 443 there; the SDK does not give its address,
+        so this is unverified on a running StartOS (docs/STARTOS.md)."""
+        if not (self.startos and host and host in self.net.lan_names):
+            return None
+        return f"https://{f'[{host}]' if ':' in host else host}/"
 
     def console_url(self, host: str | None) -> str | None:
         """/health's `console`: the web console's address on `host` (one of this server's names, _own_host), or None when

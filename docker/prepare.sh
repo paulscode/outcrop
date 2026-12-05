@@ -7,6 +7,8 @@
 #   OUTCROP_HTTPS_PORTS that interface's port for each name it is published under: name=port,name=port
 #   OUTCROP_ROOT_CA     StartOS's root CA, PEM (empty: StartOS did not give it)
 #   OUTCROP_CONSOLE_PORTS the console interface's HTTPS port for each name it is published under: name=port,name=port
+#   OUTCROP_LAN_NAMES   the server's own .local name and IP addresses among those (comma-separated): StartOS's own
+#                       interface is on 443 of these by StartOS's convention
 set -euo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 : "${OUTCROP_HOME:?}"
@@ -68,11 +70,19 @@ if [ -s "$OUTCROP_HOME/presets.json" ]; then
     rm -f "$root_ca"
   fi
   as python3 - "$OUTCROP_HOME/presets.json" "$proxy" "${OUTCROP_HOSTS:-}" "${OUTCROP_HTTPS_PORT:-}" "$root_ca" \
-    "${OUTCROP_HTTPS_PORTS:-}" "${OUTCROP_CONSOLE_PORTS:-}" <<'PY'
+    "${OUTCROP_HTTPS_PORTS:-}" "${OUTCROP_CONSOLE_PORTS:-}" "${OUTCROP_LAN_NAMES:-}" <<'PY'
 import ipaddress, json, os, re, sys
 path, proxy, hosts = sys.argv[1], sys.argv[2], [h for h in sys.argv[3].split(",") if h]
 https_port = int(sys.argv[4]) if re.fullmatch(r"[0-9]{1,5}", sys.argv[4]) else 0
 root_ca = sys.argv[5] if os.path.exists(sys.argv[5]) else ""
+
+
+def key(name):
+    k = name.strip("[]").lower()
+    try:
+        return str(ipaddress.ip_address(k))  # one form per address, as the gateway looks it up (config.host_key)
+    except ValueError:
+        return k
 
 
 def by_name(arg):
@@ -81,21 +91,18 @@ def by_name(arg):
     for item in arg.split(","):
         name, _, port = item.rpartition("=")
         if name and re.fullmatch(r"[0-9]{1,5}", port) and 0 < int(port) < 65536:
-            key = name.strip("[]").lower()
-            try:
-                key = str(ipaddress.ip_address(key))  # one form per address, as the gateway looks it up (config.host_key)
-            except ValueError:
-                pass
-            ports[key] = int(port)
+            ports[key(name)] = int(port)
     return ports
 
 
 ports, console_ports = by_name(sys.argv[6]), by_name(sys.argv[7])
+lan_names = sorted({key(n.strip()) for n in sys.argv[8].split(",") if n.strip()})
 c = json.load(open(path))
 g = c.setdefault("gateway", {})
 g.update({"enabled": True, "listen": "::", "port": 8080, "ollama_port": 11434, "https_port": 0, "proxied_port": 8443,
           "trusted_proxies": [proxy] if proxy else [], "hosts": hosts, "https_public_port": https_port,
-          "https_ca": root_ca, "https_ports": ports, "console_ports": console_ports})
+          "https_ca": root_ca, "https_ports": ports, "console_ports": console_ports,
+          "lan_names": lan_names})
 c.setdefault("console", {}).update({"proxied_port": 8800, "http_port": 0})
 tmp = path + ".tmp"
 with open(tmp, "w") as f:

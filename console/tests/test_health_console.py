@@ -1,5 +1,6 @@
-"""/health's `console`: where the web console is, on the name the request came in on, standalone and behind StartOS; absent
-when the server cannot say; never built from a Host that is not one of this server's names."""
+"""/health's `console`: where the web console is, on the name the request came in on, standalone and behind StartOS; and
+`startos`, StartOS's own interface on the server's .local name or addresses; each absent when the server cannot say, and
+never built from a Host that is not one of this server's names."""
 from __future__ import annotations
 
 import socket
@@ -37,6 +38,7 @@ def startos(tmp_path, monkeypatch):
     s.gw.startos = True
     s.gw.net.console_proxied_port = 8800
     s.gw.net.console_ports = {"localhost": 49800, "127.0.0.1": 443, "::1": 50800}
+    s.gw.net.lan_names = frozenset({"localhost", "127.0.0.1", "::1"})   # as the package marks a .local name and addresses
     try:
         yield s
     finally:
@@ -46,7 +48,8 @@ def startos(tmp_path, monkeypatch):
 def test_standalone_on_the_name_the_client_used(stack, tmp_path, monkeypatch):
     tls_dir(tmp_path, monkeypatch)
     h = health(stack.url, "localhost").json()
-    assert h["console"] == "https://localhost/" and "console" in h["features"]
+    assert h["console"] == "https://localhost/" and "console" in h["features"] and "startos" in h["features"]
+    assert "startos" not in h                       # not on StartOS
     # the port is the console's own, never the one in Host
     assert health(stack.url, "localhost:8080").json()["console"] == "https://localhost/"
     assert health(stack.url, "127.0.0.1").json()["console"] == "https://127.0.0.1/"
@@ -77,7 +80,7 @@ def test_a_hostile_host_gets_no_console_address(stack, tmp_path, monkeypatch, ho
     tls_dir(tmp_path, monkeypatch)
     r = health(stack.url, host)
     assert r.status_code == 200
-    assert "console" not in r.json()
+    assert "console" not in r.json() and "startos" not in r.json()
     assert b"evil" not in r.content and b"2001:db8" not in r.content
 
 
@@ -133,8 +136,9 @@ def test_startos_a_hostile_host_gets_no_console_address(startos, host):
     # even a name in the package's list is not enough: it must be one of the server's names as well
     startos.gw.net.console_ports = {**startos.gw.net.console_ports, "evil.example": 443,
                                     "localhost.evil.example": 443, "2001:db8::1": 443}
+    startos.gw.net.lan_names = startos.gw.net.lan_names | {"evil.example", "localhost.evil.example", "2001:db8::1"}
     r = health(startos.url, host)
-    assert r.status_code == 200 and "console" not in r.json()
+    assert r.status_code == 200 and "console" not in r.json() and "startos" not in r.json()
     assert b"evil" not in r.content and b"2001:db8" not in r.content
 
 
@@ -142,4 +146,33 @@ def test_net_reads_the_console_ports_by_name():
     n = config.net({"gateway": {"console_ports": {"Your-Server.local": 49800, "[2001:DB8::1]": "443", "bad": "x",
                                                   "z": 0, "w": "٤٤٣", "v": 70000}}})
     assert n.console_ports == {"your-server.local": 49800, "2001:db8::1": 443}
+    n = config.net({"gateway": {"lan_names": ["Your-Server.local", "[2001:DB8:0::1]", "", 5]}})
+    assert n.lan_names == {"your-server.local", "2001:db8::1"} and config.net({}).lan_names == frozenset()
     assert config.net({}).console_ports == {} and config.net({"gateway": {"console_ports": ["x"]}}).console_ports == {}
+
+
+def test_startos_gives_its_own_interface_on_the_servers_local_name_and_addresses(startos):
+    assert health(startos.url, "localhost").json()["startos"] == "https://localhost/"
+    assert health(startos.url, "127.0.0.1:8080").json()["startos"] == "https://127.0.0.1/"
+    for host in ("[::1]", "[0:0::1]:8080"):
+        assert health(startos.url, host).json()["startos"] == "https://[::1]/"
+    # through StartOS's proxy port too, and whatever the console's port is (or none)
+    startos.gw.net.console_ports = {}
+    assert health(f"http://127.0.0.1:{startos.proxied_port}", "localhost").json()["startos"] == "https://localhost/"
+
+
+def test_startos_says_nothing_of_its_interface_for_other_names(startos):
+    """A name of the server that is no .local name or address (a domain, an onion): no `startos`."""
+    startos.gw.names = startos.gw.names | {"your-server.example", "abcdefghij.onion"}
+    for host in ("your-server.example", "abcdefghij.onion", socket.gethostname().lower()):
+        h = health(startos.url, host).json()
+        assert "startos" not in h, host
+
+
+def test_no_startos_off_startos(stack, tmp_path, monkeypatch):
+    """Standalone, even with the names set: StartOS's interface is only behind StartOS."""
+    tls_dir(tmp_path, monkeypatch)
+    stack.gw.net.lan_names = frozenset({"localhost", "127.0.0.1"})
+    for host in ("localhost", "127.0.0.1"):
+        assert "startos" not in health(stack.url, host).json()
+    assert stack.gw.startos_url("localhost") is None and stack.gw.startos_url(None) is None

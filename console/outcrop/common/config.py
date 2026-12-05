@@ -126,6 +126,10 @@ class Net:
     # Behind StartOS: the web console's HTTPS port for each name StartOS publishes its interface under, so /health can say
     # where the console is on the name a request came in on; a name not listed has no console address in /health.
     console_ports: dict = field(default_factory=dict)
+    # Behind StartOS: the server's own .local name and IP addresses among the console's names (no domain, no onion), as
+    # host_key gives them.  StartOS's own interface is, by StartOS's convention (the SDK does not give its address), on
+    # port 443 of these: /health's `startos`.
+    lan_names: frozenset = frozenset()
 
     @property
     def strata_url(self) -> str:
@@ -166,6 +170,7 @@ def net(cfg: dict | None = None) -> Net:
         https_ca=str(g.get("https_ca", "") or ""),
         https_ports=ports_by_name(g.get("https_ports")),
         console_ports=ports_by_name(g.get("console_ports")),
+        lan_names=frozenset(host_key(x) for x in (g.get("lan_names") or []) if isinstance(x, str) and x.strip()),
     )
 
 
