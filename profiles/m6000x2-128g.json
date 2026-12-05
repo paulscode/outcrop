@@ -50,7 +50,7 @@
       "kv_resident": 131072
     },
     "dense": {
-      "description": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: 18 to 28 tok/s and the model's full 262K context, with almost no system RAM; reads long prompts 3 to 5 times slower than the Flash-Next presets",
+      "description": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: 18 to 28 tok/s and the model's full 262K context, using little system RAM besides up to 8 GiB that keeps recent conversations ready; reads long prompts 3 to 5 times slower than the Flash-Next presets",
       "engine": "llama-server",
       "pack": "dense-q8",
       "context": 262144,
