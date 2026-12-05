@@ -102,9 +102,15 @@ every route. Credentials are read from `Authorization: Bearer …` or `x-api-key
 API's own error format (OpenAI, Anthropic, Ollama), so SDKs show a readable message.
 
 `/health` is public and carries what Strata's own `/health` does (model name, context, picture support, loaded), which
-Strata's chat page needs, plus the auth mode, `features` (`["status", "self-revoke", "pairing", "ca"]`: the endpoints
-below exist), whether a pairing window is open (`pairing`), and the API's HTTPS port with where its CA is (`https`, no
-fingerprint: it travels over plain HTTP).
+Strata's chat page needs, plus the auth mode, `features` (`["status", "self-revoke", "pairing", "ca", "console"]`: the endpoints
+below exist), whether a pairing window is open (`pairing`), the API's HTTPS port with where its CA is (`https`, no
+fingerprint: it travels over plain HTTP), and where the web console is (`console`). `console` is a hint for an app's
+"Open Outcrop Console", given without a token, and that is harmless: the console's address is no secret (its sign-in
+page is what anyone on the network reaches there anyway), and it is built only from the server's own names (the request's
+`Host` only when it is one of them, else no `console` at all) and the console's configured port, or the port StartOS
+assigned for that name, never from the port in `Host`. So a request with a forged `Host` cannot make `/health` hand
+out an address of the requester's choosing, to be shown in an app or cached on the way. Apps open it only in the
+person's own browser and when the person asks ([CHAT-API.md](CHAT-API.md#where-the-console-is-for-apps)).
 
 `/v1/outcrop/status` ([CHAT-API.md](CHAT-API.md#the-servers-status-for-apps)) is answered by the gateway itself, like
 `/health`: never held during a switch, and not against the token's own limits (rate or concurrency), so polling it cannot

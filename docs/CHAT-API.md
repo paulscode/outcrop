@@ -228,7 +228,7 @@ needs no token, says whether the server is up.
 
 ```ts
 interface Status {
-  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca'], as /health has them
+  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca', 'console'], as /health has them
   engine: {
     state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
     reason: string // why it is not ready, in words; '' when it is
@@ -336,7 +336,7 @@ interface Request {
 
 ```json
 {
-  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca"]},
+  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca", "console"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
   "speed":   {"reads_tok_s": 200.0, "writes_tok_s": 44.0},
@@ -508,6 +508,35 @@ whatever inherits its environment, for every name it may sign. The console's CA 
 permitted DNS names and addresses of this server only), so that is still this server; StartOS's root CA is not, and
 signs for any site. Take an unconstrained CA's fingerprint from the person (the Connect page, StartOS), never from a
 pairing answer alone, and say that it will be trusted beyond this server.
+
+## Where the console is, for apps
+
+`/health` (API and Ollama ports, no token) says where the web console is, so an app can offer "Open Outcrop Console":
+
+```json
+"console": "https://YOUR-SERVER.local/"
+```
+
+- **On Ubuntu:** `https://`, the name the request came in on (its `Host`, without the port), and the console's own
+  HTTPS port (`:443` left out): `"https://YOUR-SERVER.local/"`, `"https://192.168.1.20/"`, `"https://[fd00::20]/"`.
+- **On StartOS:** the port StartOS assigned to the "Web console" interface for that same name, which can differ from
+  name to name and change: `"https://YOUR-SERVER.local:49800/"`.
+- **Absent** (the key is left out, never null) when the server cannot say: the request's `Host` is missing or is not
+  one of the server's names (its `.local` name, its addresses, the names added in its settings, or the address the
+  connection arrived on); on Ubuntu, the console has no certificate yet (or runs as the dev console on plain HTTP); on
+  StartOS, StartOS listed no console port for that name.
+
+The name is always one of the server's own, never whatever a client put in `Host`. The port in `Host` is never used.
+`features` lists `"console"` on servers that send it.
+
+`console` is a hint, read over plain HTTP like the rest of `/health`. Open it only in the person's own browser and only
+when the person asks (a button they press, or a prompt they confirm), never with the app's token, and accept it only
+when its host is the name the person gave the app (the same rule as for an HTTPS address). Ask `/health` again rather
+than keeping an old answer: on StartOS the port can change.
+
+`/health` does not say where StartOS's own interface (its dashboard) is. A StartOS package cannot learn that address: the
+StartOS SDK gives a service the addresses of its own interfaces and of other services', not the server's. An app that
+wants to offer "Open StartOS" needs that address from the person.
 
 ## Thinking controls on Strata
 

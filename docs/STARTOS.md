@@ -58,10 +58,16 @@ CA. Outcrop asks StartOS for that root at every start and serves it at `http://Y
 the port for the name it paired under, with the root's fingerprint. The Connect page shows the fingerprint. If StartOS does not give the root, the route answers 404 and the
 Connect page says so: download the root CA from StartOS itself and trust it on the computer.
 
+**Where the console is:** `/health`'s `console` gives an app the web console's HTTPS address on the name it asked under,
+with the port StartOS assigned to the "Web console" interface for that name (Outcrop learns them at every start, as for
+the API's HTTPS). For a name StartOS did not list there, `/health` leaves `console` out. It never says where StartOS's
+own interface is: the SDK gives a service no way to learn that address
+([CHAT-API.md](CHAT-API.md#where-the-console-is-for-apps)).
+
 Not yet checked on a running StartOS server (written against the SDK 4.1.0's types and source only): that
-`sdk.getRootCa` returns the root that signs the HTTPS interface's certificate; that the interface's address list holds
-one SSL entry per name with its port (a missing port is taken as 443); and that the names there are the ones apps put
-in `Host`. Until then, compare the fingerprint on the Connect page with the one StartOS shows for its root CA.
+`sdk.getRootCa` returns the root that signs the HTTPS interface's certificate; that the HTTPS and console interfaces'
+address lists hold one SSL entry per name with its port (a missing port is taken as 443); and that the names there are
+the ones apps put in `Host`. Until then, compare the fingerprint on the Connect page with the one StartOS shows for its root CA.
 
 ## What is different from Ubuntu
 
