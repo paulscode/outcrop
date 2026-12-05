@@ -3,6 +3,9 @@
 Each schedule is {"id", "at": "HH:MM", "days": ["mon", ...] (empty: every day), "preset", "enabled"}.  At its time the console
 starts a switch that waits until no request is running (so an answer is never cut off), once per day.  Kept in the settings
 table under "schedules"; every run and every change goes in the audit log.
+
+Also apps' requests to switch (SwitchRequests): the gateway writes each one it accepts (POST /v1/outcrop/switch) to the
+switch_requests table, and the console, which runs every switch, takes it within a second.
 """
 from __future__ import annotations
 
@@ -10,6 +13,7 @@ import asyncio
 import logging
 import re
 import secrets
+import time
 from datetime import datetime
 
 from ..common import db
@@ -111,3 +115,66 @@ class Scheduler:
                         it["last_run"] = ran[it["id"]]
                 db.set_setting(con, "schedules", items, by="schedule")
         return started
+
+
+class SwitchRequests:
+    """Apps' requests to switch the model (docs/CHAT-API.md, "An app switches the model"), taken from the switch_requests
+    table once a second.  Each is checked again with the gateway (its Control /switch/check: the same rules as when it
+    was asked, against what runs now), then started as a switch that never cancels anyone, recorded as by
+    "token:<id>"; or refused, with the reason in the table (the app sees it in its status, you.switch_request) and the
+    audit log.  One left untaken for EXPIRE_S (the console was not running) is given up."""
+    EVERY_S = 1.0
+    EXPIRE_S = 30.0             # the gateway's SWITCH_PENDING_S
+
+    def __init__(self, h):
+        self.h = h
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(self.tick)
+            except Exception:
+                log.exception("apps' switch requests")
+            await asyncio.sleep(self.EVERY_S)
+
+    def tick(self, now: float | None = None) -> list[tuple[int, str, str | None]]:
+        """Take the waiting requests, the oldest first: [(id, state, reason)]."""
+        con = self.h.ctx.con()
+        rows = con.execute("SELECT * FROM switch_requests WHERE state='waiting' ORDER BY id").fetchall()
+        out = []
+        for r in rows:
+            now = now or time.time()
+            state, reason, message = "started", None, ""
+            if now - r["at"] > self.EXPIRE_S:
+                state, reason, message = "expired", "console", "the console did not take it in time"
+            else:
+                verdict = self.h.ctx.gateway_sync("POST", "/switch/check", {"token_id": r["token_id"], "preset": r["preset"],
+                                                                           "request_id": r["id"]}) or {}
+                if verdict.get("ok") is not True:
+                    state = "refused"
+                    reason = str(verdict.get("reason") or "gateway")[:40]
+                    message = str(verdict.get("message") or "the gateway does not answer")[:300]
+                elif not self.h.ctl.fake and _lc().switch_running():
+                    state, reason, message = "refused", "switching", "another switch is running"
+                else:
+                    try:
+                        self.h.switches.start(r["preset"], when="now", cancel_inflight=False, by=f"token:{r['token_id']}",
+                                              source="app", never_cancel=True)
+                    except Exception as e:          # HTTPException(409): a switch is in progress
+                        state, reason, message = "refused", "switching", str(getattr(e, "detail", e))[:300]
+            with db.tx(con):
+                con.execute("UPDATE switch_requests SET state=?, reason=?, taken_at=? WHERE id=? AND state='waiting'",
+                            (state, reason, time.time(), r["id"]))
+                what = {"started": f"switching to {r['preset']} for an app (token {r['token_id']})",
+                        "refused": f"an app's switch to {r['preset']} (token {r['token_id']}) refused: {message}",
+                        "expired": f"an app's switch to {r['preset']} (token {r['token_id']}) given up: {message}"}[state]
+                db.add_event(con, "switch.app", what, actor="console", level="info" if state == "started" else "warn",
+                             details={"request": r["id"], "token_id": r["token_id"], "to": r["preset"], "state": state,
+                                      "reason": reason})
+            out.append((r["id"], state, reason))
+        return out
+
+
+def _lc():
+    import outcrop_control
+    return outcrop_control

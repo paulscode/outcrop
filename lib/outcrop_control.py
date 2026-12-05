@@ -424,8 +424,9 @@ def switch_running() -> bool:
 
 
 def switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source: str = "", on=None,
-           timeout: float = 1500, restart: bool = False, should_cancel=None) -> dict:
+           timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False) -> dict:
     """Run preset `name` now (or restart it).  `on(event: dict)` is told about each step.  Returns the switch record.
+    never_cancel: an app's switch, which never cancels a running answer, not even after DRAIN_MAX_S; it gives up then.
 
     One switch at a time across processes: the console, outcrop and the schedules take a lock on state/switch.lock
     (an flock: the kernel lets go when a process dies, so a crashed switch never blocks the next)."""
@@ -442,7 +443,7 @@ def switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source:
             raise SwitchError("another preset switch is running; wait for it to finish")
         try:
             return _switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=on, timeout=timeout,
-                           restart=restart, should_cancel=should_cancel)
+                           restart=restart, should_cancel=should_cancel, never_cancel=never_cancel)
         finally:
             tell_gateway(None)              # however it ended (recorded in the switches table by then)
 
@@ -451,7 +452,7 @@ DRAIN_MAX_S = 600          # how long a switch lets running answers finish befor
 
 
 def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source: str = "", on=None,
-            timeout: float = 1500, restart: bool = False, should_cancel=None) -> dict:
+            timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False) -> dict:
     on = on or (lambda ev: None)
     should_cancel = should_cancel or (lambda: False)
     cfg = SP.load()
@@ -517,7 +518,8 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
     gw = gateway("GET", "/state")
     try:
         if gw is not None:
-            _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel, renew)
+            _hold_and_drain(name, gw, restart, cancel_inflight and not never_cancel, phase, on, should_cancel, renew,
+                            never_cancel)
     except BaseException as e:
         # cancelled, interrupted or failed while draining: the hold must not outlive the switch
         if _HOLD["id"]:
@@ -613,10 +615,11 @@ class SwitchCancelled(SwitchError):
     pass
 
 
-def _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel, renew) -> None:
+def _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel, renew, never_cancel=False) -> None:
     """Hold new requests at the gateway, then let running answers finish (or cancel them).  Running answers get
-    DRAIN_MAX_S; then they are cancelled, so a stuck generation can't hold every client forever.  `should_cancel()`
-    true: give up the switch (the hold is released by the caller)."""
+    DRAIN_MAX_S; then they are cancelled, so a stuck generation can't hold every client forever, or with never_cancel
+    (an app's switch) the switch gives up instead.  `should_cancel()` true: give up the switch (the hold is released by
+    the caller)."""
     phase("hold", "Hold new requests")
     h = gateway("POST", "/hold", {"reason": f"switching to {name}" if not restart else f"restarting {name}", "max_s": 600})
     _HOLD["id"] = (h or {}).get("hold_id")
@@ -636,6 +639,9 @@ def _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel
         left = [f for f in st.get("inflight") or [] if f.get("kind") in GENERATING and f.get("phase") != "held"]
         if not left:
             return
+        if time.time() - t_drain > DRAIN_MAX_S and never_cancel:
+            raise SwitchCancelled(f"gave up: an answer was still running after {DRAIN_MAX_S // 60} minutes, and an "
+                                  "app's switch never stops one")
         if time.time() - t_drain > DRAIN_MAX_S:
             on({"type": "drain", "left": len(left), "cancelling": True})
             for f in left:

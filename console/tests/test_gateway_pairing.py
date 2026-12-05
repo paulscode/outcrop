@@ -180,8 +180,9 @@ def test_more_than_one_device_keeps_the_window_open(pstack):
 # ------------------------------------------------------------------------------------------------- what is asked
 
 @pytest.mark.parametrize("wants", [["admin"], ["telemetry"], ["inference", "admin"], [], "inference", [1],
-                                   ["inference", "web", "web"]])
-def test_only_inference_and_web_can_be_asked_for(stack, wants):
+                                   ["inference", "web", "web"], ["switch", "switch"],
+                                   ["inference", "web", "switch", "switch"]])
+def test_only_inference_web_and_switch_can_be_asked_for(stack, wants):
     open_(stack)
     r = ask(stack.url, wants=wants)
     assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_wants"

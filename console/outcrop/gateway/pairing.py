@@ -32,7 +32,9 @@ UNCOLLECTED_S = 120.0           # an approved token nobody collects is revoked a
 GONE_KEEP_S = 120.0             # a rejected or expired request answers its computer once, for two minutes at most
 POLL_S = 2                      # how often a computer is told to ask
 BODY_MAX = 1024                 # bytes
-WANTS = ("inference", "web")    # what can be asked for; admin and telemetry never
+# what can be asked for (in this order); admin and telemetry never.  switch: switching the server's model when nobody
+# else uses it, which the approver sees on its own line and can leave out
+WANTS = ("inference", "web", "switch")
 LISTENERS = ["openai"]          # a paired token works on the API port (and its HTTPS twin), not the Ollama port
 # the code: 8 characters from 31 that cannot be confused (no 0 O 1 I L); the console shows the first 4, you type the last 4
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -199,12 +201,13 @@ class Pairing:
             raise PairError(400, "invalid_name", f"name: {e}") from None
         wants = body.get("wants", ["inference"])
         if (not isinstance(wants, list) or not wants or not all(isinstance(w, str) for w in wants)
-                or len(wants) > len(WANTS)):
-            raise PairError(400, "invalid_wants", "wants is a list: \"inference\", and \"web\" for the web tools")
+                or len(wants) > len(WANTS) or len(set(wants)) != len(wants)):
+            raise PairError(400, "invalid_wants", "wants is a list: \"inference\", \"web\" for the web tools, and "
+                            "\"switch\" to switch the server's model")
         bad = [w for w in wants if w not in WANTS]
         if bad:
             raise PairError(400, "invalid_wants", f"{bad[0][:40]!r} cannot be asked for by pairing: ask for inference "
-                            "and, if you need them, web")
+                            "and, if you need them, web and switch")
         wants = [w for w in WANTS if w in wants]
         waiting = [r for r in self.requests.values() if r.state == "waiting"]
         if len(waiting) >= WAITING_MAX:

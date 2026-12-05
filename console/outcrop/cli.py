@@ -123,6 +123,8 @@ def cmd_token(a):
                 print(f"{D}Apps send it as  Authorization: Bearer <token>  (OpenAI, Ollama) or x-api-key (Anthropic).{X}")
             else:
                 print(f"{G}imported{X} {B}{tok['name']}{X} as {tok['hint']}")
+            if "switch" in tok["scopes"]:
+                print(switch_note())
             return
         if a.action == "show":
             t = tokens.find(c, a.name or "", include_revoked=True)
@@ -350,8 +352,23 @@ def pair_line(r: dict) -> str:
         state = f"{G}approved{X} as {a['name']!r}, waiting to be collected ({left:.0f} s left)"
     else:
         state = f"{Y}waiting{X} for approval"
-    return (f"  {B}{r['code']}-····{X}  {r['name']:20s} {r['ip']:15s} {r['app'] or '':14s} wants "
+    line = (f"  {B}{r['code']}-····{X}  {r['name']:20s} {r['ip']:15s} {r['app'] or '':14s} wants "
             f"{', '.join(r['wants'])}; {state}")
+    if "switch" in r["wants"] and not a:
+        line += (f"\n    {Y}switch{X}: it asks to switch the server's model for everyone, when nobody else is using it "
+                 f"{D}(leave it out: outcrop pair approve CODE --scope {','.join(w for w in r['wants'] if w != 'switch')}){X}")
+    return line
+
+
+def switch_note() -> str:
+    """What a token with the switch scope may do here, and whether the setting lets it."""
+    try:
+        on = LC.SP.settings(LC.SP.load()).get("app_switch") == "idle"
+    except (SystemExit, OSError, ValueError):       # no presets.json: the default, off
+        on = False
+    return (f"{D}It may switch the server's model for everyone, only when no answer runs and nobody else has used the "
+            f"server for 5 minutes.{X}" + ("" if on else f" {Y}Apps may switch the model is off here, so it cannot "
+                                                      f"yet:{X} outcrop setting app_switch idle"))
 
 
 def cmd_pair(a):
@@ -411,6 +428,8 @@ def cmd_pair(a):
         print(f"{G}approved{X}: token {ap['name']!r} ({', '.join(ap['scopes'])}; from {', '.join(ap['networks'])}"
               f"{'; replaces the token of that name once collected' if ap['replace'] else ''}). The computer collects it "
               f"within {pairing_left(ap)}; if it does not, the token is revoked.")
+        if "switch" in ap["scopes"]:
+            print(switch_note())
         return
     if act == "reject":
         if not a.arg:
@@ -641,7 +660,8 @@ def parser() -> argparse.ArgumentParser:
     t = sub.add_parser("token", help="API tokens")
     t.add_argument("action", nargs="?", choices=["list", "create", "import", "show", "rotate", "revoke", "set"])
     t.add_argument("name", nargs="?")
-    t.add_argument("--scope", help="inference (default), telemetry, admin, web (the web tools for apps); comma-separated")
+    t.add_argument("--scope", help="inference (default), telemetry, admin, web (the web tools for apps), switch (switch "
+                   "the server's model when nobody else uses it); comma-separated")
     t.add_argument("--listener", help="openai (port 8080), ollama (port 11434) or both (default)")
     t.add_argument("--cidr", action="append", help="allowed address or network (repeat); default any")
     t.add_argument("--expires", help="never (default), 7d, 30d, 90d, 365d, 12h or a date")
@@ -675,7 +695,8 @@ def parser() -> argparse.ArgumentParser:
     pa.add_argument("action", nargs="?", choices=["open", "close", "list", "approve", "reject"])
     pa.add_argument("arg", nargs="?", help="(open) how long, 10m at most; (approve) the whole code; (reject) its code")
     pa.add_argument("--multi", action="store_true", help="(open) for several computers: stay open after one is approved")
-    pa.add_argument("--scope", help="(approve) inference, web: what it asked for or less (default: what it asked for)")
+    pa.add_argument("--scope", help="(approve) inference, web, switch: what it asked for or less (default: what it asked "
+                    "for)")
     pa.add_argument("--address-only", action="store_true",
                     help="(approve) only from its address, not its LAN subnet (the default when it came from your LAN)")
     pa.add_argument("--expires", help="(approve) 30d, 90d (default), 365d, never or a date")

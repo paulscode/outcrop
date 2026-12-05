@@ -45,7 +45,9 @@ class SwitchRunner:
     def state(self) -> dict | None:
         return self.cur
 
-    def start(self, name: str, *, when: str, cancel_inflight: bool, by: str, source: str, restart: bool = False) -> dict:
+    def start(self, name: str, *, when: str, cancel_inflight: bool, by: str, source: str, restart: bool = False,
+              never_cancel: bool = False) -> dict:
+        """never_cancel: an app's switch (schedules.SwitchRequests), which never cancels a running answer."""
         with self.lock:
             if self.cur and self.cur["status"] in ("waiting", "running"):
                 raise HTTPException(409, f"a switch to {self.cur['to']} is already in progress")
@@ -53,7 +55,8 @@ class SwitchRunner:
             self.cur = {"id": sid, "to": name, "from": self.ctl.current(), "status": "waiting" if when == "idle" else "running",
                         "when": when, "events": [], "started_at": time.time(), "by": by, "restart": restart,
                         "cancel": threading.Event()}
-        threading.Thread(target=self._run, args=(name, when, cancel_inflight, by, source, restart), daemon=True).start()
+        threading.Thread(target=self._run, args=(name, when, cancel_inflight, by, source, restart, never_cancel),
+                         daemon=True).start()
         return self.public()
 
     def public(self) -> dict | None:
@@ -81,7 +84,7 @@ class SwitchRunner:
         return bool(cur) and (cur["status"] == "waiting"
                               or (cur["status"] == "running" and cur.get("phase") in (None, "plan", "hold", "drain")))
 
-    def _run(self, name, when, cancel_inflight, by, source, restart):
+    def _run(self, name, when, cancel_inflight, by, source, restart, never_cancel=False):
         cur = self.cur                       # this switch's record, even if another starts the moment it ends
         emit = lambda ev: self._emit(ev, cur)  # noqa: E731
         told = False                         # this runner told the gateway it waits (and must say when it gave up)
@@ -120,8 +123,9 @@ class SwitchRunner:
                     emit({"type": "done", "ok": False, "error": "cancelled before it started"})
                     return
                 cur["status"] = "running"
+            kw = {"never_cancel": True} if never_cancel else {}
             self.ctl.switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=emit, restart=restart,
-                            should_cancel=cur["cancel"].is_set)
+                            should_cancel=cur["cancel"].is_set, **kw)
             cur["status"] = "done"
             with contextlib.suppress(Exception):
                 self.alerts.close(f"switch:{name}", f"switched to {name}")
@@ -203,7 +207,7 @@ class PairOpenIn(BaseModel):
 
 class PairApproveIn(BaseModel):
     code: str = Field(max_length=16)               # the last four characters of the code on the computer's screen
-    scopes: list[str] = Field(min_length=1, max_length=2)     # always given: web needs the password again
+    scopes: list[str] = Field(min_length=1, max_length=3)     # always given: web needs the password again
     network: str | None = Field(None, max_length=16)   # subnet | address
     expires: str = Field("90d", max_length=32)
     name: str | None = Field(None, max_length=64)
@@ -984,6 +988,7 @@ def create_app(opts: Options) -> FastAPI:
     chatapi.register(app, h, toolbox=webtools.Toolbox.from_env(ctx))
     h.start_tasks.append(tgcommands.Commands(h).run)
     h.start_tasks.append(schedules.Scheduler(h).run)
+    h.start_tasks.append(schedules.SwitchRequests(h).run)
 
     @app.get("/api/schedules")
     def get_schedules(s: auth.Session = Depends(session_dep)):
