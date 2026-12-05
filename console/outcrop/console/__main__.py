@@ -1,6 +1,6 @@
 """outcrop-console [--dev] [--port 443] [--http-port 80]  - the web console.
 
-On the server: HTTPS on 443 with the private CA's certificate ($OUTCROP_HOME/state/tls), and port 80 serving the CA certificate,
+On the server: HTTPS on 443 (presets.json's console.port) with the private CA's certificate ($OUTCROP_HOME/state/tls), and port 80 serving the CA certificate,
 its install steps, and a redirect to HTTPS for everything else.
 
 --dev: plain HTTP on --port (default 8800) for development, e.g. against the fake Strata:
@@ -139,13 +139,16 @@ def behind_proxy(app, trusted: list[str]):
 
 
 async def amain(a) -> int:
-    opts = Options(dev=a.dev, https=not a.dev, port=a.port or (8800 if a.dev else 443), http_port=a.http_port or 80,
+    net = config.net()
+    # HTTPS on presets.json's console.port (443) unless --port says otherwise: the port the gateway's /health gives as the
+    # console's (gateway/app.py console_url)
+    opts = Options(dev=a.dev, https=not a.dev, port=a.port or (8800 if a.dev else net.console_port or 443),
+                   http_port=a.http_port or 80,
                    host=a.listen or "::", strata_url=a.strata, gateway_sock=Path(a.gateway_sock) if a.gateway_sock else None,
                    web_dist=Path(a.web_dist) if a.web_dist else None, fake_units=a.fake_units,
                    extra_origins=a.origin or [], gateway_url=a.gateway_url, log_dir=Path(a.log_dir) if a.log_dir else None,
                    gateway_ollama_port=a.gateway_ollama_port, searx_url=a.searx_url,
                    fetch_sock=Path(a.fetch_sock) if a.fetch_sock else None)
-    net = config.net()
     proxied = not a.dev and net.console_proxied_port
     if proxied:
         opts.https, opts.port = False, a.port or net.console_proxied_port
