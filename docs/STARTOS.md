@@ -60,16 +60,18 @@ Connect page says so: download the root CA from StartOS itself and trust it on t
 
 **Where the console is:** `/health`'s `console` gives an app the web console's HTTPS address on the name it asked under,
 with the port StartOS assigned to the "Web console" interface for that name (Outcrop learns them at every start, as for
-the API's HTTPS). For a name StartOS did not list there, `/health` leaves `console` out. `/health`'s `startos` gives StartOS's own
-interface as `https://NAME/` for the server's `.local` name and IP addresses (never a domain or a Tor address), by
-StartOS's convention (the dashboard on 443 of the server's own `.local` name and addresses): the SDK does not expose
-that address, so it is to be checked on a running StartOS ([CHAT-API.md](CHAT-API.md#where-the-console-is-for-apps)).
+the API's HTTPS). For a name StartOS did not list there, `/health` leaves `console` out. `/health`'s `startos` gives
+StartOS's own interface as `https://NAME/` for the server's `.local` name and private IP addresses (never a domain, a
+Tor address or a public address), by StartOS's convention (the dashboard on 443 of the server's own `.local` name and
+addresses): the SDK does not expose that address, so it is to be checked on a running StartOS
+([CHAT-API.md](CHAT-API.md#where-the-console-is-for-apps)).
 
 Not yet checked on a running StartOS server (written against the SDK 4.1.0's types and source only): that
 `sdk.getRootCa` returns the root that signs the HTTPS interface's certificate; that the HTTPS and console interfaces'
 address lists hold one SSL entry per name with its port (a missing port is taken as 443); that the names there are
-the ones apps put in `Host`; and that StartOS's own interface is at `https://NAME/` for the `.local` name and the IP
-addresses among them (`/health`'s `startos`). Until then, compare the fingerprint on the Connect page with the one StartOS shows for its root CA.
+the ones apps put in `Host`; and that StartOS's own interface is at `https://NAME/` for the `.local` name and the
+private IP addresses among them (`/health`'s `startos`). Until then, compare the fingerprint on the Connect page with
+the one StartOS shows for its root CA.
 
 ## What is different from Ubuntu
 

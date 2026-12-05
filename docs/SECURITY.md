@@ -102,13 +102,14 @@ every route. Credentials are read from `Authorization: Bearer …` or `x-api-key
 API's own error format (OpenAI, Anthropic, Ollama), so SDKs show a readable message.
 
 `/health` is public and carries what Strata's own `/health` does (model name, context, picture support, loaded), which
-Strata's chat page needs, plus the auth mode, `features` (`["status", "self-revoke", "pairing", "ca", "console", "startos"]`: the endpoints
-below exist), whether a pairing window is open (`pairing`), the API's HTTPS port with where its CA is (`https`, no
+Strata's chat page needs, plus the auth mode, `features` (`["status", "self-revoke", "pairing", "ca"]`: the status
+endpoint, a token revoking itself, pairing and the CA route exist; `console` and `startos` are not features, an answer
+that has them is the signal), whether a pairing window is open (`pairing`), the API's HTTPS port with where its CA is (`https`, no
 fingerprint: it travels over plain HTTP), where the web console is (`console`) and, on StartOS, where StartOS's own
 interface is (`startos`). These are hints for an app's "Open Outcrop Console" and "Open StartOS", given without a
 token, and that is harmless: both are public pages (a sign-in page is what anyone on the network reaches there anyway),
 and both are built only from the server's own names (the request's `Host` only when it is one of them, else neither is
-sent; `startos` only for the server's `.local` name and addresses) and the console's configured port, the port StartOS
+sent; `startos` only for the server's `.local` name and private addresses) and the console's configured port, the port StartOS
 assigned for that name, or 443, never from the port in `Host`. So a request with a forged `Host` cannot make `/health` hand
 out an address of the requester's choosing, to be shown in an app or cached on the way. Apps open it only in the
 person's own browser and when the person asks ([CHAT-API.md](CHAT-API.md#where-the-console-is-for-apps)).

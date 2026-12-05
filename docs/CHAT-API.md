@@ -228,7 +228,7 @@ needs no token, says whether the server is up.
 
 ```ts
 interface Status {
-  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca', 'console', 'startos'], as /health has them
+  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca'], as /health has them
   engine: {
     state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
     reason: string // why it is not ready, in words; '' when it is
@@ -336,7 +336,7 @@ interface Request {
 
 ```json
 {
-  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca", "console", "startos"]},
+  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
   "speed":   {"reads_tok_s": 200.0, "writes_tok_s": 44.0},
@@ -518,16 +518,18 @@ pairing answer alone, and say that it will be trusted beyond this server.
 ```
 
 - **On Ubuntu:** `https://`, the name the request came in on (its `Host`, without the port), and the console's own
-  HTTPS port (`:443` left out): `"https://YOUR-SERVER.local/"`, `"https://192.168.1.20/"`, `"https://[fd00::20]/"`.
+  HTTPS port, `console.port` in `presets.json` (443, left out): `"https://YOUR-SERVER.local/"`,
+  `"https://192.168.1.20/"`, `"https://[fd00::20]/"`.
 - **On StartOS:** the port StartOS assigned to the "Web console" interface for that same name, which can differ from
   name to name and change: `"https://YOUR-SERVER.local:49800/"`.
 - **Absent** (the key is left out, never null) when the server cannot say: the request's `Host` is missing or is not
-  one of the server's names (its `.local` name, its addresses, the names added in its settings, or the address the
-  connection arrived on); on Ubuntu, the console has no certificate yet (or runs as the dev console on plain HTTP); on
-  StartOS, StartOS listed no console port for that name.
+  one of the server's names (its `.local` name, its LAN addresses, the names added in its settings; not the address of
+  a VPN, tunnel or container bridge it was reached on, which the console's certificate does not cover); on Ubuntu, the
+  console has no certificate yet (or runs as the dev console on plain HTTP); on StartOS, StartOS listed no console port
+  for that name.
 
 The name is always one of the server's own, never whatever a client put in `Host`. The port in `Host` is never used.
-`features` lists `"console"` on servers that send it.
+It is not in `features`: an answer that has `console` is the signal.
 
 `console` is a hint, read over plain HTTP like the rest of `/health`. Open it only in the person's own browser and only
 when the person asks (a button they press, or a prompt they confirm), never with the app's token, and accept it only
@@ -542,13 +544,13 @@ StartOS", useful when Outcrop itself does not answer:
 ```
 
 It is `https://`, the name the request came in on, and `/` (an IPv6 address in brackets: `"https://[fd00::20]/"`), and
-only for the server's own `.local` name or one of its IP addresses as StartOS lists them for Outcrop's console. It is
-left out (never null) on Ubuntu, for any other name (a domain, a Tor address), and for a `Host` that is missing or not
-the server's, as for `console`. It is given **by StartOS's convention** (the dashboard on port 443 of the server's own
-`.local` name and addresses): the StartOS SDK does not expose that address to a service, so it is still to be checked on
-a running StartOS. `features` lists `"startos"` on servers that know to send it (on Ubuntu too, where it is never sent).
-Treat it as the same kind of hint as `console`: open it only in the person's browser, when they ask, and only on the
-name the person gave the app.
+only for the server's own `.local` name or one of its private IP addresses as StartOS lists them for Outcrop's console.
+It is left out (never null) on Ubuntu, for any other name (a domain, a Tor address, a public address), and for a `Host`
+that is missing or not the server's, as for `console`. It is given **by StartOS's convention** (the dashboard on port
+443 of the server's own `.local` name and addresses): the StartOS SDK does not expose that address to a service, so it
+is still to be checked on a running StartOS. It is not in `features` either: an answer that has `startos` is the
+signal. Treat it as the same kind of hint as `console`: open it only in the person's browser, when they ask, and only on
+the name the person gave the app.
 
 ## Thinking controls on Strata
 
