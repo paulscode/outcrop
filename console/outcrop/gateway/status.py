@@ -353,7 +353,14 @@ def switch_by(by, token_id: str) -> str:
     return "the server"
 
 
-SWITCH_PHASES = ("waiting", "plan", "hold", "drain", "stop", "start", "ready")
+SWITCH_PHASES = ("waiting", "plan", "hold", "drain", "stop", "start", "ready", "restore")
+
+
+def short_error(error) -> str | None:
+    """A failed switch's reason for the status: its first line (the engine's last log lines stay in the console)."""
+    if not error:
+        return None
+    return str(error).strip().splitlines()[0][:200] if str(error).strip() else None
 
 
 def switch_phase(phase) -> str:

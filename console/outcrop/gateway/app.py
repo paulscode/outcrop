@@ -289,9 +289,10 @@ class Gateway:
             if c.get("enabled") and c.get("started_at"):
                 cap = con.execute("SELECT count(*) FROM request_bodies WHERE created_at >= ?",
                                   (c["started_at"],)).fetchone()[0]
-            last = con.execute("SELECT to_preset, ended_at, by, ok FROM switches WHERE ended_at IS NOT NULL "
+            last = con.execute("SELECT to_preset, ended_at, by, ok, error FROM switches WHERE ended_at IS NOT NULL "
                                "ORDER BY ended_at DESC LIMIT 1").fetchone()
-            last = {"to": last[0], "at": last[1], "by": last[2], "ok": bool(last[3])} if last else None
+            last = {"to": last[0], "at": last[1], "by": last[2], "ok": bool(last[3]),
+                    "error": status.short_error(last[4]) if not last[3] else None} if last else None
             asks = {r["token_id"]: {"id": r["id"], "to": r["preset"], "from": r["from_preset"], "at": r["at"],
                                     "state": r["state"], "reason": r["reason"]}
                     for r in con.execute("SELECT * FROM switch_requests WHERE at > ? ORDER BY id",
@@ -311,7 +312,7 @@ class Gateway:
         now = time.time()
         for t_id, a in self.switch_asks.items():
             if (a["state"] == "waiting" and now - a["at"] < SWITCH_PENDING_S
-                    and (t_id not in asks or (a["id"] is not None and a["id"] > asks[t_id]["id"]))):
+                    and (a["id"] is None or t_id not in asks or a["id"] > asks[t_id]["id"])):
                 asks[t_id] = a
         self.switch_asks = asks
         self.webmcp.configure(st.web_allowed, st.apps_any_link)
@@ -1525,7 +1526,8 @@ class Gateway:
         ls = self.last_switch
         if ls is None:
             return None
-        return {"to": ls["to"], "at": ls["at"], "by": status.switch_by(ls["by"], token_id), "ok": ls["ok"]}
+        return {"to": ls["to"], "at": ls["at"], "by": status.switch_by(ls["by"], token_id), "ok": ls["ok"],
+                "error": ls.get("error")}
 
     # --------------------------------------------------------------------------- an app switches the model (A3)
     # POST /v1/outcrop/switch (docs/CHAT-API.md, "An app switches the model"): a token with the switch scope, while the
@@ -1539,7 +1541,8 @@ class Gateway:
         """An app's request to switch that the console has not taken yet (younger than SWITCH_PENDING_S), with its
         token's ID; `ignore`: that request's ID (the console checking it is no reason to refuse it)."""
         for tid, a in self.switch_asks.items():
-            if a["state"] == "waiting" and now - a["at"] < SWITCH_PENDING_S and (ignore is None or a["id"] != ignore):
+            if (a["state"] in ("waiting", "taken") and now - a["at"] < SWITCH_PENDING_S
+                    and (ignore is None or a["id"] != ignore)):
                 return {**a, "token_id": tid}
         return None
 
@@ -1572,11 +1575,13 @@ class Gateway:
                     "Settings, or outcrop setting app_switch idle)")
         return None
 
-    def _switch_polite(self, token_id: str, now: float, queue: dict | None,
-                       ignore: int | None = None) -> tuple[int, str, str, dict] | None:
-        """The polite rule, now: None, or (status, reason, message, what the app may show beside it)."""
-        if (self._switch_now(token_id, now) is not None or self.hold.active() is not None
-                or self._switch_pending(now, ignore) is not None):
+    def _switch_polite(self, token_id: str, now: float, queue: dict | None, ignore: int | None = None,
+                       held: bool = False) -> tuple[int, str, str, dict] | None:
+        """The polite rule, now: None, or (status, reason, message, what the app may show beside it).  held: asked by
+        the app's own switch once it holds new requests, so its own switch and hold are no reason to refuse; a request
+        that arrived meanwhile (held, or let through just before) is: it is busy."""
+        if not held and (self._switch_now(token_id, now) is not None or self.hold.active() is not None
+                         or self._switch_pending(now, ignore) is not None):
             return 409, "switching", "the server is switching its model already: ask again once it is done", {}
         if not (self.hold.strata_up and self.hold.loaded):
             return (409, "not_ready", "the server's engine is not running now (it is starting, or was stopped): ask "
@@ -1653,7 +1658,8 @@ class Gateway:
         if no:
             return await self._switch_refuse(send, rid, h, *no)
         mine = self.switch_asks.get(tok.id)
-        if mine and mine["state"] in ("waiting", "started") and now - mine["at"] < SWITCH_EVERY_S:
+        # a switch made or under way counts; one refused, or never started (another held the lock), does not
+        if mine and mine["state"] in ("waiting", "taken", "started", "failed") and now - mine["at"] < SWITCH_EVERY_S:
             return await self._switch_refuse(send, rid, h, 429, "rate", f"one switch a token every {SWITCH_EVERY_S:.0f} "
                                              "seconds at most", retry_after=SWITCH_EVERY_S - (now - mine["at"]))
         ask = {"id": None, "to": name, "from": running, "at": now, "state": "waiting", "reason": None}
@@ -1698,7 +1704,7 @@ class Gateway:
         presets, _ = self.presets.get()
         if not any(p["name"] == name for p in presets):
             return {"ok": False, "reason": "unknown", "message": f"there is no preset {name[:60]!r} on this server"}
-        if self.hold.strata_up and self.hold.loaded and self.preset == name:
+        if self.hold.strata_up and self.hold.loaded and self.preset == name and req.get("held") is not True:
             return {"ok": False, "reason": "same", "message": f"{name} runs already"}
         can = self.presets.can_run(now).get(name, True)
         if can is not True:
@@ -1707,7 +1713,7 @@ class Gateway:
         reading = await self._engine_view()
         queue = status.queue(reading.tel, status.at_once(reading.met, reading.tel))
         ignore = req.get("request_id") if isinstance(req.get("request_id"), int) else None
-        no = self._switch_polite(t.id, time.time(), queue, ignore)
+        no = self._switch_polite(t.id, time.time(), queue, ignore, held=req.get("held") is True)
         if no:
             return {"ok": False, "reason": no[1], "message": no[2]}
         return {"ok": True}
