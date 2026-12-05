@@ -288,7 +288,7 @@ interface Status {
 
 interface Preset {
   name: string
-  model: string // model_id:name, the alias it answers to while it runs (as /v1/models lists it)
+  model: string // the server's model ID and the preset's name (qwen3.8-flash-next:dense), as before model_id existed; it answers to it while it runs
   model_id: string // the ID of the model it runs: qwen3.8-flash-next, or qwen3.8-27b for the dense preset
   label: string // the model's short name: 'Flash-Next' or 'Dense'
   summary: string | null // the preset's description: what it trades, in one sentence
@@ -418,7 +418,7 @@ interface Request {
                "summary": "Q2_0 pack, 2.4 bits/weight: the fastest; task average 89.1 against the original's 93.1",
                "context": 262144, "running": true, "default": true, "at_once": 1, "can_run": true, "kept_ready": 3,
                "speed": {"reads_tok_s": 200.0, "writes_tok_s": 44.0}},
-              {"name": "dense", "model": "qwen3.8-27b:dense", "model_id": "qwen3.8-27b", "label": "Dense",
+              {"name": "dense", "model": "qwen3.8-flash-next:dense", "model_id": "qwen3.8-27b", "label": "Dense",
                "summary": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: …", "context": 262144,
                "running": false, "default": false, "at_once": 1, "can_run": true, "kept_ready": 3,
                "speed": {"reads_tok_s": 110.0, "writes_tok_s": 27.0}}],

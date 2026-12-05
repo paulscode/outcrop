@@ -229,7 +229,7 @@ class Presets:
                     slots, mib = SP.strata_cache(p, top)
                     cache = {"kind": "strata", "slots": slots, "budget_mib": mib}
                 desc = p.get("description")
-                out.append({"name": name, "model": mid, "alias": alias, "names": names, "label": SP.model_label(p),
+                out.append({"name": name, "model": mid, "alias": alias, "server_alias": f"{sid}:{name}", "names": names, "label": SP.model_label(p),
                             "summary": desc if isinstance(desc, str) and desc else None,
                             "context": _int(p.get("context")), "at_once": at_once,
                             "kind": cache["kind"], "cost": SP.conversation_cost(p), "cache": cache})

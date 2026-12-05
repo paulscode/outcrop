@@ -324,9 +324,10 @@ def test_the_status_describes_every_preset(two):
     assert set(ps["dense"]) == {"name", "model", "model_id", "label", "summary", "context", "running", "default",
                                 "at_once", "can_run", "kept_ready", "speed"}
     d = ps["dense"]
-    # model: the alias, as before (apps match it against the server's name); model_id: the model's own ID
+    # model: the server's name and the preset, exactly as on master (Fieldbook's setup matches it against the server's
+    # name to find the smallest context); model_id: the model's own ID
     assert (d["model"], d["model_id"], d["label"], d["running"], d["can_run"], d["kept_ready"]) == (
-        f"{DENSE}:dense", DENSE, "Dense", False, True, 3)
+        f"{SERVER}:dense", DENSE, "Dense", False, True, 3)
     assert d["speed"] == {"reads_tok_s": None, "writes_tok_s": None}
     s = ps["speed"]
     assert (s["model"], s["model_id"], s["running"], s["default"], s["kept_ready"]) == (f"{SERVER}:speed", SERVER,

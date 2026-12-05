@@ -1446,7 +1446,7 @@ class Gateway:
                               "cache": status.cache_figures(met, kind, slots, cost),
                               "recent": self.recent.counts(tok.id, now)},
             "queue": status.queue(tel, slots),
-            "presets": [{"name": p["name"], "model": p["alias"], "model_id": p["model"], "label": p["label"],
+            "presets": [{"name": p["name"], "model": p["server_alias"], "model_id": p["model"], "label": p["label"],
                          "summary": p["summary"], "context": p["context"], "running": p["name"] == running,
                          "default": p["name"] == default, "at_once": p["at_once"], "can_run": can.get(p["name"], True),
                          "kept_ready": status.preset_kept_ready(p, ram),
