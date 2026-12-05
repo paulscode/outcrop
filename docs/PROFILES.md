@@ -147,12 +147,14 @@ profile itself.
 
 | Section | Holds |
 | --- | --- |
-| `server` | Where Strata listens (loopback behind the gateway), the model name apps see |
+| `server` | Where Strata listens (loopback behind the gateway), the model name apps see (`model_id`: every preset answers to it; a dense model also has its own, `qwen3.8-27b`) |
 | `gateway` | The API gateway's ports and limits |
 | `console` | The console's ports |
 | `engine` | The engine binary in `~/.outcrop/bin` |
 | `common` | `q8_dense` (`false` skips the CPU's Q8 copy of the dense weights, which a unified-memory machine does not use), `ram_mode`, `env` (engine switches, `STRATA_*` and a few thread settings only) and `args` (engine flags) for every preset; `vision` (`cpu`, `gpu` or `off`; `gpu` needs a CUDA build of the encoder, as on the GB10) and `vision_cfg` (`max_tokens`, `threads`, and `elastic`: `false` keeps a GPU encoder loaded instead of starting it with the first picture) |
-| `presets` | One entry per preset: `description`, `pack`, `context`, for a dense model `engine` (`llama-server`), `drafts` (draft tokens a step, 0 for none) and `depth` (its measured speed at depth, for the Overview), and optionally `rope` (`{"scaling": "yarn", "scale": 4}`), `kv`, `kv_resident`, `ram_mode` (`auto`, `full`, `resident`, `mmap`), `expert_cache`, `prefill`, `mtp`, `spec`, `env`, `args`, `drop_env`, `engine`, `vision`, `gpu` (the cards to run on, as nvidia-smi numbers them: `[0, 1]` is Strata's layer split across two, [docs/MULTI_GPU.md](https://github.com/Niko1221/Strata/blob/main/docs/MULTI_GPU.md); without it the engine runs on the card the profile matched), and the server options `parallel`, `sampling`, `reasoning_effort`, `max_tokens`, `idle_unload_s` |
+| `presets` | One entry per preset: `description`, `pack`, `context`, for a dense model `engine` (`llama-server`), `drafts` (draft tokens a step, 0 for none) and `depth` (its measured speed at depth, for the Overview), and optionally
+`conversation_cost` (`{"base_mib", "kib_per_token"}`: what one conversation kept ready takes of the engine's cache, in
+place of its pack's figure in `lib/profiles.py` `CONVERSATION_COST`; the status reports it, docs/CHAT-API.md), `rope` (`{"scaling": "yarn", "scale": 4}`), `kv`, `kv_resident`, `ram_mode` (`auto`, `full`, `resident`, `mmap`), `expert_cache`, `prefill`, `mtp`, `spec`, `env`, `args`, `drop_env`, `engine`, `vision`, `gpu` (the cards to run on, as nvidia-smi numbers them: `[0, 1]` is Strata's layer split across two, [docs/MULTI_GPU.md](https://github.com/Niko1221/Strata/blob/main/docs/MULTI_GPU.md); without it the engine runs on the card the profile matched), and the server options `parallel`, `sampling`, `reasoning_effort`, `max_tokens`, `idle_unload_s` |
 
 When a profile is applied, the `server`, `gateway` and `console` sections of an existing presets.json are kept: those are
 this machine's network choices, not the profile's.

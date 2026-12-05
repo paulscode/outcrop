@@ -38,6 +38,20 @@ PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8
 DENSE_PACKS = {"dense-q8": {"dir": "dense", "quantization": "Q8_0", "model_id": "qwen3.8-27b", "label": "Dense",
                             "files": ["Qwen3.8-27B-Q8_0.gguf", "mtp-Qwen3.8-27B-Q8_0.gguf", "mmproj-Qwen3.8-27B-Q8_0.gguf"]}}
 FLASH_NEXT_LABEL = "Flash-Next"
+# What one conversation kept ready takes of the engine's cache budget, a few turns in, by model pack: about base_mib +
+# kib_per_token x tokens / 1024 MiB (the status's conversations.cache.per_conversation, docs/CHAT-API.md; how they were
+# measured: docs/FINDINGS.md, "What a kept conversation takes").  A preset may give its own ("conversation_cost").  In
+# the code, not only in the profiles, so a presets.json written before them has the figures too.
+#   q2_0: two M6000s, Strata's "parked" log lines at 4K to 99K tokens: about 330 MB + 20.5 kB a token at the first park,
+#         each later turn adding 120-200 MB; rounded up to cover a few turns.
+#   iq3_xxs, iq3_s: assumed equal to q2_0 (the same attention layout; the experts' quantization is not in a snapshot),
+#         not measured.
+#   dense-q8: llama.cpp's prompt cache, from three figures (about 1 GiB at 4K, 1.4 at 11K, up to 5 at 42K), enveloped;
+#         to be measured again.
+CONVERSATION_COST = {"q2_0": {"base_mib": 450, "kib_per_token": 20},
+                     "iq3_xxs": {"base_mib": 450, "kib_per_token": 20},
+                     "iq3_s": {"base_mib": 450, "kib_per_token": 20},
+                     "dense-q8": {"base_mib": 600, "kib_per_token": 110}}
 BASE_GB = 42
 
 

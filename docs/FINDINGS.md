@@ -521,3 +521,32 @@ Four conversations are never all kept with either budget: the cache has two slot
 pressure at most 0.03% with either budget). StartOS's memory line was reached either way, by the page cache: 5,400
 memory.high events over the hour of tests with 8 GiB, 3,000 with 4 (a switch alone counts 63,000 to 70,000). So the 64 GB profiles give `speed` 8 GiB; `balanced` and
 `quality`, whose experts take 8 to 15 GiB more RAM (with `quality` on one card about 5 GiB is left), keep 4 GiB.
+
+## What a kept conversation takes (2026-12-05)
+
+The status's `conversations.cache.per_conversation` (docs/CHAT-API.md) says how much of the cache's budget one
+conversation kept ready takes, so an app can tell how many conversations of its size fit. The figures are a table in
+`lib/profiles.py` (`CONVERSATION_COST`), by model pack: the size depends on the model and its attention cache, not on
+the RAM or the profile.
+
+**Strata (`speed`, Q2_0, two M6000s)**, from the engine's "conversation cache: parked N tokens … snapshot_bytes=…" log
+lines in the runs above; a conversation's first park:
+
+| Tokens | 308 | 4,190 | 11,150 | 41,822 | 98,928 |
+| --- | --- | --- | --- | --- | --- |
+| Snapshot (MB) | 242 | 419 | 526 | 1,232 | 2,344 |
+| After 2–3 more turns (MB) | — | 548–667 | 666–787 | 1,433 | — |
+
+A least-squares line through the sizes from 4K up gives about 330 MB + 20.5 kB a token; each later turn adds about 120
+to 200 MB (whether that growth stops was not seen: three turns at most). While a conversation is restored the cache
+briefly holds about 2.5 snapshots (3.1 GB with two parked at 42K), which explains the one eviction at 42K with 4 GiB.
+
+| Pack | `base_mib` | `kib_per_token` | Basis | Against the measurements |
+| --- | --- | --- | --- | --- |
+| `q2_0` | 450 | 20 | the first park's 330 MB + one or two turns' growth, rounded up | 10K: 645 MiB (measured 502–750); 42K: 1,270 (1,175–1,366); 99K: 2,383 (2,235) |
+| `iq3_xxs`, `iq3_s` | 450 | 20 | **assumed** equal to Q2_0 (the same attention layout; the experts' quantization is not in a snapshot); not measured | — |
+| `gb10-128g`'s `quality` (the preset's own `conversation_cost`) | 400 | 17 | the GB10's first measurement (350 MB + 17 kB a token), an older method | — |
+| `dense-q8` (llama.cpp) | 600 | 110 | the three sizes above (about 1.0 GiB at 4K, 1.4 at 11K, up to 5 at 42K), enveloped; not linear, perhaps from llama.cpp's context checkpoints kept beside each prompt; to be measured again | 4K: 1,040 MiB (about 1,024); 11K: 1,803 (about 1,434); 42K: 5,112 (about 5,120) |
+
+The base covers a few turns, not a fifty-turn session: a long agent session may keep fewer conversations than the
+figure says. The status's `kept_ready` falls then, from what the cache did, and caps the figure.

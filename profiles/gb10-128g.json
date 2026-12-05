@@ -67,6 +67,10 @@
     "quality": {
       "description": "IQ3_S pack, 3.5 bits/weight: task average 93.3, level with the original model",
       "pack": "iq3_s",
+      "conversation_cost": {
+        "base_mib": 400,
+        "kib_per_token": 17
+      },
       "context": 262144,
       "prefill": "auto:32768",
       "args": [
