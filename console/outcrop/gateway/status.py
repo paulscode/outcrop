@@ -20,6 +20,7 @@ import sys
 from ..common import config
 
 sys.path.insert(0, str(config.PROJECT / "lib"))
+import profiles as PF  # noqa: E402
 import strata_presets as SP  # noqa: E402
 
 # what this server has for apps, in /health and in the status, so a client can tell without trying: GET
@@ -58,12 +59,13 @@ class Speeds:
 
     A caller is given the median of other tokens' such requests in the last hour, once there are MIN_SAMPLES of them by
     at least MIN_TOKENS tokens; else the median of its own, once it has MIN_SAMPLES, which says nothing of anyone
-    else's.  Requests without a token are samples like any other, but never count among the tokens: whoever may send
+    else's.  For a preset that does not run now (the status's presets[].speed), the same over its last requests
+    whatever their age: the figures it had when it last ran.  Requests without a token are samples like any other, but never count among the tokens: whoever may send
     them (the API open, the token-less option) could otherwise stand in for one.  Its own requests never
     take part in the others' median: with four of its own, two slow and two fast, the median of five was another
-    token's request.  Each token keeps its own last PER_TOKEN samples, so a busy one cannot push the
-    others' out; MAX_TOKENS of them at most, the one heard from longest ago going first.  Each figure is rounded to two
-    significant figures.
+    token's request.  Each token keeps its own last PER_TOKEN samples of each preset, so a busy one cannot push the
+    others' out, nor one preset's requests another's; MAX_TOKENS such lists at most, the one heard from longest ago
+    going first.  Each figure is rounded to two significant figures.
 
     What that leaves: when a single request is the one that changes a median, the change says roughly how fast that
     request was (to two figures), and a caller with several tokens can steer which request that is; it never says whose
@@ -72,36 +74,38 @@ class Speeds:
     PER_TOKEN, MAX_TOKENS, MAX_AGE_S, MIN_SAMPLES, MIN_TOKENS = 32, 256, 3600, 5, 3
 
     def __init__(self):
-        # who (a token's ID, "" for requests without one) -> its last PER_TOKEN samples, (at, preset, tokens a second)
-        self.reads: dict[str, collections.deque] = {}
-        self.writes: dict[str, collections.deque] = {}
+        # (who, preset) -> that token's last PER_TOKEN samples of that preset, (at, tokens a second); who: a token's ID,
+        # "" for requests without one
+        self.reads: dict[tuple, collections.deque] = {}
+        self.writes: dict[tuple, collections.deque] = {}
 
     def add(self, preset: str | None, s, now: float, who: str = "") -> None:
         """One finished answer's figures (streams.Stats); who: its token's ID ("" for a request without one)."""
         if s.prompt_tokens is not None and s.reused_tokens is not None and s.prompt_ms:
             read = s.prompt_tokens - s.reused_tokens
             if read >= self.MIN_READ:
-                self._keep(self.reads, who, (now, preset, read / (s.prompt_ms / 1000)))
+                self._keep(self.reads, (who, preset), (now, read / (s.prompt_ms / 1000)))
         if s.output_tokens is not None and s.output_tokens >= self.MIN_WRITTEN and s.decode_tok_s:
-            self._keep(self.writes, who, (now, preset, s.decode_tok_s))
+            self._keep(self.writes, (who, preset), (now, s.decode_tok_s))
 
-    def _keep(self, by: dict, who: str, sample: tuple) -> None:
-        q = by.get(who)
+    def _keep(self, by: dict, key: tuple, sample: tuple) -> None:
+        q = by.get(key)
         if q is None:
             if len(by) >= self.MAX_TOKENS:
-                del by[min(by, key=lambda w: by[w][-1][0])]          # the one heard from longest ago
-            q = by[who] = collections.deque(maxlen=self.PER_TOKEN)
+                del by[min(by, key=lambda k: by[k][-1][0])]          # the one heard from longest ago
+            q = by[key] = collections.deque(maxlen=self.PER_TOKEN)
         q.append(sample)
 
-    def figures(self, preset: str | None, now: float, who: str = "") -> dict:
-        """The figures one caller (its token's ID) is given."""
+    def figures(self, preset: str | None, now: float, who: str = "", running: bool = True) -> dict:
+        """The figures one caller (its token's ID) is given for `preset`: of the last hour while it runs (`running`),
+        else its last ones, whatever their age."""
         def median(by: dict) -> float | None:
             def recent(q):
-                return [v for at, p, v in q if p == preset and now - at <= self.MAX_AGE_S]
-            others = {w: recent(q) for w, q in by.items() if w != who}
+                return [v for at, v in q if not running or now - at <= self.MAX_AGE_S]
+            others = {w: recent(q) for (w, p), q in by.items() if p == preset and w != who}
             xs = [v for vs in others.values() for v in vs]
             if len(xs) < self.MIN_SAMPLES or sum(1 for w, vs in others.items() if w and vs) < self.MIN_TOKENS:
-                xs = recent(by.get(who, ()))
+                xs = recent(by.get((who, preset), ()))
             return float(f"{statistics.median(xs):.2g}") if len(xs) >= self.MIN_SAMPLES else None
         return {"reads_tok_s": median(self.reads), "writes_tok_s": median(self.writes)}
 
@@ -146,12 +150,16 @@ class Recent:
 
 class Presets:
     """The server's presets as the console lists them: presets.json with the settings applied (lib/strata_presets.py
-    effective), read again only when the file changes; the boot default from the state file outcrop-boot reads."""
+    effective), read again only when the file changes; the boot default from the state file outcrop-boot reads.  Each
+    with what the status and the model checks need: the model it runs (its ID, the names it answers to), its short
+    name, its cost of a kept conversation and its cache as configured (preset_kept_ready)."""
+    CAN_RUN_S = 30              # how long whether each preset can run (its pack on disk) is kept before it is looked at again
 
     def __init__(self, path=None, default_file=None):
         self.path = path or config.PRESETS_FILE
         self.default_file = default_file or config.STATE / "default_preset"
         self._seen: dict = {}           # path -> (the file's identity when read, what was read)
+        self._can_run: tuple = (None, float("-inf"), {})        # (what was read, when, {name: True or why not})
 
     def _cached(self, path, read):
         try:
@@ -164,25 +172,68 @@ class Presets:
             hit = self._seen[path] = (ident, read(path))
         return hit[1]
 
+    def _file(self) -> dict:
+        return self._cached(self.path, self._read)
+
     def get(self) -> tuple[list[dict], str | None]:
-        """([{name, model, context, at_once}], the boot default or None)."""
-        return self._cached(self.path, self._read), self._cached(self.default_file, self._read_default)
+        """([{name, model, alias, names, label, summary, context, at_once, kind, cost, cache}], the boot default or
+        None)."""
+        return self._file()["presets"], self._cached(self.default_file, self._read_default)
+
+    def server_id(self) -> str:
+        """The server's own model ID (server.model_id): a request for it gets whatever runs."""
+        return self._file()["server_id"]
+
+    def can_run(self, now: float) -> dict:
+        """{preset: True, or why it cannot run now}: its pack is not downloaded, or (Models to keep: the boot preset's
+        only) not kept.  Looked at again every CAN_RUN_S at most (it reads the disk)."""
+        f = self._file()
+        seen, at, out = self._can_run
+        if seen is not f or now - at >= self.CAN_RUN_S:
+            out = {}
+            cfg = f["cfg"]
+            boot_only = ((cfg.get("settings") or {}).get("packs")) == "boot"
+            for p in f["presets"]:
+                try:
+                    why = PF.not_downloaded(cfg, p["name"])
+                except Exception:                # an unreadable disk says nothing of it: as if it could run
+                    why = None
+                out[p["name"]] = True if why is None else ("only the boot preset's model is kept" if boot_only
+                                                           else "not downloaded")
+            self._can_run = (f, now, out)
+        return out
 
     @staticmethod
-    def _read(path) -> list[dict]:
+    def _read(path) -> dict:
+        empty = {"presets": [], "server_id": SP.DEFAULT_MODEL_ID, "cfg": {}}
         if path is None:
-            return []
+            return empty
         try:
             cfg = json.loads(path.read_text(encoding="utf-8"))
-            model_id = str((cfg.get("server") or {}).get("model_id", "qwen3.8-flash-next"))
+            sid = SP.server_model_id(cfg)
+            top = cfg.get("common") or {}
             out = []
             for name, p in SP.effective(cfg)["presets"].items():
-                # the engine answers to the model id and to this alias (strata_presets.render, llama_run)
-                out.append({"name": name, "model": f"{model_id}:{name}", "context": _int(p.get("context")),
-                            "at_once": _int(p.get("parallel")) or 1})
-            return out
+                mid = SP.model_id(cfg, p)
+                llama = p.get("engine") == SP.LLAMA
+                # the names it answers to while it runs (strata_presets.render, llama_run): its model's ID, the alias
+                # that says the preset, and for a model other than the server's own, the server's name with the preset
+                alias = f"{mid}:{name}"
+                names = [mid, alias] + ([f"{sid}:{name}"] if mid != sid else [])
+                at_once = _int(p.get("parallel")) or 1
+                if llama:
+                    cache = {"kind": "llama.cpp", "slots": at_once, "budget_mib": SP.llama_cache_mib(p)}
+                else:
+                    slots, mib = SP.strata_cache(p, top)
+                    cache = {"kind": "strata", "slots": slots, "budget_mib": mib}
+                desc = p.get("description")
+                out.append({"name": name, "model": mid, "alias": alias, "names": names, "label": SP.model_label(p),
+                            "summary": desc if isinstance(desc, str) and desc else None,
+                            "context": _int(p.get("context")), "at_once": at_once,
+                            "kind": cache["kind"], "cost": SP.conversation_cost(p), "cache": cache})
+            return {"presets": out, "server_id": sid, "cfg": cfg}
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
-            return []
+            return empty
 
     @staticmethod
     def _read_default(path) -> str | None:
@@ -192,6 +243,76 @@ class Presets:
             return path.read_text(encoding="utf-8").strip() or None
         except (OSError, ValueError):
             return None
+
+
+_RAM: list = []                 # this machine's RAM in bytes, read once (None when it cannot be read)
+
+
+def machine_ram() -> float | None:
+    """This machine's RAM (MemTotal), for the presets that do not run: the engine's own hardware.ram_total is the same
+    figure, but only the running engine gives it."""
+    if not _RAM:
+        try:
+            _RAM.append(SP.meminfo_kib()["MemTotal"] * 1024.0)
+        except (OSError, ValueError, KeyError):
+            _RAM.append(None)
+    return _RAM[0]
+
+
+def preset_kept_ready(p: dict, ram: float | None) -> int | None:
+    """kept_ready's rule for preset `p` as it is configured, without what its cache did lately: what it would keep
+    ready if it ran (an app can describe a preset before switching to it).  Strata: its cache's slots + 1 with BIG_RAM
+    or more, else 1 (1 with the cache off, None when its command line does not say its slots); llama.cpp: its slots +
+    2, + 1 or + 0 by its prompt cache's budget (kept_ready)."""
+    c = p["cache"]
+    if c["kind"] == "llama.cpp":
+        b = c["budget_mib"]
+        if b is None:
+            return kept_ready("llama.cpp", c["slots"], {})
+        pc = {"enabled": b != 0, "budget_mib": b if b >= 0 else None, "unlimited": b < 0}
+        return kept_ready("llama.cpp", c["slots"], {"conversation_cache": pc})
+    if c["budget_mib"] == 0:
+        return 1
+    if c["slots"] is None:
+        return None
+    return kept_ready("strata", p["at_once"], {"conversation_cache": {"enabled": True, "slots": c["slots"]},
+                                               "hardware": {"ram_total": ram}})
+
+
+def find_model(requested: str | None, presets: list[dict], running: str | None, server_id: str) -> dict | None:
+    """The preset whose model a request names, when that is another model of this server than the one that runs (the
+    request is then refused: docs/CHAT-API.md, "Which model answers"); None when the request gets whatever runs: it
+    names the server's own ID, a name the server does not know, none, or the model that runs (any of its presets'
+    names: within one model the preset is not checked), or what runs is not known.  An Ollama name's ":latest" is the
+    name without it."""
+    if not requested or running is None:
+        return None
+    name = requested[:-len(":latest")] if requested.endswith(":latest") else requested
+    if name == server_id:
+        return None
+    run = next((p for p in presets if p["name"] == running), None)
+    want = next((p for p in presets if name in p["names"]), None)
+    if run is None or want is None or want["model"] == run["model"]:
+        return None
+    return want
+
+
+def switch_by(by, token_id: str) -> str:
+    """Who started a switch, in the status's words, never a name: "you" (this token), "another app" (another token),
+    or "the server" (the console, a schedule, the command line, Telegram).  A switch an app starts records its token as
+    "token:<id>"."""
+    by = str(by or "")
+    if by.startswith("token:"):
+        return "you" if by[len("token:"):] == token_id else "another app"
+    return "the server"
+
+
+SWITCH_PHASES = ("waiting", "plan", "hold", "drain", "stop", "start", "ready")
+
+
+def switch_phase(phase) -> str:
+    """The console's phase of a switch, the engine's own steps of loading (weights, experts ...) as "load"."""
+    return phase if phase in SWITCH_PHASES else "load"
 
 
 # ------------------------------------------------------------------------------------------------- from the engine
@@ -229,9 +350,23 @@ def at_once(met: dict | None, tel: dict | None) -> int | None:
     return None
 
 
-def cache_figures(met: dict | None) -> dict:
+def cache_figures(met: dict | None, kind: str = "strata", slots: int | None = None, cost: dict | None = None) -> dict:
+    """The engine's cache, its own figures, and what a conversation kept ready takes of its budget (cost: the running
+    preset's, Presets) with how many are kept outside it: Strata's conversation in use (in VRAM), llama.cpp's slots
+    (at_once).  per_conversation is None with the cache off or without a budget figure, and both are None when the
+    engine cannot be asked or does not say how its cache is set."""
     cc = (met or {}).get("conversation_cache") or {}
-    return {"slots": _int(cc.get("slots")), "parked": _int(cc.get("parked")), "budget_mib": _int(cc.get("budget_mib"))}
+    out = {"slots": _int(cc.get("slots")), "parked": _int(cc.get("parked")), "budget_mib": _int(cc.get("budget_mib")),
+           "per_conversation": None, "outside_budget": None}
+    if kind == "llama.cpp":
+        out["outside_budget"] = slots
+        if cc.get("enabled") is True and (out["budget_mib"] or cc.get("unlimited") is True):
+            out["per_conversation"] = cost
+    elif cc:
+        out["outside_budget"] = 1
+        if cc.get("enabled", True):
+            out["per_conversation"] = cost
+    return out
 
 
 def queue(tel: dict | None, slots: int | None) -> dict:

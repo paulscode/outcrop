@@ -58,8 +58,9 @@ _OPENAI_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "/v1/v1/messages": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "messages", True))],
     "/v1/v1/messages/count_tokens": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "count", True))],
     "/v1/responses": [(_POST, R(INFERENCE, D_RESPONSES, T_STRATA, "responses", True))],
-    "/v1/models": [(_GET, R(INFERENCE, D_OPENAI, T_STRATA, "models", True))],
-    "/models": [(_GET, R(INFERENCE, D_OPENAI, T_STRATA, "models", True))],
+    # the model list: answered by the gateway itself, from the presets (gateway/app.py Gateway._models), never held
+    "/v1/models": [(_GET, R(INFERENCE, D_OPENAI, T_LOCAL, "models"))],
+    "/models": [(_GET, R(INFERENCE, D_OPENAI, T_LOCAL, "models"))],
     "/v1/images/generations": [(_POST, R(INFERENCE, D_OPENAI, T_STRATA, "images", True))],
     "/metrics": [(_GET, R(TELEMETRY, D_OPENAI, T_STRATA))],
     "/metrics/prometheus": [(_GET, R(TELEMETRY, D_OPENAI, T_STRATA))],
@@ -104,11 +105,13 @@ _OLLAMA_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "/v1/chat/completions": [(_POST, R(INFERENCE, D_OPENAI, T_STRATA, "chat", True))],
     "/v1/messages": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "messages", True))],
     "/v1/responses": [(_POST, R(INFERENCE, D_RESPONSES, T_STRATA, "responses", True))],
-    "/v1/models": [(_GET, R(INFERENCE, D_OPENAI, T_STRATA, "models", True))],
+    "/v1/models": [(_GET, R(INFERENCE, D_OPENAI, T_LOCAL, "models"))],
 }
 _OLLAMA_PREFIX: list[tuple[str, frozenset, Route]] = []
 
 GENERATING = frozenset({"chat", "messages", "responses", "ollama-chat", "ollama-generate"})
+# requests whose body's `model` is checked against the model that runs (gateway/app.py Gateway._wrong_model)
+MODEL_CHECKED = GENERATING | {"count"}
 
 
 def norm_path(raw_path: str) -> str:

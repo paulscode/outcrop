@@ -137,12 +137,14 @@ def client_ip(peer: str | None, headers: dict[str, str], proxied: bool, trusted:
 def error_body(dialect: str, status: int, message: str, code: str | None = None) -> bytes:
     if dialect == policy.D_ANTHROPIC:
         t = {400: "invalid_request_error", 401: "authentication_error", 403: "permission_error", 404: "not_found_error",
-             405: "invalid_request_error", 413: "request_too_large", 429: "rate_limit_error"}.get(status, "api_error")
+             405: "invalid_request_error", 409: "invalid_request_error", 413: "request_too_large",
+             429: "rate_limit_error"}.get(status, "api_error")
         return json_dumps({"type": "error", "error": {"type": t, "message": message}})
     if dialect == policy.D_OLLAMA:
         return json_dumps({"error": message})
     t = {401: "authentication_error", 403: "permission_error", 404: "not_found_error", 429: "rate_limit_error",
-         413: "invalid_request_error", 400: "invalid_request_error", 405: "invalid_request_error"}.get(status, "server_error")
+         413: "invalid_request_error", 400: "invalid_request_error", 405: "invalid_request_error",
+         409: "invalid_request_error"}.get(status, "server_error")
     c = code or {401: "invalid_api_key", 403: "forbidden", 404: "not_found", 429: "rate_limit_exceeded",
                  503: "unavailable"}.get(status)
     return json_dumps({"error": {"message": message, "type": t, "code": c}})
@@ -177,6 +179,14 @@ class Gateway:
         self.started_at = time.time()
         self.health: dict = {}
         self.preset: str | None = None
+        # the running preset may have changed since it was learnt (the engine stopped, or a hold was released): learnt
+        # again before a request's model is checked against it (_wrong_model)
+        self._preset_stale = True
+        self._engine_models: list[dict] = []        # the engine's own /v1/models entries, as last learnt
+        # the switch in progress as the console tells it (Control /switch), and the last one that ended (the switches
+        # table): the status's engine.switch and engine.last_switch
+        self.switch: dict | None = None
+        self.last_switch: dict | None = None
         self.counts = {"requests": 0, "denied": 0, "errors": 0}
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=5.0, read=None, write=60.0, pool=10.0),
@@ -266,9 +276,12 @@ class Gateway:
             if c.get("enabled") and c.get("started_at"):
                 cap = con.execute("SELECT count(*) FROM request_bodies WHERE created_at >= ?",
                                   (c["started_at"],)).fetchone()[0]
-            return cache, st, cap
+            last = con.execute("SELECT to_preset, ended_at, by, ok FROM switches WHERE ended_at IS NOT NULL "
+                               "ORDER BY ended_at DESC LIMIT 1").fetchone()
+            last = {"to": last[0], "at": last[1], "by": last[2], "ok": bool(last[3])} if last else None
+            return cache, st, cap, last
         try:
-            cache, st, cap = await self.store.call(load)
+            cache, st, cap, last = await self.store.call(load)
         except Exception:
             self.db_ok = False
             log.exception("reading tokens and settings failed; serving from memory")
@@ -276,7 +289,7 @@ class Gateway:
             return False
         self.db_ok = True
         was_open = self.settings.open
-        self.tokens, self.settings, self.capture_count = cache, st, cap
+        self.tokens, self.settings, self.capture_count, self.last_switch = cache, st, cap, last
         self.webmcp.configure(st.web_allowed, st.apps_any_link)
         self.names = config.own_host_names(self.net.extra_hosts + st.extra_hosts, lan=self._lan)
         if bool(was_open) != bool(st.open):
@@ -363,19 +376,30 @@ class Gateway:
         if h:
             self.health = h
         if changed:
+            if not loaded:
+                self._preset_stale = True
             if loaded:
                 await self._learn_preset()
             self.hub.publish("strata", up=up, loaded=loaded, preset=self.preset, images=(self.health or {}).get("images"))
+        elif loaded and self._preset_stale:
+            # a hold was let go with the engine up all along (a switch quicker than the probe): learnt again once
+            await self._learn_preset()
+            self._preset_stale = False
         if self.hold.update():
             self._publish_hold()
         self._engine_state()                    # notes when the state changed, for the status endpoint's `since`
 
     async def _learn_preset(self) -> None:
+        """The running preset, from the engine's model list: the alias after the colon (strata_presets.render,
+        llama_run), and the list itself for the gateway's own answer to /v1/models (_models)."""
         try:
             r = await self.client.get(self.strata_url + "/v1/models", headers=self._up_auth(), timeout=5.0)
-            for m in r.json().get("data", []):
-                if ":" in m.get("id", "") and m.get("alias_of"):
+            data = [m for m in r.json().get("data", []) if isinstance(m, dict) and isinstance(m.get("id"), str)]
+            for m in data:
+                if ":" in m["id"] and m.get("alias_of"):
                     self.preset = m["id"].split(":", 1)[1]
+                    self._engine_models = data
+                    self._preset_stale = False
                     return
         except Exception:
             pass
@@ -791,12 +815,18 @@ class Gateway:
     async def _serve(self, f: Flight, scope, receive, send, h: dict, qs: bytes):
         if f.route.kind == "mcp":
             return await self._mcp(f, receive, send, h, f.body or b"")
+        if f.route.kind == "models":
+            return await self._models(f, send, h)
         retried = False
         while True:
             # wait while a switch or a start is in progress
             if f.route.hold and not self.hold.ready.is_set():
                 if not await self._hold_wait(f, receive, send, h):
                     return
+            # a request for another model of this server than the one that runs: refused, never a switch (and checked
+            # once it is let go after a switch, against the model that runs then)
+            if f.route.kind in policy.MODEL_CHECKED and await self._wrong_model(f, send, h):
+                return
             upstream = (self.bridge_url if f.route.target == policy.T_BRIDGE else self.strata_url) + f.path
             if qs:
                 upstream += "?" + qs.decode("latin-1")
@@ -823,6 +853,61 @@ class Gateway:
             retried = True
             f.outcome = f.status = f.error = None
             self._strata_down()
+
+    async def _wrong_model(self, f: Flight, send, h: dict) -> bool:
+        """Refuse request f with a 409 when its body names another model of this server than the one that runs
+        (status.find_model): True when it was refused.  docs/CHAT-API.md, "Which model answers"."""
+        if not f.model:
+            return False
+        presets, _ = self.presets.get()
+        sid = self.presets.server_id()
+        # the engine is asked again only for a request that names one of the server's models (most name the server's
+        # own, or anything), and only when the running preset may have changed since it was learnt
+        if (self._preset_stale and self.hold.ready.is_set() and f.model != sid
+                and any(status.find_model(f.model, presets, p["name"], sid) for p in presets)):
+            await self._learn_preset()
+        want = status.find_model(f.model, presets, self.preset, sid)
+        if want is None:
+            return False
+        run = next(p for p in presets if p["name"] == self.preset)
+        msg = (f"{f.model} is not running: this server runs {run['name']} ({run['model']}). Switching changes the model "
+               "for everyone: use the Outcrop console")
+        f.outcome, f.status, f.error = "refused", 409, msg[:300]
+        body = error_body(f.route.dialect, 409, msg, "model_not_loaded")
+        if f.route.dialect in (policy.D_OPENAI, policy.D_RESPONSES):
+            body = json_dumps({**json.loads(body), "outcrop": {"running": run["name"], "requested": want["name"]}})
+        f.bytes_out = len(body)
+        await self._plain(send, 409, body, f.rid, self._cors_headers(h))
+        return True
+
+    async def _models(self, f: Flight, send, h: dict) -> None:
+        """GET /v1/models, answered by the gateway itself and never held (docs/CHAT-API.md, "Which model answers"): in
+        `data` what answers now, the server's own ID (whatever runs) and the running model's ID and aliases, each with
+        `outcrop: {running, preset}`; beside it, `outcrop.available`, the server's other presets with their models.
+        Generic apps list `data` only, so their pickers show nothing that would be refused."""
+        presets, _ = self.presets.get()
+        sid = self.presets.server_id()
+        loaded = self.hold.strata_up and self.hold.loaded
+        running = self.preset if loaded else None
+        run = next((p for p in presets if p["name"] == running), None)
+        engine = {m["id"]: m for m in self._engine_models} if loaded else {}
+        ids = [sid] + ([n for n in run["names"] if n != sid] if run else [i for i in engine if i != sid])
+        main = engine.get(run["model"]) if run else next(iter(engine.values()), None)
+        data = []
+        for i in ids:
+            e = engine.get(i)
+            if e is None:
+                e = {k: v for k, v in (main or {}).items() if k not in ("id", "alias_of")}
+                e = {"id": i, "object": "model", "created": int(self.started_at), "owned_by": "outcrop", **e}
+                if main is not None and i == sid:
+                    e["alias_of"] = main["id"]                  # the server's own ID: the model that runs now
+            data.append({**e, "outcrop": {"running": running is not None, "preset": running}})
+        can = self.presets.can_run(time.time())
+        avail = [{"id": p["model"], "alias": p["alias"], "preset": p["name"], "running": False, "context": p["context"],
+                  "at_once": p["at_once"], "can_run": can.get(p["name"], True)} for p in presets if p["name"] != running]
+        body = json_dumps({"object": "list", "data": data, "outcrop": {"available": avail}})
+        f.status, f.bytes_out = 200, len(body)
+        await self._plain(send, 200, body, f.rid, self._cors_headers(h))
 
     def _strata_down(self) -> None:
         """A connection to Strata was refused: close the gate now rather than at the next probes."""
@@ -1325,25 +1410,66 @@ class Gateway:
         slots = status.at_once(met, tel)
         presets, default = self.presets.get()
         running = self.preset if self.hold.strata_up and self.hold.loaded else None
+        can = self.presets.can_run(now)
+        ram = status._num(((met or {}).get("hardware") or {}).get("ram_total")) or status.machine_ram()
+        cost = next((p["cost"] for p in presets if p["name"] == self.preset), None)
         mine = sorted((f for f in self.inflight.values() if f.token_id == tok.id and f.route.kind in policy.GENERATING),
                       key=lambda f: f.started_at)
         body = {
             "server": {"version": config.VERSION, "features": list(status.FEATURES)},
             "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
                        "preset": self.preset, "model": hl.get("model", self.net.model_id),
-                       "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind},
+                       "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind,
+                       "switch": self._switch_now(tok.id, now), "last_switch": self._last_switch(tok.id)},
             "speed": self.speeds.figures(self.preset, now, tok.id),
             "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met, self.parking, now),
-                              "cache": status.cache_figures(met), "recent": self.recent.counts(tok.id, now)},
+                              "cache": status.cache_figures(met, kind, slots, cost),
+                              "recent": self.recent.counts(tok.id, now)},
             "queue": status.queue(tel, slots),
-            "presets": [{"name": p["name"], "model": p["model"], "context": p["context"], "running": p["name"] == running,
-                         "default": p["name"] == default, "at_once": p["at_once"]} for p in presets],
+            "presets": [{"name": p["name"], "model": p["model"], "alias": p["alias"], "label": p["label"],
+                         "summary": p["summary"], "context": p["context"], "running": p["name"] == running,
+                         "default": p["name"] == default, "at_once": p["at_once"], "can_run": can.get(p["name"], True),
+                         "kept_ready": status.preset_kept_ready(p, ram),
+                         "speed": self.speeds.figures(p["name"], now, tok.id, running=p["name"] == self.preset)}
+                        for p in presets],
             "you": {"token": {"id": tok.id, "name": tok.name, "scopes": sorted(tok.scopes), "expires_at": tok.expires_at,
                               "networks": [str(n) for n in tok.networks], "rpm": tok.rpm, "concurrency": tok.concurrency},
-                    "requests": [self._my_request(f, status.where(f, reading, now), now) for f in mine]},
+                    "requests": [self._my_request(f, status.where(f, reading, now), now) for f in mine],
+                    # whether this token may switch the server's model: no token may yet (a scope of its own to come)
+                    "may_switch": "scope"},
             "web": {"enabled": bool(tok.allows_scope(policy.WEB) and self.settings.web_allowed)},
         }
         await self._plain(send, 200, json_dumps(body), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
+
+    SWITCH_LAPSE_S = 900        # a switch the console has said nothing of for this long is over (the console stopped)
+
+    def note_switch(self, req: dict) -> None:
+        """The console's word on a switch (Control /switch): its phase, or {"done": true} when it ended (the switches
+        table then has it, for last_switch)."""
+        now = time.time()
+        if req.get("done"):
+            self.switch = None
+            return
+        def num(v):
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        def txt(v):
+            return str(v)[:120] if v is not None else None
+        self.switch = {"to": txt(req.get("to")), "from": txt(req.get("from")), "started_at": num(req.get("started_at")),
+                       "estimate_s": num(req.get("estimate_s")), "phase": status.switch_phase(req.get("phase")),
+                       "by": txt(req.get("by")), "noted_at": now}
+
+    def _switch_now(self, token_id: str, now: float) -> dict | None:
+        sw = self.switch
+        if sw is None or now - sw["noted_at"] > self.SWITCH_LAPSE_S:
+            return None
+        return {"to": sw["to"], "from": sw["from"], "started_at": sw["started_at"], "estimate_s": sw["estimate_s"],
+                "phase": sw["phase"], "by": status.switch_by(sw["by"], token_id)}
+
+    def _last_switch(self, token_id: str) -> dict | None:
+        ls = self.last_switch
+        if ls is None:
+            return None
+        return {"to": ls["to"], "at": ls["at"], "by": status.switch_by(ls["by"], token_id), "ok": ls["ok"]}
 
     @staticmethod
     def _my_request(f: Flight, w: dict, now: float) -> dict:
@@ -1871,6 +1997,7 @@ class Gateway:
         return hid
 
     def release(self, hold_id: str | None) -> int:
+        self._preset_stale = True               # a switch may have ended: the preset is learnt again before a check
         if hold_id:
             n = 1 if self.hold.explicit.pop(hold_id, None) else 0
         else:
@@ -1922,6 +2049,9 @@ class Control:
                 return await self._json(send, 400, {"error": "max_s must be between 0 and 86400 seconds"})
             hid = gw.set_hold(str(req.get("reason") or "maintenance"), max_s)
             return await self._json(send, 200, {"hold_id": hid, "inflight": len(gw.inflight)})
+        if method == "POST" and path == "/switch":
+            gw.note_switch(req)
+            return await self._json(send, 200, {"ok": True})
         if method == "POST" and path == "/release":
             hid = req.get("hold_id")
             if not isinstance(hid, (str, type(None))):

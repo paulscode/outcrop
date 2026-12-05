@@ -229,7 +229,7 @@ def cmd_connect(_, short=False):
     print(f"""{B}OpenAI-compatible apps{X} (Open WebUI, LibreChat, Continue, Cline, Aider, Zed, LangChain, the openai SDK, ...)
   Base URL:  http://{h0}:{pt}/v1        (also http://{local_name()}:{pt}/v1)
   API key:   {key_txt}
-  Model:     {s.get('model_id', 'qwen3.8-flash-next')}   (any name works; GET /v1/models also lists qwen3.8-flash-next:<preset>)
+  Model:     {s.get('model_id', 'qwen3.8-flash-next')}   (whatever runs; so does a name the server does not know, but another of its models gets a 409)
   Endpoints: /v1/chat/completions, /v1/responses, /v1/models
 
 {https_hint(c)}

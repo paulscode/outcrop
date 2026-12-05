@@ -289,6 +289,47 @@ def model_label(p: dict) -> str:
     return str((PF.DENSE_PACKS.get(p.get("pack")) or {}).get("label") or PF.FLASH_NEXT_LABEL)
 
 
+def conversation_cost(p: dict) -> dict | None:
+    """What one conversation kept ready takes of preset `p`'s cache budget, {base_mib, kib_per_token}: the preset's own
+    "conversation_cost", else its pack's (profiles.CONVERSATION_COST); None when neither has a usable one."""
+    import profiles as PF
+    for c in (p.get("conversation_cost"), PF.CONVERSATION_COST.get(p.get("pack"))):
+        if (isinstance(c, dict) and all(isinstance(c.get(k), (int, float)) and not isinstance(c.get(k), bool)
+                                        and c[k] >= 0 for k in ("base_mib", "kib_per_token"))):
+            return {"base_mib": c["base_mib"], "kib_per_token": c["kib_per_token"]}
+    return None
+
+
+def flag_value(args: list[str], flag: str) -> str | None:
+    """The value of the last `flag` in `args` (as "--flag value" or "--flag=value"), or None."""
+    v = None
+    for i, a in enumerate(args):
+        k, eq, rest = a.partition("=")
+        if k == flag:
+            v = rest if eq else (args[i + 1] if i + 1 < len(args) else None)
+    return v
+
+
+def strata_cache(p: dict, top: dict) -> tuple[int | None, int | None]:
+    """(conversation cache slots, its budget in MiB) as preset `p`'s command line sets them, each None when it does not
+    say (Strata's own default then applies, which the status does not guess)."""
+    args = joined_args(top.get("args", []), p.get("args", []))
+    out = []
+    for flag in ("--conversation-cache-slots", "--conversation-cache-mib"):
+        try:
+            v = flag_value(args, flag)
+            out.append(int(v) if v is not None else None)
+        except ValueError:
+            out.append(None)
+    return out[0], out[1]
+
+
+def llama_cache_mib(p: dict) -> int | None:
+    """llama-server's prompt cache budget for dense preset `p` (cache_ram_mib, as llama_run sets it)."""
+    words = [str(x) for a in p.get("args", []) for x in (a.split() if isinstance(a, str) else [a])]
+    return cache_ram_mib(["--cache-ram", str(LLAMA_CACHE_RAM_MIB)] + words)
+
+
 # engine flags a preset's own args set in place of the profile's (common.args), so each is on the command line once
 OWN_FLAGS = ("--conversation-cache-mib", "--conversation-cache-slots")
 

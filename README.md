@@ -121,7 +121,7 @@ outcrop token create home-assistant --listener ollama --cidr 192.168.1.20
 
 | App speaks | Base URL | The token goes in |
 | --- | --- | --- |
-| OpenAI (Open WebUI, LibreChat, Continue, Cline, Aider, Zed, Jan, n8n, LangChain, the `openai` SDK ...) | `http://YOUR-SERVER.local:8080/v1` | the app's API key field. Any model name works |
+| OpenAI (Open WebUI, LibreChat, Continue, Cline, Aider, Zed, Jan, n8n, LangChain, the `openai` SDK ...) | `http://YOUR-SERVER.local:8080/v1` | the app's API key field. Use the model `qwen3.8-flash-next` (any name the server does not know works too) |
 | Anthropic (Claude Code, the `anthropic` SDK) | `http://YOUR-SERVER.local:8080` | `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set to that URL |
 | Ollama (Home Assistant, Obsidian plugins, Enchanted, Raycast ...) | `http://YOUR-SERVER.local:11434` | an `Authorization: Bearer <token>` header |
 
@@ -135,6 +135,10 @@ outcrop token create home-assistant --listener ollama --cidr 192.168.1.20
   two minutes, or stops reading the answer, has its request cancelled, so the server is free for others; it loses that
   answer. This applies to apps connected directly to ports 8080, 11434 and 8443; behind StartOS's proxy the gateway sees
   only the proxy.
+- **The model.** `qwen3.8-flash-next`, the server's own name, is answered by whatever model runs, as is any name the
+  server does not know. A request that names another of the server's models (`qwen3.8-27b`, the dense model, while a
+  Flash-Next preset runs) gets a 409: it never switches the model, which changes it for everyone. The console switches
+  it ([docs/CHAT-API.md](docs/CHAT-API.md), "Which model answers").
 - **One request at a time.** Others wait their turn. The engine is fastest with one stream.
 - **Tokens** can be limited to one port, to addresses, to a scope, to a rate, and can expire.
   [docs/SECURITY.md](docs/SECURITY.md) has the details, and [docs/CONNECT-WEB.md](docs/CONNECT-WEB.md) how apps can use

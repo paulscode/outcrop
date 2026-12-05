@@ -8,7 +8,8 @@ All calls need the console session, or an admin API token as `Authorization: Bea
 `X-Outcrop` header, and it never counts as the password entered again). Changes need the usual `X-Outcrop: 1` header and JSON bodies, exactly as the rest of
 the console does (`api.post` in `web/src/lib/api.ts`).
 
-Two calls here are for apps, on the API's ports instead: [the server's status](#the-servers-status-for-apps) and
+Two calls here are for apps, on the API's ports instead (with [which model answers](#which-model-answers-for-apps)):
+[the server's status](#the-servers-status-for-apps) and
 [a token revoking itself](#a-token-revokes-itself-for-apps).
 
 ## Objects
@@ -234,11 +235,14 @@ interface Status {
     reason: string // why it is not ready, in words; '' when it is
     since: number // unix seconds: when this state began (to within a second), or when the gateway started, if later
     preset: string | null // the preset that runs (that ran last, while it is not ready)
-    // model, context and images: the engine's own, as last known while it is not ready
+    // model, context and images: the engine's own, as last known while it is not ready.  model: the running model's
+    // ID (qwen3.8-flash-next for the Flash-Next presets, qwen3.8-27b for the dense one)
     model: string
     context: number | null // the tokens one conversation can hold
     images: boolean | null // it reads pictures
     kind: 'strata' | 'llama.cpp' // llama.cpp for a dense preset
+    switch: Switch | null // the switch in progress, as the console tells it; null when none
+    last_switch: { to: string; at: number; by: By; ok: boolean } | null // the last switch that ended (at: unix seconds)
   }
   speed: {
     reads_tok_s: number | null // prompt tokens read a second: the median of recent requests that read 1,000 or more
@@ -250,17 +254,24 @@ interface Status {
     // now (the engine's cache figures are missing), assume 1
     kept_ready: number | null
     // the engine's own figures: Strata's conversation cache, or a dense preset's llama.cpp prompt cache in RAM (its
-    // budget only: slots and parked are null)
-    cache: { slots: number | null; parked: number | null; budget_mib: number | null }
+    // budget only: slots and parked are null); and what one conversation kept ready takes of budget_mib (below)
+    cache: {
+      slots: number | null; parked: number | null; budget_mib: number | null
+      // about base_mib + kib_per_token x tokens / 1024 MiB a conversation, a few turns in; null when the server has no
+      // figure for the preset that runs, its cache is off, or the engine cannot be asked
+      per_conversation: { base_mib: number; kib_per_token: number } | null
+      // conversations kept ready that take none of the budget: 1 for Strata (the one in use), at_once for a dense
+      // preset (one a slot); null when not known
+      outside_budget: number | null
+    }
     recent: { yours: number; others: number; window_s: 300 } // conversations answered lately (see Conversations)
   }
   // the engine's own count of the requests it works on and of those waiting their turn: everyone's, also those that did
   // not come through the gateway; never more running than at_once (a dense preset's others wait); null when it does
   // not report them
   queue: { running: number | null; waiting: number | null }
-  // every preset of the server: the model alias it answers to while it runs (as /v1/models lists it), its context,
-  // whether it runs now, whether it is the one started at boot, and how many requests it works on at once
-  presets: { name: string; model: string; context: number | null; running: boolean; default: boolean; at_once: number }[]
+  presets: Preset[] // every preset of the server
+
   you: {
     // this token's public ID, name and limits (never the token itself); networks: the addresses it may be used from
     token: { id: string; name: string; scopes: string[]; expires_at: number | null; networks: string[];
@@ -268,9 +279,45 @@ interface Status {
     // your generations in flight (chat, messages, responses, Ollama chat and generate), the oldest first; not a count
     // of tokens, the model list or a web tool call
     requests: Request[]
+    // whether this token may switch the server's model: true, or why not.  Always 'scope' for now: no token may yet
+    may_switch: true | 'scope' | 'others_recent' | 'busy' | 'switching' | 'disabled'
   }
   web: { enabled: boolean } // this token may use the web tools (CONNECT-WEB.md) and Internet access is on
 }
+
+interface Preset {
+  name: string
+  model: string // the ID of the model it runs: qwen3.8-flash-next, or qwen3.8-27b for the dense preset
+  alias: string // model:name, the alias it answers to while it runs (as /v1/models lists it)
+  label: string // the model's short name: 'Flash-Next' or 'Dense'
+  summary: string | null // the preset's description: what it trades, in one sentence
+  context: number | null // the tokens one conversation can hold
+  running: boolean // it runs now
+  default: boolean // it is the one started at boot
+  at_once: number // requests it works on at the same moment
+  can_run: true | 'not downloaded' | "only the boot preset's model is kept" // whether a switch to it could start
+  // kept_ready's rule for this preset as configured (below), without what its cache did lately: what it would keep
+  // ready if it ran; null when its configuration does not say
+  kept_ready: number | null
+  // speed's figures for this preset: of the last hour while it runs; else those it had when it last ran (null until
+  // it has run since the gateway started)
+  speed: { reads_tok_s: number | null; writes_tok_s: number | null }
+}
+
+interface Switch {
+  to: string // the preset it switches to
+  from: string | null // the one that ran
+  started_at: number | null // unix seconds
+  estimate_s: number | null // about how long it takes, from earlier switches to that preset
+  // waiting: for running requests before it starts; plan, hold (new requests wait), drain (running ones finish), stop,
+  // start, load (the model loads), ready
+  phase: 'waiting' | 'plan' | 'hold' | 'drain' | 'stop' | 'start' | 'load' | 'ready'
+  by: By
+}
+
+// who started a switch, never a name: you (this token), another app (another token), or the server (the console, a
+// schedule, the command line, Telegram)
+type By = 'you' | 'another app' | 'the server'
 
 interface Request {
   rid: string // the request's X-Request-Id
@@ -330,6 +377,18 @@ interface Request {
   `kept_ready` is `at_once` + 2 with 8,192 MiB or more, + 1 with 2,048 or more, else `at_once`. Measured with 8,192 MiB
   on two M6000s: a kept prompt takes about 1 GiB at 4K tokens and up to 5 GiB at 42K, so one slot kept about 7 short
   conversations, 3 of 11K tokens and 2 of 42K; four slots about 6 short ones.
+- **Long conversations: `cache.per_conversation`.** What one conversation kept ready takes of `budget_mib`, a few turns
+  in: about `base_mib` + `kib_per_token` × tokens ÷ 1024 MiB. So conversations of `tokens` tokens each that can take
+  turns are about `outside_budget` + ⌊`budget_mib` ÷ that⌋ (at most `slots`, when it is not null), and never more than
+  `kept_ready`, which also carries the rule for small servers and what the cache did lately. The figures come from a
+  table in the server, by model pack (docs/FINDINGS.md, "What a kept conversation takes"): Flash-Next 450 MiB + 20 KiB
+  a token (10K tokens: about 645 MiB; 42K: 1,270; 99K: 2,383), the dense model 600 MiB + 110 KiB a token (4K: about
+  1,040 MiB; 42K: 5,112). A long conversation grows by a few hundred MB a turn beyond them, so a long agent session
+  may keep fewer than this says; `kept_ready` falls then, from what the cache did.
+- **Presets and switches.** `presets[].kept_ready` and `presets[].speed` describe a preset before anyone switches to it.
+  `engine.switch` says where a switch is while it runs; the gateway has it from the console, so it is null when the
+  console does not say (a switch it has said nothing of for 15 minutes is taken as over). `engine.last_switch` is the
+  last switch that ended, also one that failed (`ok: false`), from the console's record.
 - **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
   now: OpenAI chat and Responses answers for both; Ollama answers for writing only (they do not say how much of the
   prompt was reused); Anthropic answers carry no timings. Short requests are left out because a request that reuses a
@@ -345,19 +404,28 @@ interface Request {
 {
   "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
-              "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata"},
+              "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata", "switch": null,
+              "last_switch": {"to": "speed", "at": 1794018960.4, "by": "the server", "ok": true}},
   "speed":   {"reads_tok_s": 200.0, "writes_tok_s": 44.0},
-  "conversations": {"at_once": 1, "kept_ready": 2,
-                    "cache": {"slots": 2, "parked": 1, "budget_mib": 4096},
+  "conversations": {"at_once": 1, "kept_ready": 3,
+                    "cache": {"slots": 2, "parked": 1, "budget_mib": 8192,
+                              "per_conversation": {"base_mib": 450, "kib_per_token": 20}, "outside_budget": 1},
                     "recent": {"yours": 1, "others": 0, "window_s": 300}},
   "queue":   {"running": 1, "waiting": 0},
-  "presets": [{"name": "speed", "model": "qwen3.8-flash-next:speed", "context": 262144, "running": true, "default": true,
-               "at_once": 1}],
+  "presets": [{"name": "speed", "model": "qwen3.8-flash-next", "alias": "qwen3.8-flash-next:speed", "label": "Flash-Next",
+               "summary": "Q2_0 pack, 2.4 bits/weight: the fastest; task average 89.1 against the original's 93.1",
+               "context": 262144, "running": true, "default": true, "at_once": 1, "can_run": true, "kept_ready": 3,
+               "speed": {"reads_tok_s": 200.0, "writes_tok_s": 44.0}},
+              {"name": "dense", "model": "qwen3.8-27b", "alias": "qwen3.8-27b:dense", "label": "Dense",
+               "summary": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: …", "context": 262144,
+               "running": false, "default": false, "at_once": 1, "can_run": true, "kept_ready": 3,
+               "speed": {"reads_tok_s": 110.0, "writes_tok_s": 27.0}}],
   "you": {"token": {"id": "Ab12Cd34", "name": "laptop", "scopes": ["inference"], "expires_at": null,
                     "networks": ["192.168.1.0/24"], "rpm": null, "concurrency": null},
           "requests": [{"rid": "req_9f2c41d07a1b", "conversation": "session-5af7", "phase": "reading", "ahead": 0,
                         "started_at": 1794019001.4, "held_ms": 0, "reading_for_s": 16.5,
-                        "prompt_tokens": 12200, "prompt_read": null, "written": 0}]},
+                        "prompt_tokens": 12200, "prompt_read": null, "written": 0}],
+          "may_switch": "scope"},
   "web": {"enabled": false}
 }
 ```
@@ -365,6 +433,60 @@ interface Request {
 ```sh
 curl -s http://YOUR-SERVER.local:8080/v1/outcrop/status -H "Authorization: Bearer $TOKEN"
 ```
+
+## Which model answers, for apps
+
+The server runs one model at a time, for everyone: a Flash-Next preset (`speed`, `balanced`, `quality` and their
+million-token versions), or on the two-card servers the dense preset, Qwen3.8-27B. Each model has its own ID, and each
+preset an alias:
+
+| Model | ID | Aliases |
+| --- | --- | --- |
+| Flash-Next | `qwen3.8-flash-next` | `qwen3.8-flash-next:speed`, `…:balanced`, `…:quality`, … |
+| Qwen3.8-27B (dense) | `qwen3.8-27b` | `qwen3.8-27b:dense`, and `qwen3.8-flash-next:dense` (what it answered to before it had its ID) |
+
+What a request's `model` means (chat, messages and count_tokens, Responses, Ollama's chat and generate):
+
+| The request names | It gets |
+| --- | --- |
+| The server's own name, `qwen3.8-flash-next` (presets.json `server.model_id`) | whatever runs, also while the dense model runs: "the server's model". Apps that do not choose a model should send this |
+| A name the server does not know (`gpt-4`), or none | whatever runs |
+| The model that runs, or any alias of a preset of it (`qwen3.8-flash-next:balanced` while `speed` runs) | whatever runs: within one model the preset is not checked |
+| Another model of this server (`qwen3.8-27b` while a Flash-Next preset runs; `qwen3.8-flash-next:speed` while the dense one runs) | **409**, never a switch (below) |
+
+An Ollama name's `:latest` counts as the name without it. `qwen3.8-flash-next` is both the server's name and
+Flash-Next's ID: an app that wants Flash-Next and nothing else names one of its aliases.
+
+**The 409** is in the route's own format, and says what runs. A switch changes the model for everyone, so a request never
+starts one; the console does (the Presets page, `outcrop switch`). A request that waits during a switch is checked when
+it is let go, against the model that runs then.
+
+```json
+{"error": {"message": "qwen3.8-27b is not running: this server runs speed (qwen3.8-flash-next). Switching changes the model for everyone: use the Outcrop console",
+           "type": "invalid_request_error", "code": "model_not_loaded"},
+ "outcrop": {"running": "speed", "requested": "dense"}}
+```
+
+The Anthropic route answers `{"type": "error", "error": {"type": "invalid_request_error", "message": …}}`, the Ollama
+routes `{"error": …}`; only the OpenAI-style routes carry `outcrop`.
+
+**`GET /v1/models`** (and `/models`, also on the Ollama port) is answered by the gateway itself, never held during a
+switch. `data` lists what answers now: the server's own name (with `alias_of`: the model that runs), the running model's
+ID and its preset's aliases, each with `outcrop: {running, preset}`; while no engine runs, only the server's name.
+Beside it, `outcrop.available` lists the server's other presets: apps that list `data` (Open WebUI, LibreChat,
+Continue, the OpenAI SDKs, which keep unknown keys on the page object) show nothing that would be refused.
+
+```json
+{"object": "list",
+ "data": [{"id": "qwen3.8-flash-next", "object": "model", "meta": {"n_ctx": 262144}, "…": "…",
+           "outcrop": {"running": true, "preset": "speed"}},
+          {"id": "qwen3.8-flash-next:speed", "alias_of": "qwen3.8-flash-next", "…": "…",
+           "outcrop": {"running": true, "preset": "speed"}}],
+ "outcrop": {"available": [{"id": "qwen3.8-27b", "alias": "qwen3.8-27b:dense", "preset": "dense", "running": false,
+                            "context": 262144, "at_once": 1, "can_run": true}, "…"]}}
+```
+
+Ollama's `/api/tags` lists what runs, as before.
 
 ## A token revokes itself, for apps
 

@@ -68,21 +68,31 @@ def test_the_answer_has_every_field(stack):
     assert set(st) == FIELDS
     assert st["server"] == {"version": config.VERSION, "features": ["status", "self-revoke", "pairing", "ca"]}
     e = st["engine"]
-    assert set(e) == {"state", "reason", "since", "preset", "model", "context", "images", "kind"}
+    assert set(e) == {"state", "reason", "since", "preset", "model", "context", "images", "kind", "switch", "last_switch"}
+    assert e["switch"] is None and e["last_switch"] is None
     assert (e["state"], e["reason"], e["preset"], e["context"], e["images"], e["kind"]) == ("ready", "", "quality", 262144,
                                                                                             True, "strata")
     assert e["model"] == "qwen3.8-flash-next" and stack.gw.started_at - 1 <= e["since"] <= time.time()
     assert st["speed"] == {"reads_tok_s": None, "writes_tok_s": None}
     # the recorded engine: 16 cache slots, 236 GiB of RAM
-    assert st["conversations"] == {"at_once": 1, "kept_ready": 17, "cache": {"slots": 16, "parked": 3, "budget_mib": 49152},
+    # the recorded engine: 16 cache slots, 236 GiB of RAM; quality's pack (iq3_s): 450 MiB + 20 KiB a token
+    assert st["conversations"] == {"at_once": 1, "kept_ready": 17,
+                                   "cache": {"slots": 16, "parked": 3, "budget_mib": 49152,
+                                             "per_conversation": {"base_mib": 450, "kib_per_token": 20},
+                                             "outside_budget": 1},
                                    "recent": {"yours": 0, "others": 0, "window_s": 300}}
     assert st["queue"] == {"running": 0, "waiting": 0}
     assert [p["name"] for p in st["presets"]] == ["speed", "balanced", "quality", "speed-1m", "balanced-1m", "quality-1m"]
-    assert st["presets"][2] == {"name": "quality", "model": "qwen3.8-flash-next:quality", "context": 262144,
-                                "running": True, "default": False, "at_once": 1}
+    q = st["presets"][2]
+    assert q.pop("summary").startswith("IQ3_S pack")
+    assert q == {"name": "quality", "model": "qwen3.8-flash-next", "alias": "qwen3.8-flash-next:quality",
+                 "label": "Flash-Next", "context": 262144, "running": True, "default": False, "at_once": 1,
+                 "can_run": True, "kept_ready": 17 if status.machine_ram() >= status.BIG_RAM else 1,
+                 "speed": {"reads_tok_s": None, "writes_tok_s": None}}
     tok = tokens.find(stack.con, "laptop")
     assert st["you"] == {"token": {"id": tok["id"], "name": "laptop", "scopes": ["inference"], "expires_at": None,
-                                   "networks": [], "rpm": None, "concurrency": None}, "requests": []}
+                                   "networks": [], "rpm": None, "concurrency": None}, "requests": [],
+                         "may_switch": "scope"}
     assert st["web"] == {"enabled": False}
     assert t not in json.dumps(st)                               # never the token itself
 
@@ -372,7 +382,8 @@ def test_the_answer_comes_when_the_engine_cannot_be_reached(stack):
     assert st["speed"] == {"reads_tok_s": None, "writes_tok_s": None}
     c = st["conversations"]
     assert c["at_once"] is None and c["kept_ready"] is None and c["cache"] == {"slots": None, "parked": None,
-                                                                               "budget_mib": None}
+                                                                               "budget_mib": None,
+                                                                               "per_conversation": None, "outside_budget": None}
     assert st["queue"] == {"running": None, "waiting": None}
     assert st["presets"] and not any(p["running"] for p in st["presets"])
     assert httpx.get(stack.url + "/health").json()["status"] == "unavailable"
@@ -404,7 +415,8 @@ def test_a_malformed_engine_answer_gives_nulls_not_errors(stack, answer, part, v
     assert [r.status_code for r in answers] == [200] * 5 and stack.fake.state.hits["/metrics"] - hits == 1
     st = answers[0].json()
     if part == "conversation_cache":                # null, not the 1 of an engine without a cache
-        assert st["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None}
+        assert st["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None,
+                                                "per_conversation": None, "outside_budget": None}
         assert st["conversations"]["kept_ready"] is None
     if part == "work":                              # Strata says how many at once only there
         assert st["queue"] == {"running": None, "waiting": None} and st["conversations"]["at_once"] is None
@@ -464,7 +476,8 @@ def test_an_engine_answer_nested_too_deep_to_parse_is_an_empty_reading(stack, mo
     finally:
         stack.fake.state.metrics = real
     assert [r.status_code for r in answers] == [200] * 4 and reads == 1
-    assert answers[0].json()["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None}
+    assert answers[0].json()["conversations"]["cache"] == {"slots": None, "parked": None, "budget_mib": None,
+                                                           "per_conversation": None, "outside_budget": None}
 
 
 # ------------------------------------------------------------------------------------------- where a request is
@@ -770,18 +783,18 @@ def test_a_large_body_gets_a_longer_window(stack):
 
 
 def test_only_generations_are_listed(stack):
-    """A count of tokens and the model list wait in a hold too, but they are not in the engine's queue."""
+    """A count of tokens waits in a hold too, but it is not in the engine's queue (the model list is not held: the
+    gateway answers it)."""
     t = stack.token()
     hold = stack.control("POST", "/hold", {"reason": "a moment", "max_s": 30})
     count = background(stack, t, {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
                        path="/v1/messages/count_tokens")
-    models = threading.Thread(daemon=True, target=lambda: httpx.get(stack.url + "/v1/models", headers=auth(t), timeout=30))
-    models.start()
     th = background(stack, t)
-    st = until(stack, t, lambda s: len(stack.gw.inflight) == 3 and len(mine(s)) == 1)
+    st = until(stack, t, lambda s: len(stack.gw.inflight) == 2 and len(mine(s)) == 1)
     assert [r["phase"] for r in mine(st)] == ["held"] and st["queue"] == {"running": 0, "waiting": 0}
+    assert httpx.get(stack.url + "/v1/models", headers=auth(t), timeout=5).status_code == 200
     stack.control("POST", "/release", {"hold_id": hold["hold_id"]})
-    for x in (count, models, th):
+    for x in (count, th):
         x.join(20)
     assert count.out["status"] == 200 and th.out["status"] == 200
 
@@ -1030,7 +1043,8 @@ def test_presets_as_the_console_lists_them(stack, tmp_path):
     ps = {p["name"]: p for p in ask(stack, t)["presets"]}
     assert list(ps) == list(cfg["presets"])
     assert [n for n, p in ps.items() if p["running"]] == ["quality"] and [n for n, p in ps.items() if p["default"]] == ["speed"]
-    assert ps["quality-1m"]["context"] == 1048576 and ps["speed"]["model"] == "qwen3.8-flash-next:speed"
+    assert ps["quality-1m"]["context"] == 1048576 and ps["speed"]["model"] == "qwen3.8-flash-next"
+    assert ps["speed"]["alias"] == "qwen3.8-flash-next:speed"
     # read again when the file changes, with the settings applied as the console shows them
     cfg["settings"] = {"context": "131072"}
     cfg["presets"]["balanced"]["parallel"] = 2
@@ -1135,13 +1149,13 @@ def test_each_token_keeps_its_own_samples():
     for i in range(40):
         sp.add("speed", answer(200.0, 40.0), now + 10 + i, "busy")
     assert sp.figures("speed", now + 60, "quiet") == {"reads_tok_s": 180.0, "writes_tok_s": 36.0}
-    assert len(sp.reads["busy"]) == sp.PER_TOKEN
+    assert len(sp.reads[("busy", "speed")]) == sp.PER_TOKEN
     for who in ("a", "b", "c"):
         sp.add("speed", answer(150.0, 30.0), now + 60, who)
     assert sp.figures("speed", now + 60, "observer")["reads_tok_s"] == 200.0     # 36 others', from four tokens
     for i in range(sp.MAX_TOKENS):                                     # at most MAX_TOKENS, the least recent goes first
         sp.add("speed", answer(100.0, 20.0), now + 100 + i, f"t{i}")
-    assert len(sp.reads) == sp.MAX_TOKENS and "quiet" not in sp.reads and "t0" in sp.reads
+    assert len(sp.reads) == sp.MAX_TOKENS and ("quiet", "speed") not in sp.reads and ("t0", "speed") in sp.reads
 
 
 def test_speeds_have_two_significant_figures():
