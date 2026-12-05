@@ -120,9 +120,12 @@ class Scheduler:
 class SwitchRequests:
     """Apps' requests to switch the model (docs/CHAT-API.md, "An app switches the model"), taken from the switch_requests
     table once a second.  Each is checked again with the gateway (its Control /switch/check: the same rules as when it
-    was asked, against what runs now), then started as a switch that never cancels anyone, recorded as by
-    "token:<id>"; or refused, with the reason in the table (the app sees it in its status, you.switch_request) and the
-    audit log.  One left untaken for EXPIRE_S (the console was not running) is given up."""
+    was asked, against what runs now), then handed to the switch runner as a switch that never cancels anyone,
+    recorded as by "token:<id>": the row is `taken` meanwhile.  Once new requests are held the switch asks the gateway
+    a third time (held: true), and gives up at once if anyone's answer runs or waits, or someone else had one lately.
+    What became of it goes in the row (the app sees it in its status, you.switch_request) and the audit log: started,
+    refused (with the reason), failed (it was started and did not finish: the preset that ran starts again), or
+    expired when it was left untaken for EXPIRE_S (the console was not running)."""
     EVERY_S = 1.0
     EXPIRE_S = 30.0             # the gateway's SWITCH_PENDING_S
 
@@ -137,41 +140,72 @@ class SwitchRequests:
                 log.exception("apps' switch requests")
             await asyncio.sleep(self.EVERY_S)
 
+    def _record(self, r, state: str, reason: str | None, message: str) -> None:
+        """What became of request r: its row (only while it is still waiting or taken) and an audit entry."""
+        con = self.h.ctx.con()
+        with db.tx(con):
+            n = con.execute("UPDATE switch_requests SET state=?, reason=?, taken_at=coalesce(taken_at, ?) "
+                            "WHERE id=? AND state IN ('waiting', 'taken')", (state, reason, time.time(), r["id"])).rowcount
+            if not n:
+                return
+            if state == "taken":
+                return
+            what = {"started": f"switching to {r['preset']} for an app (token {r['token_id']})",
+                    "refused": f"an app's switch to {r['preset']} (token {r['token_id']}) refused: {message}",
+                    "failed": f"an app's switch to {r['preset']} (token {r['token_id']}) failed: {message}",
+                    "expired": f"an app's switch to {r['preset']} (token {r['token_id']}) given up: {message}"}[state]
+            db.add_event(con, "switch.app", what, actor="console",
+                         level="info" if state in ("started", "refused") else "warn",
+                         details={"request": r["id"], "token_id": r["token_id"], "to": r["preset"], "state": state,
+                                  "reason": reason})
+
+    def _check(self, r, held: bool) -> dict:
+        body = {"token_id": r["token_id"], "preset": r["preset"], "request_id": r["id"], **({"held": True} if held else {})}
+        v = self.h.ctx.gateway_sync("POST", "/switch/check", body)
+        if not isinstance(v, dict):
+            return {"ok": False, "reason": "gateway", "message": "the gateway does not answer"}
+        return v
+
     def tick(self, now: float | None = None) -> list[tuple[int, str, str | None]]:
-        """Take the waiting requests, the oldest first: [(id, state, reason)]."""
+        """Take the waiting requests, the oldest first: [(id, state, reason)], the state as it is when tick returns
+        (taken: handed to the switch runner, which records the rest)."""
         con = self.h.ctx.con()
         rows = con.execute("SELECT * FROM switch_requests WHERE state='waiting' ORDER BY id").fetchall()
         out = []
         for r in rows:
             now = now or time.time()
-            state, reason, message = "started", None, ""
             if now - r["at"] > self.EXPIRE_S:
-                state, reason, message = "expired", "console", "the console did not take it in time"
-            else:
-                verdict = self.h.ctx.gateway_sync("POST", "/switch/check", {"token_id": r["token_id"], "preset": r["preset"],
-                                                                           "request_id": r["id"]}) or {}
-                if verdict.get("ok") is not True:
-                    state = "refused"
-                    reason = str(verdict.get("reason") or "gateway")[:40]
-                    message = str(verdict.get("message") or "the gateway does not answer")[:300]
-                elif not self.h.ctl.fake and _lc().switch_running():
-                    state, reason, message = "refused", "switching", "another switch is running"
-                else:
-                    try:
-                        self.h.switches.start(r["preset"], when="now", cancel_inflight=False, by=f"token:{r['token_id']}",
-                                              source="app", never_cancel=True)
-                    except Exception as e:          # HTTPException(409): a switch is in progress
-                        state, reason, message = "refused", "switching", str(getattr(e, "detail", e))[:300]
-            with db.tx(con):
-                con.execute("UPDATE switch_requests SET state=?, reason=?, taken_at=? WHERE id=? AND state='waiting'",
-                            (state, reason, time.time(), r["id"]))
-                what = {"started": f"switching to {r['preset']} for an app (token {r['token_id']})",
-                        "refused": f"an app's switch to {r['preset']} (token {r['token_id']}) refused: {message}",
-                        "expired": f"an app's switch to {r['preset']} (token {r['token_id']}) given up: {message}"}[state]
-                db.add_event(con, "switch.app", what, actor="console", level="info" if state == "started" else "warn",
-                             details={"request": r["id"], "token_id": r["token_id"], "to": r["preset"], "state": state,
-                                      "reason": reason})
-            out.append((r["id"], state, reason))
+                self._record(r, "expired", "console", "the console did not take it in time")
+                out.append((r["id"], "expired", "console"))
+                continue
+            v = self._check(r, held=False)
+            if v.get("ok") is not True:
+                reason = str(v.get("reason") or "gateway")[:40]
+                self._record(r, "refused", reason, str(v.get("message") or "")[:300])
+                out.append((r["id"], "refused", reason))
+                continue
+            if not self.h.ctl.fake and _lc().switch_running():
+                self._record(r, "refused", "switching", "another switch is running")
+                out.append((r["id"], "refused", "switching"))
+                continue
+
+            def recheck(r=r):
+                v = self._check(r, held=True)
+                return None if v.get("ok") is True else v
+
+            def report(state, reason, r=r):
+                msg = {"started": "", "refused": "given up before anything was stopped",
+                       "failed": "it did not finish; the preset that ran starts again"}.get(state, "")
+                self._record(r, state, None if state == "started" else reason, msg)
+            self._record(r, "taken", None, "")
+            try:
+                self.h.switches.start(r["preset"], when="now", cancel_inflight=False, by=f"token:{r['token_id']}",
+                                      source="app", never_cancel=True, recheck=recheck, report=report)
+            except Exception as e:          # HTTPException(409): a switch is in progress
+                self._record(r, "refused", "switching", str(getattr(e, "detail", e))[:300])
+                out.append((r["id"], "refused", "switching"))
+                continue
+            out.append((r["id"], "taken", None))
         return out
 
 

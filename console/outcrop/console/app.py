@@ -46,8 +46,10 @@ class SwitchRunner:
         return self.cur
 
     def start(self, name: str, *, when: str, cancel_inflight: bool, by: str, source: str, restart: bool = False,
-              never_cancel: bool = False) -> dict:
-        """never_cancel: an app's switch (schedules.SwitchRequests), which never cancels a running answer."""
+              never_cancel: bool = False, recheck=None, report=None) -> dict:
+        """never_cancel: an app's switch (schedules.SwitchRequests), which never cancels a running answer; recheck():
+        the polite rule again once new requests are held (LC.switch); report(state, reason): what became of it, once:
+        started (it goes ahead), refused (given up before anything stopped, or another switch held the lock), failed."""
         with self.lock:
             if self.cur and self.cur["status"] in ("waiting", "running"):
                 raise HTTPException(409, f"a switch to {self.cur['to']} is already in progress")
@@ -55,8 +57,8 @@ class SwitchRunner:
             self.cur = {"id": sid, "to": name, "from": self.ctl.current(), "status": "waiting" if when == "idle" else "running",
                         "when": when, "events": [], "started_at": time.time(), "by": by, "restart": restart,
                         "cancel": threading.Event()}
-        threading.Thread(target=self._run, args=(name, when, cancel_inflight, by, source, restart, never_cancel),
-                         daemon=True).start()
+        threading.Thread(target=self._run, args=(name, when, cancel_inflight, by, source, restart, never_cancel,
+                                                 recheck, report), daemon=True).start()
         return self.public()
 
     def public(self) -> dict | None:
@@ -84,10 +86,21 @@ class SwitchRunner:
         return bool(cur) and (cur["status"] == "waiting"
                               or (cur["status"] == "running" and cur.get("phase") in (None, "plan", "hold", "drain")))
 
-    def _run(self, name, when, cancel_inflight, by, source, restart, never_cancel=False):
+    def _run(self, name, when, cancel_inflight, by, source, restart, never_cancel=False, recheck=None, report=None):
         cur = self.cur                       # this switch's record, even if another starts the moment it ends
-        emit = lambda ev: self._emit(ev, cur)  # noqa: E731
         told = False                         # this runner told the gateway it waits (and must say when it gave up)
+        reported = []
+
+        def tell(state, reason=None):
+            if report is not None and not reported:
+                reported.append(state)
+                with contextlib.suppress(Exception):
+                    report(state, reason)
+
+        def emit(ev):
+            if ev.get("type") == "committed":
+                tell("started")
+            self._emit(ev, cur)
 
         def tell_waiting():
             # the status's engine.switch while it waits (the switch itself tells the rest, LC.tell_gateway), again every
@@ -123,19 +136,28 @@ class SwitchRunner:
                     emit({"type": "done", "ok": False, "error": "cancelled before it started"})
                     return
                 cur["status"] = "running"
-            kw = {"never_cancel": True} if never_cancel else {}
+            kw = {"never_cancel": True, "recheck": recheck} if never_cancel else {}
             self.ctl.switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=emit, restart=restart,
                             should_cancel=cur["cancel"].is_set, **kw)
             cur["status"] = "done"
+            tell("started")
             with contextlib.suppress(Exception):
                 self.alerts.close(f"switch:{name}", f"switched to {name}")
         except Exception as e:
             untell()                         # it never started (another switch runs): its waiting is no longer so
-            cancelled = cur["cancel"].is_set() and isinstance(e, getattr(LC_mod(), "SwitchCancelled", ()))
-            cur["status"] = "cancelled" if cancelled else "failed"
+            LC = LC_mod()
+            cancelled = cur["cancel"].is_set() and isinstance(e, getattr(LC, "SwitchCancelled", ()))
+            # an app's switch given up before anything stopped (the polite rule, the RAM, an answer still running after
+            # ten minutes), or another switch held the lock: what it is designed to do, not a failure to alert about
+            refused = isinstance(e, (getattr(LC, "SwitchRefused", ()), getattr(LC, "SwitchBusy", ())))
+            cur["status"] = "cancelled" if cancelled or refused else "failed"
             cur["error"] = str(e)
+            if refused:
+                tell("refused", getattr(e, "reason", "switching"))
+            else:
+                tell("failed", "failed")
             emit({"type": "done", "ok": False, "error": str(e)})
-            if not cancelled:
+            if not cancelled and not refused:
                 with contextlib.suppress(Exception):
                     self.alerts.open("service", f"switch:{name}", f"switching to {name} failed: {str(e)[:120]}")
         finally:
