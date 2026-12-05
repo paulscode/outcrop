@@ -55,8 +55,12 @@ from Strata too.
   refuses the switch, rather than queueing it, unless no answer is running or waiting at the engine (the app's own
   included) and no other caller (another token, or an address without one) has had an answer started in the last 5
   minutes. The console, which runs every switch, checks the rule again when it takes the request (within a second), and
-  the switch it then runs never cancels an answer: one that started in that second is let finish, and after 10 minutes
-  the switch gives up instead of cancelling it. One switch a token a minute, ten asks a minute. Not covered: someone
+  once more when new requests are held: if anyone's request came in between (running, waiting or held), or someone
+  else had an answer, it lets go of the hold at once and gives up. The switch never cancels an answer: what runs is
+  read again after the hold, every answer found is let finish, and after 10 minutes the switch gives up instead of
+  cancelling it. A preset that would not fit in the RAM free is refused before anything is held. A switch that fails
+  after the running preset was stopped starts that preset again (any switch, not only an app's). One switch a token a
+  minute (a refused one does not count), ten asks a minute. Not covered: someone
   whose own app is idle for more than 5 minutes between two answers (a long tool run, a person reading); their next
   answer comes from the other model, as after any switch. **Apps may switch the model** is off by default (StartOS's
   Configure, the console's Settings, `outcrop setting app_switch`); while off, the endpoint refuses every token, admin

@@ -290,11 +290,22 @@ def test_the_console_takes_a_request(two):
     me = tid(two, "sw")
     rq = ask(two, t).json()["request"]["id"]
     h = _H(two)
-    assert SwitchRequests(h).tick() == [(rq, "started", None)]
-    assert h.started == [("dense", {"when": "now", "cancel_inflight": False, "by": f"token:{me}", "source": "app",
-                                    "never_cancel": True})]
+    assert SwitchRequests(h).tick() == [(rq, "taken", None)]
+    (name, kw), = h.started
+    assert name == "dense" and {k: v for k, v in kw.items() if k not in ("recheck", "report")} == {
+        "when": "now", "cancel_inflight": False, "by": f"token:{me}", "source": "app", "never_cancel": True}
     row = two.con.execute("SELECT state, taken_at FROM switch_requests WHERE id=?", (rq,)).fetchone()
-    assert row["state"] == "started" and row["taken_at"]
+    assert row["state"] == "taken" and row["taken_at"]
+    two.reload()
+    assert status_of(two, t)["you"]["switch_request"]["state"] == "taken"
+    # once new requests are held, the switch asks again: nothing runs, nobody else came, so it goes ahead
+    hid = two.control("POST", "/hold", {"reason": "switching to dense", "max_s": 30})["hold_id"]
+    assert kw["recheck"]() is None
+    two.control("POST", "/release", {"hold_id": hid})
+    kw["report"]("started", None)
+    assert two.con.execute("SELECT state FROM switch_requests WHERE id=?", (rq,)).fetchone()[0] == "started"
+    kw["report"]("failed", "failed")                            # once recorded, a row is not written again
+    assert two.con.execute("SELECT state FROM switch_requests WHERE id=?", (rq,)).fetchone()[0] == "started"
     ev = two.con.execute("SELECT * FROM events WHERE kind='switch.app'").fetchone()
     assert ev["level"] == "info" and f"token {me}" in ev["summary"]
     assert SwitchRequests(h).tick() == []                       # taken once
@@ -315,7 +326,7 @@ def test_the_console_refuses_what_changed_meanwhile(two):
     assert st["you"]["switch_request"]["state"] == "refused" and st["you"]["switch_request"]["reason"] == "others_recent"
     assert st["engine"]["switch"] is None
     ev = two.con.execute("SELECT * FROM events WHERE kind='switch.app'").fetchone()
-    assert ev["level"] == "warn" and "refused" in ev["summary"]
+    assert ev["level"] == "info" and "refused" in ev["summary"]
 
 
 def test_the_console_gives_up_an_old_request_and_one_it_cannot_start(two):
@@ -436,8 +447,260 @@ def test_startos_configure_reads_and_sets_the_boot_preset_and_the_setting(tmp_pa
     out = run_("set", stdin=json.dumps({**got, "app_switch": "idle", "boot_preset": "dense"}))
     assert sorted(out["changed"]) == ["app_switch", "boot_preset"]
     assert (home / "state" / "default_preset").read_text().strip() == "dense"
+    import sqlite3
+    ev = sqlite3.connect(home / "state" / "outcrop.db").execute(
+        "SELECT kind, actor, source, summary FROM events WHERE kind IN ('settings.engine', 'preset.default') ORDER BY id").fetchall()
+    assert ("settings.engine", "startos", "Configure", "setting app_switch changed to idle") in ev
+    assert any(k == "preset.default" and "dense" in sm for k, _, _, sm in ev)
     got = run_("get")
     assert (got["app_switch"], got["boot_preset"]) == ("idle", "dense")
     assert run_("set", stdin=json.dumps(got))["changed"] == []
     # an unknown preset changes nothing
     assert run_("set", stdin=json.dumps({**got, "boot_preset": "fast"}))["changed"] == []
+
+
+# ------------------------------------------------------------------------------------------------- review fixes
+
+def test_someone_arriving_before_the_hold_stops_an_apps_switch(two):
+    """The gap between the console's check and the hold: the switch asks again once it holds new requests, and gives
+    up at once when anyone's request came meanwhile (held, or let through just before the hold)."""
+    from outcrop.console.schedules import SwitchRequests
+    t, other = two.token("sw", scopes=["inference", "switch"]), two.token("other")
+    rq = ask(two, t).json()["request"]["id"]
+    h = _H(two)
+    assert SwitchRequests(h).tick() == [(rq, "taken", None)]
+    kw = h.started[0][1]
+    hid = two.control("POST", "/hold", {"reason": "switching to dense", "max_s": 30})["hold_id"]
+    out = {}
+    th = threading.Thread(target=lambda: out.setdefault("r", post(two, other, SERVER)))
+    th.start()
+    until(lambda: any(f.route.kind == "chat" for f in two.gw.inflight.values()))
+    no = kw["recheck"]()
+    assert no["ok"] is False and no["reason"] == "busy"
+    kw["report"]("refused", no["reason"])
+    two.control("POST", "/release", {"hold_id": hid})
+    th.join(30)
+    assert out["r"].status_code == 200                          # answered, by the model that ran
+    two.reload()
+    sr = status_of(two, t)["you"]["switch_request"]
+    assert (sr["state"], sr["reason"]) == ("refused", "busy")
+    # a refusal does not count against the one a minute
+    two.gw._switch_tries.clear()
+    assert ask(two, t, {"preset": "quality"}).status_code == 409                    # others_recent now
+    assert two.gw.switch_asks[tid(two, "sw")]["state"] == "refused"
+
+
+def test_the_setting_off_or_the_scope_gone_before_the_console_takes_it(stack, tmp_path):
+    from outcrop.console.schedules import SwitchRequests
+    (tmp_path / "default_preset").write_text("speed\n")
+    path = allow(stack, tmp_path)
+    run(stack, "speed", SERVER)
+    t = stack.token("sw", scopes=["inference", "switch"])
+    rq = ask(stack, t).json()["request"]["id"]
+    cfg = json.loads(path.read_text())
+    cfg["settings"] = {"app_switch": "no"}
+    path.write_text(json.dumps(cfg) + " ")
+    assert SwitchRequests(_H(stack)).tick() == [(rq, "refused", "disabled")]
+    path.write_text(json.dumps({**cfg, "settings": {"app_switch": "idle"}}))
+    stack.gw.switch_asks.clear()
+    rq = ask(stack, t).json()["request"]["id"]
+    tokens.update(stack.con, "sw", scopes=["inference"], by="test")
+    stack.reload()
+    assert SwitchRequests(_H(stack)).tick() == [(rq, "refused", "scope")]
+
+
+def test_the_https_twin_and_a_tokens_own_limits(tmp_path):
+    from conftest import Stack
+    s = Stack(tmp_path, proxied=True)
+    try:
+        (tmp_path / "default_preset").write_text("speed\n")
+        allow(s, tmp_path)
+        run(s, "speed", SERVER)
+        t = s.token("sw", scopes=["inference", "switch"])
+        twin = f"http://127.0.0.1:{s.proxied_port}"
+        assert ask(s, t, url=twin).status_code == 202                       # the port behind StartOS's HTTPS proxy
+        only_ollama = s.token("o", scopes=["inference", "switch"], listeners=["ollama"])
+        r = ask(s, only_ollama)
+        assert r.status_code == 403 and "port" in r.json()["error"]["message"]
+        far = s.token("far", scopes=["inference", "switch"], cidrs=["10.9.0.0/16"])
+        r = ask(s, far)
+        assert r.status_code == 403 and "not allowed from" in r.json()["error"]["message"]
+        assert s.con.execute("SELECT count(*) FROM switch_requests").fetchone()[0] == 1
+    finally:
+        s.stop()
+
+
+def test_a_pending_ask_survives_a_reload_that_read_an_older_row(two):
+    t = two.token("sw", scopes=["inference", "switch"])
+    me = tid(two, "sw")
+    assert ask(two, t).status_code == 202
+    with db.tx(two.con):
+        two.con.execute("UPDATE switch_requests SET state='refused', reason='busy'")
+    # a new ask placed in memory, its row not written yet, when a reload reads the older row
+    two.gw.switch_asks[me] = {"id": None, "to": "quality", "from": "speed", "at": time.time(), "state": "waiting",
+                              "reason": None}
+    two.reload()
+    assert two.gw.switch_asks[me]["to"] == "quality" and two.gw.switch_asks[me]["id"] is None
+
+
+def test_the_last_switch_says_why_it_failed(two):
+    t = two.token()
+    with db.tx(two.con):
+        two.con.execute("INSERT INTO switches(started_at, ended_at, from_preset, to_preset, by, phases, ok, error, warm) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)", (3000.0, 3040.0, "speed", "dense", "admin", "[]", 0,
+                                                      "dense stopped while starting (failed); speed runs again\nlog", None))
+    two.reload()
+    ls = status_of(two, t)["engine"]["last_switch"]
+    assert ls["ok"] is False and ls["error"] == "dense stopped while starting (failed); speed runs again"
+    assert status.switch_phase("restore") == "restore"
+
+
+# ---------------------------------------------------------------------------- the switch itself (lib/outcrop_control)
+
+class FakeUnits:
+    """systemd and the engine for LC._switch: presets in `fails` never load."""
+
+    def __init__(self, LC, running, fails=(), inflight_after_hold=()):
+        self.LC, self.running, self.fails = LC, list(running), set(fails)
+        self.calls, self.now, self.recorded = [], 1000.0, []
+        self.inflight_after_hold, self.held = list(inflight_after_hold), False
+
+    def install(self, monkeypatch):
+        LC = self.LC
+        cfg = PF.compose("m6000x2-64g")
+        clock = types.SimpleNamespace(time=lambda: self.now, sleep=self.sleep)
+        monkeypatch.setattr(LC, "time", clock)
+        monkeypatch.setattr(LC.SP, "load", lambda: cfg)
+        monkeypatch.setattr(LC.SP, "render", lambda *a, **k: None)
+        monkeypatch.setattr(LC.SP, "mem_available_gib", lambda: 100.0)
+        monkeypatch.setattr(LC.PF, "not_downloaded", lambda cfg, name: None)
+        for fn, v in (("engine_pid", None), ("page_cache_share", 0.0), ("estimate_s", None)):
+            monkeypatch.setattr(LC, fn, lambda *a, v=v, **k: v)
+        monkeypatch.setattr(LC, "pack_files", lambda name: [])
+        monkeypatch.setattr(LC, "journal_since", lambda unit, since: [])
+        monkeypatch.setattr(LC, "running", lambda: [(n, "running") for n in self.running])
+        monkeypatch.setattr(LC, "current", lambda: self.running[0] if self.running else None)
+        monkeypatch.setattr(LC, "systemctl", self.systemctl)
+        monkeypatch.setattr(LC, "health", lambda: {"loaded": bool(self.running)})
+        monkeypatch.setattr(LC, "unit_state", lambda unit: "failed" if self._name(unit) in self.fails else "active")
+        monkeypatch.setattr(LC, "gateway", self.gateway)
+        monkeypatch.setattr(LC, "_record_switch", lambda rec, source: self.recorded.append(dict(rec)))
+
+    def sleep(self, s):
+        self.now += max(s, 0.5)
+
+    @staticmethod
+    def _name(unit):
+        return unit[len("outcrop-engine@"):-len(".service")]
+
+    def systemctl(self, verb, *args, check=True, timeout=None):
+        unit = next((a for a in args if a.startswith("outcrop-engine@")), None)
+        self.calls.append((verb, self._name(unit) if unit else None))
+        if verb == "stop" and unit and self._name(unit) in self.running:
+            self.running.remove(self._name(unit))
+        if verb == "start" and unit and self._name(unit) not in self.fails:
+            self.running.append(self._name(unit))
+
+    def gateway(self, method, path, body=None):
+        self.calls.append((method, path))
+        if path == "/hold":
+            self.held = True
+            return {"hold_id": "h1"}
+        if path == "/state":
+            return {"inflight": self.inflight_after_hold if self.held else []}
+        return {}
+
+
+def test_a_request_let_through_just_before_the_hold_is_waited_for(monkeypatch):
+    """The drain reads what runs once the hold is in place: a request forwarded between the first look and the hold is
+    let finish, not killed by the stop."""
+    LC = SP_LC()
+    u = FakeUnits(LC, ["speed"], inflight_after_hold=[{"rid": "r1", "kind": "chat", "phase": "writing"}])
+    u.install(monkeypatch)
+    seen = []
+
+    def gw(method, path, body=None):
+        out = FakeUnits.gateway(u, method, path, body)
+        if path == "/state" and u.held:
+            seen.append(1)
+            if len(seen) > 3:
+                u.inflight_after_hold = []                  # it finished
+        return out
+    monkeypatch.setattr(LC, "gateway", gw)
+    events = []
+    LC._switch("balanced", by="admin", on=events.append)
+    phases = [e["phase"] for e in events if e.get("type") == "phase"]
+    assert "drain" in phases and phases.index("drain") < phases.index("stop")
+    assert ("POST", "/cancel") not in u.calls and u.running == ["balanced"]
+
+
+def test_an_apps_switch_asks_again_once_held_and_gives_up(monkeypatch):
+    LC = SP_LC()
+    u = FakeUnits(LC, ["speed"])
+    u.install(monkeypatch)
+    with pytest.raises(LC.SwitchRefused) as e:
+        LC._switch("dense", by="token:Ab12Cd34", never_cancel=True,
+                   recheck=lambda: {"ok": False, "reason": "others_recent", "message": "someone else"})
+    assert e.value.reason == "others_recent"
+    assert ("stop", "speed") not in u.calls and u.running == ["speed"]
+    assert ("POST", "/release") in u.calls                     # the hold let go at once
+    assert u.recorded[-1]["ok"] is False and u.recorded[-1]["error"] == "someone else"
+    # committed only when it goes ahead
+    events = []
+    LC._switch("dense", by="token:Ab12Cd34", never_cancel=True, recheck=lambda: None, on=events.append)
+    assert {"type": "committed"} in events and u.running == ["dense"]
+
+
+def test_an_apps_switch_that_would_not_fit_is_refused(monkeypatch):
+    LC = SP_LC()
+    u = FakeUnits(LC, ["dense"])
+    u.install(monkeypatch)
+    monkeypatch.setattr(LC.SP, "mem_available_gib", lambda: 3.0)
+    with pytest.raises(LC.SwitchRefused) as e:
+        LC._switch("speed", by="token:Ab12Cd34", never_cancel=True, recheck=lambda: None)
+    assert e.value.reason == "low_ram" and ("POST", "/hold") not in u.calls and u.running == ["dense"]
+
+
+def test_a_failed_switch_starts_the_preset_that_ran_again(monkeypatch):
+    LC = SP_LC()
+    u = FakeUnits(LC, ["speed"], fails={"dense"})
+    u.install(monkeypatch)
+    events = []
+    with pytest.raises(LC.SwitchError, match="speed runs again"):
+        LC._switch("dense", by="admin", on=events.append)
+    assert u.running == ["speed"] and ("stop", "dense") in u.calls
+    assert "restore" in [e["phase"] for e in events if e.get("type") == "phase"]
+    rec = u.recorded[-1]
+    assert rec["ok"] is False and rec["restored"] is True and rec["error"].splitlines()[0].endswith("speed runs again")
+    # neither starts: said so
+    u2 = FakeUnits(LC, ["speed"], fails={"dense", "speed"})
+    u2.install(monkeypatch)
+    with pytest.raises(LC.SwitchError, match="did not start again either"):
+        LC._switch("dense", by="admin")
+    assert u2.recorded[-1]["restored"] is False
+
+
+def test_the_switch_runner_reports_an_apps_switch_without_an_alert(two):
+    """SwitchRunner with the fake controller: a refusal once held is reported, opens no alert; a switch that goes ahead
+    is reported started."""
+    from outcrop.console.app import SwitchRunner
+    from outcrop.console.control import FakeController
+    alerts = []
+    ctx = types.SimpleNamespace(gateway_sync=lambda m, p, b=None: two.control(m, p, b))
+    live = types.SimpleNamespace(publish=lambda *a, **k: None)
+    al = types.SimpleNamespace(open=lambda *a, **k: alerts.append(a), close=lambda *a, **k: None)
+    ctl = FakeController(two.fake.url, gateway=ctx.gateway_sync)
+    ctl.time_scale = 0.01
+    ctl._current = "speed"
+    sr = SwitchRunner(ctx, live, ctl, al)          # the presets of the tests' presets.json (m6000-256g)
+    got = []
+    sr.start("balanced", when="now", cancel_inflight=False, by="token:x", source="app", never_cancel=True,
+             recheck=lambda: {"ok": False, "reason": "busy", "message": "an answer runs"},
+             report=lambda st, why: got.append((st, why)))
+    until(lambda: sr.cur.get("ended_at"))
+    assert got == [("refused", "busy")] and alerts == [] and ctl._current == "speed"
+    got.clear()
+    sr.start("balanced", when="now", cancel_inflight=False, by="token:x", source="app", never_cancel=True,
+             recheck=lambda: None, report=lambda st, why: got.append((st, why)))
+    until(lambda: sr.cur.get("ended_at"), timeout=30)
+    assert got == [("started", None)] and ctl._current == "balanced" and alerts == []

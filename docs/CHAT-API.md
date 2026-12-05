@@ -243,7 +243,10 @@ interface Status {
     images: boolean | null // it reads pictures
     kind: 'strata' | 'llama.cpp' // llama.cpp for a dense preset
     switch: Switch | null // the switch in progress, as the console tells it; null when none
-    last_switch: { to: string; at: number; by: By; ok: boolean } | null // the last switch that ended (at: unix seconds)
+    // the last switch that ended (at: unix seconds); error: why it failed, in one line (null when ok).  A switch that
+    // fails once the preset that ran was stopped starts that one again, and its error ends with "<preset> runs again"
+    // (or "did not start again either")
+    last_switch: { to: string; at: number; by: By; ok: boolean; error: string | null } | null
   }
   speed: {
     reads_tok_s: number | null // prompt tokens read a second: the median of recent requests that read 1,000 or more
@@ -315,8 +318,8 @@ interface Switch {
   started_at: number | null // unix seconds
   estimate_s: number | null // about how long it takes, from earlier switches to that preset
   // waiting: for running requests before it starts; plan, hold (new requests wait), drain (running ones finish), stop,
-  // start, load (the model loads), ready
-  phase: 'waiting' | 'plan' | 'hold' | 'drain' | 'stop' | 'start' | 'load' | 'ready'
+  // start, load (the model loads), ready; restore: it failed, and the preset that ran starts again
+  phase: 'waiting' | 'plan' | 'hold' | 'drain' | 'stop' | 'start' | 'load' | 'ready' | 'restore'
   by: By
 }
 
@@ -328,12 +331,15 @@ interface SwitchRequest {
   id: number
   to: string // the preset asked for
   at: number // when it was asked (unix seconds)
-  // waiting: for the console to take it (a second at most); started: the switch runs (engine.switch, then
-  // engine.last_switch, say the rest); refused: the console checked again and the rules said no; expired: the console
-  // did not take it within 30 seconds (it is not running)
-  state: 'waiting' | 'started' | 'refused' | 'expired'
-  // refused or expired: why (may_switch's words, switching also for a switch the console started meanwhile, gateway
-  // when the console could not ask it, console when it expired); null otherwise
+  // waiting: for the console to take it (a second at most); taken: the console checked the rules again and started the
+  // switch, which asks a third time once new requests are held; started: it goes ahead (engine.switch, then
+  // engine.last_switch, say the rest); refused: it was given up before anything stopped; failed: it went ahead and
+  // did not finish (the preset that ran starts again; engine.last_switch says why); expired: the console did not take
+  // it within 30 seconds (it is not running)
+  state: 'waiting' | 'taken' | 'started' | 'refused' | 'failed' | 'expired'
+  // refused: why, in may_switch's words (busy and others_recent also for someone who came in the second before the
+  // hold), or low_ram (the preset would not fit in the RAM free now), gateway (the console could not ask it),
+  // switching (another switch started meanwhile); failed: failed; expired: console; null otherwise
   reason: string | null
 }
 
@@ -561,8 +567,10 @@ log; the token's last use is noted.
 
   `estimate_s` is the median of the last switches to that preset, null before the first. From here the status says the
   rest: `engine.switch` (phase `waiting` until the console takes it, then the console's phases, by `you`),
-  `you.switch_request` (`started`, or `refused` when the console checked the rules again and something had changed in
-  that second, with the reason), then `engine.last_switch`. The switch itself takes about 30 s on the two-card servers;
+  `you.switch_request` (`taken`, then `started`; or `refused` with the reason when the console, checking the rules again
+  when it takes the request and once more after new requests are held, found that something had changed in that
+  second: the hold is let go at once), then `engine.last_switch`. A switch that fails after the preset that ran was
+  stopped starts that one again (`failed`; `engine.last_switch.error` says why). The switch itself takes about 30 s on the two-card servers;
   every conversation then reads its whole prompt again on the new model.
 - Every refusal carries `outcrop.reason`, in the OpenAI error format:
 
