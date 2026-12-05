@@ -3,7 +3,8 @@
   console passwd [--generate] [--user NAME]   set the console password (over SSH only; ends every session)
   console sessions [--revoke-all]             the signed-in sessions
   console url                                 where the console is
-  console ca                                  the CA's fingerprint (compare with the /ca.crt page) and the certificate's dates
+  console ca                                  the CA's fingerprint (compare with the /ca.crt page) and the certificate's dates;
+                                              on StartOS, the root CA the API's HTTPS port serves, and its fingerprint
   console tls ensure | renew [--add-name NAME] [--if-due]
   console backup [FILE] [--secrets] [--no-chats]  the database, the chats (and with --secrets the keys) as a .tar.gz
   console restore FILE                        put a backup back (stops and starts the gateway and the console)
@@ -24,7 +25,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from ..common import config, db
+from ..common import cafile, config, db
 from . import auth, passwords, tls
 
 B, D, G, Y, R, X = "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[31m", "\033[0m"
@@ -124,6 +125,30 @@ def cmd_ca(a) -> int:
     if net is not None and net.https_port:
         print(f"{D}Apps: the API's HTTPS port {net.https_port} uses this CA; they can fetch it from "
               f"http://{socket.gethostname()}.local:{net.openai_port}/v1/outcrop/ca.crt and compare its fingerprint.{X}")
+    return 0
+
+
+def cmd_startos_ca(a) -> int:
+    """On StartOS: the CA apps see on the API's HTTPS port is StartOS's own root CA (net.https_ca, which
+    docker/prepare.sh writes), so print that and its fingerprint, the same one the Connect page shows."""
+    try:
+        path = config.net().https_ca
+    except (OSError, ValueError):
+        path = ""
+    ca = None
+    if path:
+        try:
+            ca = cafile.parse(Path(path).read_bytes())
+        except OSError:
+            ca = None
+    if ca is None:
+        print("outcrop console ca: StartOS has not given this service its root CA (no HTTPS for apps yet); "
+              "restart the service, or trust StartOS's root CA from StartOS itself", file=sys.stderr)
+        return 1
+    sys.stdout.write(ca.pem.decode())
+    print(f"{B}CA fingerprint (SHA-256):{X}\n  {ca.sha256}")
+    print(f"{D}This is StartOS's own root CA, the one the API's HTTPS port uses. It is not limited to some names: "
+          f"it can sign for any site, so trust it on a device only if you trust this server.{X}")
     return 0
 
 
@@ -320,8 +345,10 @@ def main(argv=None) -> int:
     fn = {"passwd": cmd_passwd, "sessions": cmd_sessions, "url": cmd_url, "ca": cmd_ca, "tls": cmd_tls,
           "backup": cmd_backup, "restore": cmd_restore, "alerts": cmd_alerts}.get(a.cmd)
     if a.cmd in ("ca", "tls") and os.environ.get("OUTCROP_PLATFORM") == "startos":
-        print(f"outcrop console {a.cmd}: on StartOS the console uses StartOS's certificate, and has no CA of its own "
-              "(trust StartOS's root CA on your devices instead)", file=sys.stderr)
+        if a.cmd == "ca":
+            return cmd_startos_ca(a)
+        print("outcrop console tls: on StartOS the console uses StartOS's certificate, and has no CA of its own "
+              "(trust StartOS's root CA on your devices instead; outcrop console ca prints it)", file=sys.stderr)
         return 2
     if fn is None:
         print(__doc__)

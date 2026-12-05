@@ -126,8 +126,31 @@ def test_ubuntu_only_commands_say_so_on_startos(monkeypatch, capsys):
     from outcrop.console import admin
     monkeypatch.setenv("OUTCROP_PLATFORM", "startos")
     assert cli.main(["desktop", "status"]) == 2 and "Ubuntu" in capsys.readouterr().err
-    assert admin.main(["ca"]) == 2 and "StartOS's certificate" in capsys.readouterr().err
-    assert admin.main(["tls", "ensure"]) == 2
+    assert admin.main(["tls", "ensure"]) == 2 and "StartOS's certificate" in capsys.readouterr().err
+
+
+def test_console_ca_on_startos_prints_startos_root_ca(tmp_path, monkeypatch, capsys):
+    """On StartOS, outcrop console ca prints the root CA the API's HTTPS port serves (net.https_ca), its fingerprint in
+    the colon form the Connect page shows, and that it can sign for any site; with no CA from StartOS, it says so."""
+    import base64
+
+    from outcrop.common import cafile, config
+    from outcrop.console import admin
+    monkeypatch.setenv("OUTCROP_PLATFORM", "startos")
+    der = bytes(range(256)) * 3
+    pem = tmp_path / "startos-root-ca.crt"
+    pem.write_bytes(b"-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(der) + b"-----END CERTIFICATE-----\n")
+    monkeypatch.setattr(config, "net", lambda cfg=None: config.Net(https_ca=str(pem)))
+    assert admin.main(["ca"]) == 0
+    out = capsys.readouterr().out
+    ca = cafile.parse(pem.read_bytes())
+    assert out.startswith(ca.pem.decode()) and cafile.fingerprint(der) in out and ca.sha256.count(":") == 31
+    assert "StartOS's own root CA" in out and "any site" in out
+
+    monkeypatch.setattr(config, "net", lambda cfg=None: config.Net(https_ca=""))
+    assert admin.main(["ca"]) == 1 and "has not given this service its root CA" in capsys.readouterr().err
+    monkeypatch.setattr(config, "net", lambda cfg=None: config.Net(https_ca=str(tmp_path / "gone.crt")))
+    assert admin.main(["ca"]) == 1
 
 
 def _app(tmp_path, monkeypatch, startos):
