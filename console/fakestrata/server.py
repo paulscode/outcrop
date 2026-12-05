@@ -16,7 +16,8 @@ reports what that cache parks, restores and evicts within its budget (off by def
 Test controls (no key needed, fake only):
   POST /_fake/config {"prefill_tps": 2000, "decode_tps": 200, "loaded": true, "think_tokens": 0, "fail_next": 500,
                       "slots": 2, "prefill_cap": 8192, "cache": true, "cache_slots": 16, "cache_budget_mib": 49152,
-                      "ram_total_gib": 64, "queue_delay_s": 0, "count_tps": 0, ...}
+                      "ram_total_gib": 64, "queue_delay_s": 0, "count_tps": 0, ...}; also "preset" and "model":
+                      the running preset and its model's ID, as /health and /v1/models give them
   GET  /_fake/seen      the last requests' method, path and headers as received (a POST's also its body's keys, its
                         system prompt, its messages and the SHA-256 of its bytes)
   POST /_fake/reset
@@ -360,8 +361,10 @@ def make_handler(st: State):
             if path == "/_fake/config":
                 if "preset" in req:
                     st.preset = str(req.pop("preset"))
+                if "model" in req:                  # the running preset's model ID (a dense preset's own)
+                    st.model = str(req.pop("model"))
                 st.cfg.update(req)
-                return self._json(200, {**st.cfg, "preset": st.preset})
+                return self._json(200, {**st.cfg, "preset": st.preset, "model": st.model})
             if path == "/_fake/reset":
                 st.records.clear(); st.seen.clear(); st.cancels = 0
                 with st.cond:

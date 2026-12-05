@@ -362,6 +362,21 @@ class SwitchError(RuntimeError):
     pass
 
 
+def tell_gateway(rec: dict | None, phase: str | None = None, call=None) -> None:
+    """Tell the gateway where a switch is (its control socket's /switch), for the status's engine.switch: the switch
+    record's to, from, start, estimate and who, with the phase; rec None: it ended (the switches table has it then).
+    `call`: the gateway's control socket as (method, path, body) (gateway() by default).  Nothing when the gateway does
+    not answer."""
+    call = call or gateway
+    body = {"done": True} if rec is None else {"to": rec.get("to"), "from": rec.get("from"),
+                                               "started_at": rec.get("started_at"), "estimate_s": rec.get("estimate_s"),
+                                               "phase": phase, "by": rec.get("by")}
+    try:
+        call("POST", "/switch", body)
+    except Exception:
+        pass
+
+
 GENERATING = ("chat", "messages", "responses", "ollama-chat", "ollama-generate")
 
 
@@ -422,8 +437,11 @@ def switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source:
                 time.sleep(0.05)
         else:
             raise SwitchError("another preset switch is running; wait for it to finish")
-        return _switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=on, timeout=timeout,
-                       restart=restart, should_cancel=should_cancel)
+        try:
+            return _switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=on, timeout=timeout,
+                           restart=restart, should_cancel=should_cancel)
+        finally:
+            tell_gateway(None)              # however it ended (recorded in the switches table by then)
 
 
 DRAIN_MAX_S = 600          # how long a switch lets running answers finish before it cancels them
@@ -449,6 +467,7 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
             phases[-1]["end"] = now
         phases.append({"key": key, "label": label, "start": now, "end": None, **kw})
         on({"type": "phase", "phase": key, "label": label, "at": now, **kw})
+        tell_gateway(rec, key)
 
     # 1. plan
     phase("plan", "Plan")

@@ -87,6 +87,9 @@ class SwitchRunner:
         try:
             if when == "idle":
                 emit({"type": "waiting", "reason": "waiting until no request is running"})
+                # the status's engine.switch, while it waits (the switch itself tells the rest, LC.tell_gateway)
+                LC_mod().tell_gateway({"to": name, "from": cur["from"], "started_at": cur["started_at"], "by": by},
+                                      "waiting", self.ctx.gateway_sync)
                 while not cur["cancel"].is_set():
                     st = self.ctx.gateway_sync("GET", "/state") or {}
                     busy = [f for f in st.get("inflight") or [] if f.get("kind") in ("chat", "messages", "responses",
@@ -97,6 +100,7 @@ class SwitchRunner:
                     time.sleep(1.0)
                 if cur["cancel"].is_set():
                     cur["status"] = "cancelled"
+                    LC_mod().tell_gateway(None, call=self.ctx.gateway_sync)
                     emit({"type": "done", "ok": False, "error": "cancelled before it started"})
                     return
                 cur["status"] = "running"

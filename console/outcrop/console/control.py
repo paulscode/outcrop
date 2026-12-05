@@ -136,6 +136,8 @@ class FakeController(Controller):
                 rec["phases"][-1]["end"] = now
             rec["phases"].append({"key": key, "label": label, "start": now, "end": None, **kw})
             on({"type": "phase", "phase": key, "label": label, "at": now, **kw})
+            if self.gateway is not None:            # like the real switch: the status's engine.switch
+                LC.tell_gateway(rec, key, self.gateway)
             end = now + dur * speed
             while time.time() < end:
                 on({"type": "tick", "elapsed_s": round(time.time() - t0, 1)})
@@ -146,7 +148,8 @@ class FakeController(Controller):
 
         try:
             warm = self.warm(name)
-            on({"type": "plan", "preset": name, "from": self._current, "warm": warm, "estimate_s": self.estimate(name, warm),
+            rec["estimate_s"] = self.estimate(name, warm)
+            on({"type": "plan", "preset": name, "from": self._current, "warm": warm, "estimate_s": rec["estimate_s"],
                 "ram_need_gib": 57, "ram_avail_gib": 150.0, "low_ram": False})
             hold_id = None
             if self.gateway is not None:            # like the real switch: new requests wait at the gateway
@@ -166,7 +169,8 @@ class FakeController(Controller):
             slots = {"speed": 12301, "balanced": 9736, "quality": 8310}.get(name.replace("-1m", ""), 8000)
             phase("gpu_cache", "GPU expert cache", 1.5, slots=str(slots), vram="15.76")
             phase("final", "Final checks", 1.0)
-            self._fake(loaded=True, preset=name)
+            cfg = SP.load()
+            self._fake(loaded=True, preset=name, model=SP.model_id(cfg, cfg["presets"][name]))
             self._current = name
             phase("ready", "Ready", 0.0)
             rec["phases"][-1]["end"] = time.time()
@@ -181,6 +185,8 @@ class FakeController(Controller):
             rec.pop("hold_id", None)
             rec["ended_at"] = time.time()
             LC._record_switch(rec, source)
+            if self.gateway is not None:
+                LC.tell_gateway(None, call=self.gateway)
             on({"type": "done", "ok": rec["ok"], "error": rec["error"], "total_s": round(rec["ended_at"] - t0, 1)})
 
     def stop(self, by):
