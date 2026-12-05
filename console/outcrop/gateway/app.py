@@ -50,6 +50,13 @@ STATUS_USE_S = 60.0         # asking for the status is noted as a use of the tok
 CA_PATH = "/v1/outcrop/ca.crt"  # the CA that signs the API's HTTPS port, public
 CONSOLE_TLS_S = 30.0        # /health looks again this often whether the console has its certificate (Gateway._console_tls)
 RELEARN_S = 5.0             # a stale running preset is learnt again by the probe at most this often (Gateway._probe)
+# an app asks to switch the model (POST /v1/outcrop/switch, Gateway._switch_ask)
+SWITCH_EVERY_S = 60.0       # one switch a token at most this often (a refusal does not count)
+SWITCH_TRIES_PER_MIN = 10   # asks a minute from one token, refused or not; then 429
+SWITCH_PENDING_S = 30.0     # a request the console has not taken in this long is no longer waited for (the console's
+                            # SwitchRequests gives it up at the same age)
+SWITCH_KEEP_S = 600.0       # a token's last request stays in its status (you.switch_request) this long
+SWITCH_BODY_MAX = 1024      # bytes
 
 
 class ClientGone(Exception):
@@ -189,6 +196,10 @@ class Gateway:
         # table): the status's engine.switch and engine.last_switch
         self.switch: dict | None = None
         self.last_switch: dict | None = None
+        # apps' requests to switch (the switch_requests table, as last read, and as written here): each token's last one
+        # of the last SWITCH_KEEP_S, {id, to, from, at, state, reason}; and each token's asks of the last minute
+        self.switch_asks: dict[str, dict] = {}
+        self._switch_tries: dict[str, list[float]] = {}
         self.counts = {"requests": 0, "denied": 0, "errors": 0}
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(connect=5.0, read=None, write=60.0, pool=10.0),
@@ -281,9 +292,13 @@ class Gateway:
             last = con.execute("SELECT to_preset, ended_at, by, ok FROM switches WHERE ended_at IS NOT NULL "
                                "ORDER BY ended_at DESC LIMIT 1").fetchone()
             last = {"to": last[0], "at": last[1], "by": last[2], "ok": bool(last[3])} if last else None
-            return cache, st, cap, last
+            asks = {r["token_id"]: {"id": r["id"], "to": r["preset"], "from": r["from_preset"], "at": r["at"],
+                                    "state": r["state"], "reason": r["reason"]}
+                    for r in con.execute("SELECT * FROM switch_requests WHERE at > ? ORDER BY id",
+                                         (time.time() - SWITCH_KEEP_S,))}
+            return cache, st, cap, last, asks
         try:
-            cache, st, cap, last = await self.store.call(load)
+            cache, st, cap, last, asks = await self.store.call(load)
         except Exception:
             self.db_ok = False
             log.exception("reading tokens and settings failed; serving from memory")
@@ -292,6 +307,13 @@ class Gateway:
         self.db_ok = True
         was_open = self.settings.open
         self.tokens, self.settings, self.capture_count, self.last_switch = cache, st, cap, last
+        # a request written here after that read (or being written): kept, so a second one cannot pass meanwhile
+        now = time.time()
+        for t_id, a in self.switch_asks.items():
+            if (a["state"] == "waiting" and now - a["at"] < SWITCH_PENDING_S
+                    and (t_id not in asks or (a["id"] is not None and a["id"] > asks[t_id]["id"]))):
+                asks[t_id] = a
+        self.switch_asks = asks
         self.webmcp.configure(st.web_allowed, st.apps_any_link)
         self.names = config.own_host_names(self.net.extra_hosts + st.extra_hosts, lan=self._lan)
         if bool(was_open) != bool(st.open):
@@ -441,7 +463,7 @@ class Gateway:
         unusable = [self._unusable(cand, lk) for cand, _, lk in looks if lk.status != "ok"]
         bad = unusable[0][2] if unusable else ""       # the reason of the first: the request then counts as a bad key's
         bad_key = next((secret for _, secret, lk in looks if lk.status != "ok"), None)
-        if route.cls == SELF and unusable:
+        if route.cls in (SELF, policy.SWITCH) and unusable:
             # asking about itself, or revoking itself, takes only valid keys: beside another key, a guess would say
             # whether it hit (the status names the token it was taken as)
             u = next((u for u in unusable if u[3] is not None), unusable[0])
@@ -470,6 +492,10 @@ class Gateway:
                     return policy.Decision(True, "token", reason="token", token=t, secret=secret)
                 elif not t.allows_scope(route.cls):
                     this = (403, f"token {t.name!r} does not have the {route.cls} scope", "scope", t)
+                elif route.cls == policy.SWITCH:
+                    # asking for a switch counts against a limit of its own (Gateway._switch_ask), not the token's: it
+                    # runs nothing, and the token's one request at a time may be the one it waits to finish
+                    return policy.Decision(True, "token", reason="token", token=t, secret=secret)
                 else:
                     lim = self.limits.check(t, now)         # reserves a concurrency slot: handle() gives it back
                     if lim:
@@ -639,6 +665,11 @@ class Gateway:
             if decision.retry_after:
                 # whole seconds, and never 0: a client told 0 asks again at once, and is refused again
                 extra.append((b"retry-after", str(max(1, math.ceil(decision.retry_after))).encode()))
+            if route.kind == "switch" and decision.status == 403 and decision.reason.startswith("scope"):
+                # a token without the switch scope: the reason as the status's you.may_switch gives it
+                return await self._switch_refuse(send, rid, h, 403, "scope", decision.message + ": the server's "
+                                                 "owner can allow this app to switch the model (Tokens, or pairing "
+                                                 "again with it), or switch it in the Outcrop console")
             return await self._error(send, route.dialect, decision.status, decision.message, rid, h, extra)
         # only a slot decide() took is given back (the status endpoint takes none)
         reserved = decision.token.id if decision.reserved and decision.token is not None else None
@@ -650,6 +681,8 @@ class Gateway:
                 return await self._status(send, rid, h, decision.token, ip, app)
             if route.kind == "revoke":
                 return await self._revoke_self(send, rid, h, decision.token, decision.secret, ip, app)
+            if route.kind == "switch":
+                return await self._switch_ask(receive, send, rid, h, decision.token, ip, app)
             if route.kind == "home":
                 return await self._home(send, h, local_ip, rid)
             if route.kind == "ca":
@@ -881,7 +914,7 @@ class Gateway:
             msg, extra = f"{f.model} is not running on this server", None
         else:
             msg = (f"{f.model} is not running: this server runs {run['name']} ({run['model']}). Switching changes the "
-                   "model for everyone: use the Outcrop console")
+                   "model for everyone: use the Outcrop console, or an app allowed to switch")
             extra = {"running": run["name"], "requested": want["name"]}
         f.outcome, f.status, f.error = "refused", 409, msg[:300]
         body = error_body(f.route.dialect, 409, msg, "model_not_loaded")
@@ -1440,7 +1473,8 @@ class Gateway:
             "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
                        "preset": self.preset, "model": self.presets.server_id(), "running_model": hl.get("model"),
                        "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind,
-                       "switch": self._switch_now(tok.id, now), "last_switch": self._last_switch(tok.id)},
+                       "switch": self._switch_now(tok.id, now) or self._switch_asked(tok.id, now),
+                       "last_switch": self._last_switch(tok.id)},
             "speed": self.speeds.figures(self.preset, now, tok.id),
             "conversations": {"at_once": slots, "kept_ready": status.kept_ready(kind, slots, met, self.parking, now),
                               "cache": status.cache_figures(met, kind, slots, cost),
@@ -1455,8 +1489,10 @@ class Gateway:
             "you": {"token": {"id": tok.id, "name": tok.name, "scopes": sorted(tok.scopes), "expires_at": tok.expires_at,
                               "networks": [str(n) for n in tok.networks], "rpm": tok.rpm, "concurrency": tok.concurrency},
                     "requests": [self._my_request(f, status.where(f, reading, now), now) for f in mine],
-                    # whether this token may switch the server's model: no token may yet (a scope of its own to come)
-                    "may_switch": "scope"},
+                    # whether this token may switch the server's model now (POST /v1/outcrop/switch): true, or why not,
+                    # by the same rules as the switch's refusals; and its last request to, of the last SWITCH_KEEP_S
+                    "may_switch": self._may_switch(tok, now, status.queue(tel, slots)),
+                    "switch_request": self._my_switch_ask(tok.id, now)},
             "web": {"enabled": bool(tok.allows_scope(policy.WEB) and self.settings.web_allowed)},
         }
         await self._plain(send, 200, json_dumps(body), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
@@ -1490,6 +1526,191 @@ class Gateway:
         if ls is None:
             return None
         return {"to": ls["to"], "at": ls["at"], "by": status.switch_by(ls["by"], token_id), "ok": ls["ok"]}
+
+    # --------------------------------------------------------------------------- an app switches the model (A3)
+    # POST /v1/outcrop/switch (docs/CHAT-API.md, "An app switches the model"): a token with the switch scope, while the
+    # setting app_switch allows apps to, asks for another preset.  The polite rule: only while nothing runs and no other
+    # caller has had an answer in the last RECENT_S; a request is refused rather than queued, and never cancels anyone.
+    # The gateway writes it to the switch_requests table; the console takes it within a second (console/schedules.py
+    # SwitchRequests), asks again here whether it may (Control /switch/check), and runs it as any switch, recorded as by
+    # "token:<id>".
+
+    def _switch_pending(self, now: float, ignore: int | None = None) -> dict | None:
+        """An app's request to switch that the console has not taken yet (younger than SWITCH_PENDING_S), with its
+        token's ID; `ignore`: that request's ID (the console checking it is no reason to refuse it)."""
+        for tid, a in self.switch_asks.items():
+            if a["state"] == "waiting" and now - a["at"] < SWITCH_PENDING_S and (ignore is None or a["id"] != ignore):
+                return {**a, "token_id": tid}
+        return None
+
+    def _switch_asked(self, token_id: str, now: float) -> dict | None:
+        """The status's engine.switch while an app's request waits for the console to take it: its phase is waiting."""
+        a = self._switch_pending(now)
+        if a is None:
+            return None
+        return {"to": a["to"], "from": a["from"], "started_at": a["at"], "estimate_s": None, "phase": "waiting",
+                "by": status.switch_by(f"token:{a['token_id']}", token_id)}
+
+    def _my_switch_ask(self, token_id: str, now: float) -> dict | None:
+        """This token's last request to switch, of the last SWITCH_KEEP_S: what became of it."""
+        a = self.switch_asks.get(token_id)
+        if a is None or a["id"] is None or now - a["at"] > SWITCH_KEEP_S:
+            return None
+        state, reason = a["state"], a["reason"]
+        if state == "waiting" and now - a["at"] >= SWITCH_PENDING_S:
+            state, reason = "expired", "console"        # the console did not take it (it is not running)
+        return {"id": a["id"], "to": a["to"], "at": a["at"], "state": state, "reason": reason}
+
+    def _switch_permission(self, tok: tokens.Token) -> tuple[int, str, str] | None:
+        """Whether token `tok` may ever switch: None, or (status, reason, message)."""
+        if not tok.allows_scope(policy.SWITCH):
+            return (403, "scope", f"token {tok.name!r} does not have the switch scope: the server's owner can allow this "
+                    "app to switch the model (Tokens, or pairing again with it), or switch it in the Outcrop console")
+        if self.presets.app_switch() != "idle":
+            return (403, "disabled", "this server does not let apps switch its model: its owner can switch it in the "
+                    "Outcrop console, or allow apps to (Apps may switch the model: StartOS's Configure, the console's "
+                    "Settings, or outcrop setting app_switch idle)")
+        return None
+
+    def _switch_polite(self, token_id: str, now: float, queue: dict | None,
+                       ignore: int | None = None) -> tuple[int, str, str, dict] | None:
+        """The polite rule, now: None, or (status, reason, message, what the app may show beside it)."""
+        if (self._switch_now(token_id, now) is not None or self.hold.active() is not None
+                or self._switch_pending(now, ignore) is not None):
+            return 409, "switching", "the server is switching its model already: ask again once it is done", {}
+        if not (self.hold.strata_up and self.hold.loaded):
+            return (409, "not_ready", "the server's engine is not running now (it is starting, or was stopped): ask "
+                    "again once it answers", {})
+        q = queue or {}
+        if (any(f.route.kind in policy.GENERATING for f in self.inflight.values())
+                or (q.get("running") or 0) > 0 or (q.get("waiting") or 0) > 0):
+            return (409, "busy", "an answer is running on this server, and an app's switch never stops one: ask again "
+                    "once nothing runs", {})
+        last = self.recent.others_last(token_id, now)
+        if last is not None:
+            ago = max(1, round((now - last) / 60))
+            return (409, "others_recent", f"someone else used this server {ago} minute{'s' if ago != 1 else ''} ago: an "
+                    f"app switches the model only when nobody else has used it for {status.RECENT_S // 60} minutes, so "
+                    "it does not change under them (the Outcrop console can switch it if they agree)",
+                    {"others_last_at": round(last, 1), "retry_at": round(last + status.RECENT_S, 1)})
+        return None
+
+    def _may_switch(self, tok: tokens.Token, now: float, queue: dict | None) -> bool | str:
+        """The status's you.may_switch: true, or the reason a switch would be refused now (_switch_ask's own rules)."""
+        no = self._switch_permission(tok) or self._switch_polite(tok.id, now, queue)
+        return True if no is None else no[1]
+
+    async def _switch_refuse(self, send, rid: str, h: dict, status_: int, reason: str, message: str,
+                             extra: dict | None = None, retry_after: float | None = None) -> None:
+        code = {403: "switch_not_allowed", 400: "invalid_request", 408: "invalid_request", 413: "invalid_request",
+                429: "rate_limit_exceeded", 503: "unavailable"}.get(status_, "switch_refused")
+        body = json_dumps({**json.loads(error_body(policy.D_OPENAI, status_, message, code)),
+                           "outcrop": {"reason": reason, **(extra or {})}})
+        headers = [(b"cache-control", b"no-store")]
+        if retry_after:
+            headers.append((b"retry-after", str(max(1, math.ceil(retry_after))).encode()))
+        await self._plain(send, status_, body, rid, headers + self._cors_headers(h))
+
+    async def _switch_ask(self, receive, send, rid: str, h: dict, tok: tokens.Token, ip: str, app: str) -> None:
+        """POST /v1/outcrop/switch {"preset": NAME} (or {"model": ID}): 202 once the request is written for the console,
+        else a refusal with its reason (403 scope or disabled; 400; 409 same, not_downloaded, boot_only, switching,
+        not_ready, busy, others_recent; 429).  Answered here, never held; no Flight, no row in the request log: the
+        accepted ones are in the audit log, and the switch in the switches table."""
+        now = time.time()
+        tries = [t for t in self._switch_tries.get(tok.id, ()) if now - t < 60]
+        if len(tries) >= SWITCH_TRIES_PER_MIN:
+            self._switch_tries[tok.id] = tries
+            return await self._switch_refuse(send, rid, h, 429, "rate", f"at most {SWITCH_TRIES_PER_MIN} switch requests "
+                                             "a minute", retry_after=60 - (now - tries[0]))
+        if len(self._switch_tries) >= 1024:
+            self._switch_tries = {k: v for k, v in self._switch_tries.items() if v and now - v[-1] < 60}
+        self._switch_tries[tok.id] = tries + [now]
+        body = await self._small_body(receive, h, SWITCH_BODY_MAX)
+        if isinstance(body, tuple):
+            return await self._switch_refuse(send, rid, h, body[0], "invalid", body[2])
+        self.recorder.note_use(tok.id, now, ip, app)
+        no = self._switch_permission(tok)
+        if no:
+            return await self._switch_refuse(send, rid, h, *no)
+        presets, default = self.presets.get()
+        running = self.preset if self.hold.strata_up and self.hold.loaded else None
+        target, why = status.switch_target(body, presets, default, running)
+        if target is None:
+            return await self._switch_refuse(send, rid, h, 400, "unknown", why)
+        name = target["name"]
+        if name == running:
+            return await self._switch_refuse(send, rid, h, 409, "same", f"{name} runs already", {"to": name})
+        can = self.presets.can_run(now).get(name, True)
+        if can is not True:
+            reason = "boot_only" if can == "only the boot preset's model is kept" else "not_downloaded"
+            return await self._switch_refuse(send, rid, h, 409, reason, f"{name} cannot run on this server: {can}",
+                                             {"to": name})
+        reading = await self._engine_view()
+        queue = status.queue(reading.tel, status.at_once(reading.met, reading.tel))
+        now = time.time()
+        # from here to the request's place in switch_asks nothing awaits: two asks at once cannot both pass
+        no = self._switch_polite(tok.id, now, queue)
+        if no:
+            return await self._switch_refuse(send, rid, h, *no)
+        mine = self.switch_asks.get(tok.id)
+        if mine and mine["state"] in ("waiting", "started") and now - mine["at"] < SWITCH_EVERY_S:
+            return await self._switch_refuse(send, rid, h, 429, "rate", f"one switch a token every {SWITCH_EVERY_S:.0f} "
+                                             "seconds at most", retry_after=SWITCH_EVERY_S - (now - mine["at"]))
+        ask = {"id": None, "to": name, "from": running, "at": now, "state": "waiting", "reason": None}
+        self.switch_asks[tok.id] = ask
+
+        def write() -> tuple[int, float | None]:
+            con = self.store.open()
+            with db.tx(con):
+                cur = con.execute("INSERT INTO switch_requests(preset, from_preset, token_id, at) VALUES(?,?,?,?)",
+                                  (name, running, tok.id, now))
+                db.add_event(con, "switch.ask", f"an app asked to switch from {running} to {name} (token {tok.id})",
+                             actor=f"token:{tok.id}", source=ip, details={"request": cur.lastrowid, "to": name,
+                                                                          "from": running, "token_id": tok.id})
+            took = sorted(r[0] for r in con.execute(
+                "SELECT ended_at - started_at FROM switches WHERE to_preset=? AND ok=1 AND ended_at IS NOT NULL "
+                "ORDER BY started_at DESC LIMIT 5", (name,)))
+            return int(cur.lastrowid), (round(took[len(took) // 2], 1) if took else None)
+        try:
+            ask["id"], est = await self.store.call(write)
+        except Exception:
+            if self.switch_asks.get(tok.id) is ask:
+                del self.switch_asks[tok.id]
+            log.exception("writing a switch request failed")
+            return await self._switch_refuse(send, rid, h, 503, "unavailable", "the server cannot write its database "
+                                             "right now; try again shortly", retry_after=5)
+        log.info("token %s asks to switch from %s to %s (request %s)", tok.id, running, name, ask["id"])
+        out = {"switch": {"to": name, "from": running, "started_at": now, "estimate_s": est},
+               "request": {"id": ask["id"], "state": "waiting"}}
+        await self._plain(send, 202, json_dumps(out), rid, [(b"cache-control", b"no-store"), *self._cors_headers(h)])
+
+    async def switch_check(self, req: dict) -> dict:
+        """Control /switch/check, the console about to run an app's request: whether its token may switch to that preset
+        now, by the same rules as when it asked ({"ok": true}, or {"ok": false, "reason", "message"})."""
+        now = time.time()
+        t = self.tokens.by_id.get(str(req.get("token_id") or ""))
+        if t is None or t.revoked_at or (t.expires_at is not None and t.expires_at <= now):
+            return {"ok": False, "reason": "scope", "message": "the token that asked is no longer valid"}
+        no = self._switch_permission(t)
+        if no:
+            return {"ok": False, "reason": no[1], "message": no[2]}
+        name = str(req.get("preset") or "")
+        presets, _ = self.presets.get()
+        if not any(p["name"] == name for p in presets):
+            return {"ok": False, "reason": "unknown", "message": f"there is no preset {name[:60]!r} on this server"}
+        if self.hold.strata_up and self.hold.loaded and self.preset == name:
+            return {"ok": False, "reason": "same", "message": f"{name} runs already"}
+        can = self.presets.can_run(now).get(name, True)
+        if can is not True:
+            return {"ok": False, "reason": "boot_only" if can == "only the boot preset's model is kept"
+                    else "not_downloaded", "message": f"{name} cannot run on this server: {can}"}
+        reading = await self._engine_view()
+        queue = status.queue(reading.tel, status.at_once(reading.met, reading.tel))
+        ignore = req.get("request_id") if isinstance(req.get("request_id"), int) else None
+        no = self._switch_polite(t.id, time.time(), queue, ignore)
+        if no:
+            return {"ok": False, "reason": no[1], "message": no[2]}
+        return {"ok": True}
 
     @staticmethod
     def _my_request(f: Flight, w: dict, now: float) -> dict:
@@ -1688,11 +1909,15 @@ class Gateway:
 
     async def _pair_body(self, receive, h: dict) -> dict | tuple[int, str, str]:
         """The request's JSON object, 1 KiB at most, or (status, code, message)."""
+        return await self._small_body(receive, h, pairing.BODY_MAX)
+
+    async def _small_body(self, receive, h: dict, limit: int) -> dict | tuple[int, str, str]:
+        """A small request's JSON object, `limit` bytes at most, or (status, code, message)."""
         cl = h.get("content-length")
         if cl is not None:
             try:
-                if int(cl) > pairing.BODY_MAX:
-                    return 413, "body_too_large", f"the body is over {pairing.BODY_MAX} bytes"
+                if int(cl) > limit:
+                    return 413, "body_too_large", f"the body is over {limit} bytes"
             except ValueError:
                 return 400, "invalid_request", "invalid Content-Length"
         data = b""
@@ -1705,8 +1930,8 @@ class Gateway:
             if m["type"] == "http.disconnect":
                 raise ClientGone()
             data += m.get("body", b"")
-            if len(data) > pairing.BODY_MAX:
-                return 413, "body_too_large", f"the body is over {pairing.BODY_MAX} bytes"
+            if len(data) > limit:
+                return 413, "body_too_large", f"the body is over {limit} bytes"
             if not m.get("more_body"):
                 break
         try:
@@ -2072,6 +2297,8 @@ class Control:
         if method == "POST" and path == "/switch":
             gw.note_switch(req)
             return await self._json(send, 200, {"ok": True})
+        if method == "POST" and path == "/switch/check":
+            return await self._json(send, 200, await gw.switch_check(req))
         if method == "POST" and path == "/release":
             hid = req.get("hold_id")
             if not isinstance(hid, (str, type(None))):

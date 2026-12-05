@@ -16,6 +16,9 @@ PUBLIC, INFERENCE, TELEMETRY, ADMIN, WEB = "public", "inference", "telemetry", "
 SELF = "self"
 # pairing a computer (gateway/pairing.py): no token, answered only while a pairing window is open, never from a browser
 PAIR = "pair"
+# an app asks to switch the server's model (POST /v1/outcrop/switch, gateway/app.py Gateway._switch_ask): a token with the
+# switch scope (or admin), on the API port only; answered by the gateway, never held
+SWITCH = "switch"
 OPENAI, OLLAMA = "openai", "ollama"
 
 # dialects, for the error format
@@ -51,6 +54,7 @@ _OPENAI_EXACT: dict[str, list[tuple[frozenset, Route]]] = {
     "/v1/outcrop/pair": [(_POST, R(PAIR, D_OPENAI, T_LOCAL, "pair-ask"))],     # a computer asks to pair (gateway/pairing.py)
     "/v1/outcrop/pair/collect": [(_POST, R(PAIR, D_OPENAI, T_LOCAL, "pair-collect"))],
     "/v1/outcrop/ca.crt": [(_GET, R(PUBLIC, D_OPENAI, T_LOCAL, "ca"))],       # the CA that signs the API's HTTPS port
+    "/v1/outcrop/switch": [(_POST, R(SWITCH, D_OPENAI, T_LOCAL, "switch"))],   # an app asks to switch the model
     "/v1/chat/completions": [(_POST, R(INFERENCE, D_OPENAI, T_STRATA, "chat", True))],
     "/v1/messages": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "messages", True))],
     "/v1/messages/count_tokens": [(_POST, R(INFERENCE, D_ANTHROPIC, T_STRATA, "count", True))],

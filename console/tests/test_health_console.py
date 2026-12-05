@@ -49,7 +49,7 @@ def test_standalone_on_the_name_the_client_used(stack, tmp_path, monkeypatch):
     tls_dir(tmp_path, monkeypatch)
     h = health(stack.url, "localhost").json()
     assert h["console"] == "https://localhost/"
-    assert h["features"] == ["status", "self-revoke", "pairing", "ca"]   # the key's presence is the signal
+    assert h["features"] == ["status", "self-revoke", "pairing", "ca", "switch"]   # the key's presence is the signal
     assert "startos" not in h                       # not on StartOS
     # the port is the console's own, never the one in Host
     assert health(stack.url, "localhost:8080").json()["console"] == "https://localhost/"

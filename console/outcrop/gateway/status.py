@@ -24,9 +24,10 @@ import profiles as PF  # noqa: E402
 import strata_presets as SP  # noqa: E402
 
 # what this server has for apps, in /health and in the status, so a client can tell without trying: GET
-# /v1/outcrop/status and DELETE /v1/outcrop/token (a token revokes itself: gateway/app.py Gateway._revoke_self).  /health's
-# console and startos are not features: their presence in an answer is the signal
-FEATURES = ("status", "self-revoke", "pairing", "ca")
+# /v1/outcrop/status and DELETE /v1/outcrop/token (a token revokes itself: gateway/app.py Gateway._revoke_self), and POST
+# /v1/outcrop/switch (an app switches the model, when its token and the setting allow: the status's you.may_switch says
+# whether).  /health's console and startos are not features: their presence in an answer is the signal
+FEATURES = ("status", "self-revoke", "pairing", "ca", "switch")
 RECENT_S = 300                  # conversations.recent: the last five minutes
 # kept_ready: from this much RAM (hardware.ram_total) the engine keeps its parked conversations.  The measured 32 GB server
 # reports about 31 GiB and keeps none; a "48 GB" one reports a little under 48 GiB, so the line is drawn at 40
@@ -149,6 +150,14 @@ class Recent:
         yours = len(self.by.get(token_id, ()))
         return {"yours": yours, "others": len(self.seen) - yours, "window_s": RECENT_S}
 
+    def others_last(self, token_id: str, now: float) -> float | None:
+        """When another caller than this token last had an answer started, within RECENT_S; None when none did."""
+        self._trim(now)
+        for (who, _), at in reversed(self.seen.items()):
+            if who != token_id:
+                return at
+        return None
+
 
 class Presets:
     """The server's presets as the console lists them: presets.json with the settings applied (lib/strata_presets.py
@@ -185,6 +194,11 @@ class Presets:
     def server_id(self) -> str:
         """The server's own model ID (server.model_id): a request for it gets whatever runs."""
         return self._file()["server_id"]
+
+    def app_switch(self) -> str:
+        """The setting app_switch (lib/strata_presets.py SETTINGS): "idle" when apps with the switch scope may switch
+        the model, "no" when only the console does (also when presets.json cannot be read)."""
+        return SP.settings(self._file()["cfg"])["app_switch"]
 
     def can_run(self, now: float) -> dict:
         """{preset: True, or why it cannot run now}: its pack is not downloaded, or (Models to keep: the boot preset's
@@ -304,6 +318,29 @@ def find_model(requested: str | None, presets: list[dict], running: str | None, 
     if run is None or want is None or want["model"] == run["model"]:
         return None
     return want
+
+
+def switch_target(body: dict, presets: list[dict], default: str | None, running: str | None) -> tuple[dict | None, str]:
+    """The preset an app asks to switch to (POST /v1/outcrop/switch): {"preset": name}, or {"model": a model's ID or a
+    preset's alias}, a model's ID meaning its boot preset when that runs the model, else its first preset (the server's
+    own ID is Flash-Next's).  (the preset, "") or (None, why not, for the app)."""
+    name, model = body.get("preset"), body.get("model")
+    if (name is None) == (model is None) or not isinstance(name or model, str):
+        return None, 'send {"preset": NAME} (or {"model": ID}): the preset to switch to'
+    if name is not None:
+        p = next((p for p in presets if p["name"] == name), None)
+        return (p, "") if p else (None, f"there is no preset {name[:60]!r} on this server: "
+                                  + ", ".join(p["name"] for p in presets))
+    want = _norm(model)
+    p = next((p for p in presets if want in {_norm(n) for n in p["names"][1:]}), None)     # a preset's alias
+    if p is None:
+        of = [p for p in presets if _norm(p["model"]) == want]
+        run = next((p for p in presets if p["name"] == running), None)
+        if of and run is not None and run["model"] == of[0]["model"]:
+            return run, ""                          # the model runs already, as whichever of its presets
+        p = next((p for p in of if p["name"] == default), of[0] if of else None)
+    return (p, "") if p else (None, f"{model[:60]!r} is not one of this server's models: "
+                              + ", ".join(dict.fromkeys(p["model"] for p in presets)))
 
 
 def switch_by(by, token_id: str) -> str:
