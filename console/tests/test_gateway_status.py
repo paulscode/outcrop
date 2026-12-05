@@ -1294,10 +1294,13 @@ def test_pairing_stays_cheap_with_many_requests():
             # five thousand passed on within a quarter of a second, each window over all of them: counting who could be
             # each of the engine's requests took 0.46 s a reading going through every window's, and
             # takes two bisects a window now (0.01 s)
+            # (the readings are made before the clock starts, and the bound leaves room for a slow shared CI runner while
+            # still refusing the old way)
             many = [fl(str(i), fwd=10.0 + gap / 10 * i) for i in range(5000)]
+            telemetry = tel(*(er(10.001 + gap / 10 * i) for i in range(5000)), sampled=10_000.0)
             t0 = time.monotonic()
-            assert status.pairs(many, tel(*(er(10.001 + gap / 10 * i) for i in range(5000)), sampled=10_000.0)) == {}
-            assert time.monotonic() - t0 < 0.1
+            assert status.pairs(many, telemetry) == {}
+            assert time.monotonic() - t0 < 0.25
         reading = status.Reading(None, tel(*reqs, sampled=10_000.0), flights)
         t0 = time.monotonic()
         for f in flights:                                    # one token with all of them in flight
