@@ -162,3 +162,13 @@ export const unanswered = (): Result => ({
   result: 'starting',
   message: i18n('This check has not finished after one minute'),
 })
+
+// An interface's port for each name it is published under, for docker/prepare.sh:
+// "name=port,name=port" (a missing port is 443; of two entries for a name, the
+// last). IPv6 addresses have colons, never = or a comma.
+export const portsByName = (
+  info: readonly { hostname: string; port?: number | null }[],
+): string =>
+  [...new Map(info.map((h) => [h.hostname, h.port ?? 443])).entries()]
+    .map(([h, p]) => `${h}=${p}`)
+    .join(',')

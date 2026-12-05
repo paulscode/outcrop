@@ -1,7 +1,7 @@
 import { followHardware } from './hardware'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
-import { bounded, mounts, unanswered } from './utils'
+import { bounded, mounts, portsByName, unanswered } from './utils'
 
 const H = '/opt/outcrop/docker/health.py'
 
@@ -19,6 +19,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
         .map((h) => h.hostname) ?? [],
     ),
   ]
+  // the console's HTTPS port for every name its interface is published under (as for the API's HTTPS below), so
+  // /health can tell an app where the console is on the name it asked under: "name=port,name=port"
+  const consolePorts = portsByName(
+    iface?.addressInfo.nonLocal
+      .format('hostname-info')
+      .filter((h) => h.ssl && !h.public) ?? [],
+  )
 
   // HTTPS for apps: the port StartOS assigned to the API's HTTPS interface (it can change; main runs again when it
   // does), and StartOS's root CA, which signs what apps see there.  The gateway serves that root at
@@ -36,11 +43,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const httpsPort = tlsPick ? String(tlsPick.port ?? 443) : ''
   // every name the HTTPS interface is published under, with its port (they can differ): a paired computer is given the
   // port for the name it paired under.  "name=port,name=port"; IPv6 addresses have colons, never = or a comma
-  const httpsPorts = [
-    ...new Map(tlsInfo.map((h) => [h.hostname, h.port ?? 443])).entries(),
-  ]
-    .map(([h, p]) => `${h}=${p}`)
-    .join(',')
+  const httpsPorts = portsByName(tlsInfo)
   const rootCa = await sdk.getRootCa(effects).catch(() => '')
 
   const sub = sdk.SubContainer.of(
@@ -81,6 +84,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           OUTCROP_HOSTS: hosts.join(','),
           OUTCROP_HTTPS_PORT: httpsPort,
           OUTCROP_HTTPS_PORTS: httpsPorts,
+          OUTCROP_CONSOLE_PORTS: consolePorts,
           OUTCROP_ROOT_CA: rootCa,
         },
       },
