@@ -68,7 +68,8 @@ def test_the_answer_has_every_field(stack):
     assert set(st) == FIELDS
     assert st["server"] == {"version": config.VERSION, "features": ["status", "self-revoke", "pairing", "ca"]}
     e = st["engine"]
-    assert set(e) == {"state", "reason", "since", "preset", "model", "context", "images", "kind", "switch", "last_switch"}
+    assert set(e) == {"state", "reason", "since", "preset", "model", "running_model", "context", "images", "kind",
+                      "switch", "last_switch"}
     assert e["switch"] is None and e["last_switch"] is None
     assert (e["state"], e["reason"], e["preset"], e["context"], e["images"], e["kind"]) == ("ready", "", "quality", 262144,
                                                                                             True, "strata")
@@ -85,7 +86,7 @@ def test_the_answer_has_every_field(stack):
     assert [p["name"] for p in st["presets"]] == ["speed", "balanced", "quality", "speed-1m", "balanced-1m", "quality-1m"]
     q = st["presets"][2]
     assert q.pop("summary").startswith("IQ3_S pack")
-    assert q == {"name": "quality", "model": "qwen3.8-flash-next", "alias": "qwen3.8-flash-next:quality",
+    assert q == {"name": "quality", "model": "qwen3.8-flash-next:quality", "model_id": "qwen3.8-flash-next",
                  "label": "Flash-Next", "context": 262144, "running": True, "default": False, "at_once": 1,
                  "can_run": True, "kept_ready": 17 if status.machine_ram() >= status.BIG_RAM else 1,
                  "speed": {"reads_tok_s": None, "writes_tok_s": None}}
@@ -113,7 +114,7 @@ def test_health_says_the_endpoint_exists_and_agrees_on_the_state(stack):
     for url in (stack.url, stack.ollama_url):
         h = httpx.get(url + "/health").json()
         assert h["features"] == ["status", "self-revoke", "pairing", "ca"] and h["status"] == "ok" and h["loaded"] is True
-        assert set(h) == {"status", "service", "model", "max_context", "images", "image_generation", "loaded", "api_key",
+        assert set(h) == {"status", "service", "model", "running_model", "max_context", "images", "image_generation", "loaded", "api_key",
                           "auth", "open_until", "gateway", "features", "pairing", "https"}
         assert ask(stack, t, url)["engine"]["state"] == "ready"
 
@@ -1043,8 +1044,8 @@ def test_presets_as_the_console_lists_them(stack, tmp_path):
     ps = {p["name"]: p for p in ask(stack, t)["presets"]}
     assert list(ps) == list(cfg["presets"])
     assert [n for n, p in ps.items() if p["running"]] == ["quality"] and [n for n, p in ps.items() if p["default"]] == ["speed"]
-    assert ps["quality-1m"]["context"] == 1048576 and ps["speed"]["model"] == "qwen3.8-flash-next"
-    assert ps["speed"]["alias"] == "qwen3.8-flash-next:speed"
+    assert ps["quality-1m"]["context"] == 1048576 and ps["speed"]["model"] == "qwen3.8-flash-next:speed"
+    assert ps["speed"]["model_id"] == "qwen3.8-flash-next"
     # read again when the file changes, with the settings applied as the console shows them
     cfg["settings"] = {"context": "131072"}
     cfg["presets"]["balanced"]["parallel"] = 2

@@ -33,6 +33,7 @@ ap.add_argument("--listen", default="0.0.0.0")
 ap.add_argument("--port", type=int, default=11434)
 ap.add_argument("--upstream", default="http://127.0.0.1:8080")
 ap.add_argument("--api-key", default="", help="sent to the upstream server, if it requires one")
+ap.add_argument("--model-id", default="qwen3.8-flash-next", help="the server's own model ID (presets.json server.model_id)")
 A = ap.parse_args()
 if A.auto:
     sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent / "lib"))
@@ -41,6 +42,7 @@ if A.auto:
     _host, _port = SP.bind(_cfg)
     _g = _cfg.get("gateway", {})
     A.upstream = f"http://127.0.0.1:{_port}"
+    A.model_id = SP.server_model_id(_cfg)
     if SP.gateway_mode(_cfg):
         A.listen, A.port = "127.0.0.1", int(_g.get("bridge_port", 11435))
     else:
@@ -75,11 +77,15 @@ def get_json(path, auth=None):
 
 
 def model_list(auth=None):
-    """(name, details) for each id the server lists: the stable id and the running preset's alias."""
+    """(name, details) for each id the server lists: the server's own id first, whatever runs (a name apps keep:
+    the engine of a dense preset lists its model's own id instead), then the running model's id and its aliases."""
     m = get_json("/v1/models", auth) or {}
     h = get_json("/health", auth) or {}
     rows = []
-    for d in m.get("data", []):
+    data = [d for d in m.get("data", []) if isinstance(d, dict) and isinstance(d.get("id"), str)]
+    if data and not any(d["id"] == A.model_id for d in data):
+        data.insert(0, {**{k: v for k, v in data[0].items() if k != "alias_of"}, "id": A.model_id})
+    for d in data:
         if "text" not in (d.get("architecture", {}).get("input_modalities") or ["text"]):
             continue
         mid = d["id"]

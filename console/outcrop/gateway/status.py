@@ -64,8 +64,8 @@ class Speeds:
     them (the API open, the token-less option) could otherwise stand in for one.  Its own requests never
     take part in the others' median: with four of its own, two slow and two fast, the median of five was another
     token's request.  Each token keeps its own last PER_TOKEN samples of each preset, so a busy one cannot push the
-    others' out, nor one preset's requests another's; MAX_TOKENS such lists at most, the one heard from longest ago
-    going first.  Each figure is rounded to two significant figures.
+    others' out, nor one preset's requests another's; MAX_TOKENS such lists a preset at most, the one heard from
+    longest ago going first.  Each figure is rounded to two significant figures.
 
     What that leaves: when a single request is the one that changes a median, the change says roughly how fast that
     request was (to two figures), and a caller with several tokens can steer which request that is; it never says whose
@@ -91,8 +91,10 @@ class Speeds:
     def _keep(self, by: dict, key: tuple, sample: tuple) -> None:
         q = by.get(key)
         if q is None:
-            if len(by) >= self.MAX_TOKENS:
-                del by[min(by, key=lambda k: by[k][-1][0])]          # the one heard from longest ago
+            # MAX_TOKENS lists for each preset: the busy preset that runs never pushes out another's last figures
+            mine = [k for k in by if k[1] == key[1]]
+            if len(mine) >= self.MAX_TOKENS:
+                del by[min(mine, key=lambda k: by[k][-1][0])]       # the one heard from longest ago
             q = by[key] = collections.deque(maxlen=self.PER_TOKEN)
         q.append(sample)
 
@@ -279,19 +281,26 @@ def preset_kept_ready(p: dict, ram: float | None) -> int | None:
                                                "hardware": {"ram_total": ram}})
 
 
+def _norm(name: str) -> str:
+    """A model name as the checks compare it: without spaces around it, in lower case (Ollama's names are not case
+    sensitive), and an Ollama name's ":latest" left off."""
+    n = name.strip().lower()
+    return n[:-len(":latest")] if n.endswith(":latest") else n
+
+
 def find_model(requested: str | None, presets: list[dict], running: str | None, server_id: str) -> dict | None:
     """The preset whose model a request names, when that is another model of this server than the one that runs (the
     request is then refused: docs/CHAT-API.md, "Which model answers"); None when the request gets whatever runs: it
     names the server's own ID, a name the server does not know, none, or the model that runs (any of its presets'
-    names: within one model the preset is not checked), or what runs is not known.  An Ollama name's ":latest" is the
-    name without it."""
+    names: within one model the preset is not checked), or what runs is not known.  Names are compared as _norm gives
+    them; anything else not recognised goes on."""
     if not requested or running is None:
         return None
-    name = requested[:-len(":latest")] if requested.endswith(":latest") else requested
-    if name == server_id:
+    name = _norm(requested)
+    if name == _norm(server_id):
         return None
     run = next((p for p in presets if p["name"] == running), None)
-    want = next((p for p in presets if name in p["names"]), None)
+    want = next((p for p in presets if name in {_norm(n) for n in p["names"]}), None)
     if run is None or want is None or want["model"] == run["model"]:
         return None
     return want

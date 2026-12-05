@@ -49,6 +49,7 @@ STATUS_WAIT_S = STATUS_FETCH_S + 0.5    # its callers wait for it this long at m
 STATUS_USE_S = 60.0         # asking for the status is noted as a use of the token at most this often
 CA_PATH = "/v1/outcrop/ca.crt"  # the CA that signs the API's HTTPS port, public
 CONSOLE_TLS_S = 30.0        # /health looks again this often whether the console has its certificate (Gateway._console_tls)
+RELEARN_S = 5.0             # a stale running preset is learnt again by the probe at most this often (Gateway._probe)
 
 
 class ClientGone(Exception):
@@ -182,6 +183,7 @@ class Gateway:
         # the running preset may have changed since it was learnt (the engine stopped, or a hold was released): learnt
         # again before a request's model is checked against it (_wrong_model)
         self._preset_stale = True
+        self._relearn_at = float("-inf")           # when the probe last tried to learn a stale preset (monotonic)
         self._engine_models: list[dict] = []        # the engine's own /v1/models entries, as last learnt
         # the switch in progress as the console tells it (Control /switch), and the last one that ended (the switches
         # table): the status's engine.switch and engine.last_switch
@@ -381,10 +383,11 @@ class Gateway:
             if loaded:
                 await self._learn_preset()
             self.hub.publish("strata", up=up, loaded=loaded, preset=self.preset, images=(self.health or {}).get("images"))
-        elif loaded and self._preset_stale:
-            # a hold was let go with the engine up all along (a switch quicker than the probe): learnt again once
+        elif loaded and self._preset_stale and time.monotonic() - self._relearn_at >= RELEARN_S:
+            # a hold was let go with the engine up all along (a switch quicker than the probe): learnt again, every
+            # RELEARN_S at most until the engine's model list says it
+            self._relearn_at = time.monotonic()
             await self._learn_preset()
-            self._preset_stale = False
         if self.hold.update():
             self._publish_hold()
         self._engine_state()                    # notes when the state changed, for the status endpoint's `since`
@@ -863,19 +866,27 @@ class Gateway:
         sid = self.presets.server_id()
         # the engine is asked again only for a request that names one of the server's models (most name the server's
         # own, or anything), and only when the running preset may have changed since it was learnt
-        if (self._preset_stale and self.hold.ready.is_set() and f.model != sid
+        if (self._preset_stale and self.hold.ready.is_set()
                 and any(status.find_model(f.model, presets, p["name"], sid) for p in presets)):
             await self._learn_preset()
-        want = status.find_model(f.model, presets, self.preset, sid)
+        # what runs, only while it is known: the engine loaded and its preset learnt since it last changed.  Otherwise
+        # the request goes on, as before there were checks (never refused on a guess)
+        known = self.hold.strata_up and self.hold.loaded and not self._preset_stale
+        want = status.find_model(f.model, presets, self.preset if known else None, sid)
         if want is None:
             return False
         run = next(p for p in presets if p["name"] == self.preset)
-        msg = (f"{f.model} is not running: this server runs {run['name']} ({run['model']}). Switching changes the model "
-               "for everyone: use the Outcrop console")
+        if f.decision.token is None:
+            # a request without a token (the API open, the token-less Ollama option): told nothing of the presets
+            msg, extra = f"{f.model} is not running on this server", None
+        else:
+            msg = (f"{f.model} is not running: this server runs {run['name']} ({run['model']}). Switching changes the "
+                   "model for everyone: use the Outcrop console")
+            extra = {"running": run["name"], "requested": want["name"]}
         f.outcome, f.status, f.error = "refused", 409, msg[:300]
         body = error_body(f.route.dialect, 409, msg, "model_not_loaded")
-        if f.route.dialect in (policy.D_OPENAI, policy.D_RESPONSES):
-            body = json_dumps({**json.loads(body), "outcrop": {"running": run["name"], "requested": want["name"]}})
+        if extra and f.route.dialect in (policy.D_OPENAI, policy.D_RESPONSES):
+            body = json_dumps({**json.loads(body), "outcrop": extra})
         f.bytes_out = len(body)
         await self._plain(send, 409, body, f.rid, self._cors_headers(h))
         return True
@@ -901,11 +912,18 @@ class Gateway:
                 e = {"id": i, "object": "model", "created": int(self.started_at), "owned_by": "outcrop", **e}
                 if main is not None and i == sid:
                     e["alias_of"] = main["id"]                  # the server's own ID: the model that runs now
-            data.append({**e, "outcrop": {"running": running is not None, "preset": running}})
-        can = self.presets.can_run(time.time())
-        avail = [{"id": p["model"], "alias": p["alias"], "preset": p["name"], "running": False, "context": p["context"],
-                  "at_once": p["at_once"], "can_run": can.get(p["name"], True)} for p in presets if p["name"] != running]
-        body = json_dumps({"object": "list", "data": data, "outcrop": {"available": avail}})
+            data.append(e)
+        if f.decision.token is None:
+            # a request without a token (the API open, the token-less Ollama option): the list as the engine's was,
+            # nothing of the presets
+            body = json_dumps({"object": "list", "data": data})
+        else:
+            data = [{**e, "outcrop": {"running": running is not None, "preset": running}} for e in data]
+            can = self.presets.can_run(time.time())
+            avail = [{"id": p["model"], "alias": p["alias"], "preset": p["name"], "running": False,
+                      "context": p["context"], "at_once": p["at_once"], "can_run": can.get(p["name"], True)}
+                     for p in presets if p["name"] != running]
+            body = json_dumps({"object": "list", "data": data, "outcrop": {"available": avail}})
         f.status, f.bytes_out = 200, len(body)
         await self._plain(send, 200, body, f.rid, self._cors_headers(h))
 
@@ -1267,8 +1285,10 @@ class Gateway:
         hl = self.health or {}
         w = self.settings.open
         is_open = self.open_for(listener, ip)
+        # model: the server's own ID, whatever runs (apps pin it, and a request for it is answered by whatever runs);
+        # running_model: the ID of the model that runs (qwen3.8-27b for the dense preset), as last known
         body = {"status": self._engine_status(), "service": "strata",
-                "model": hl.get("model", self.net.model_id), "max_context": hl.get("max_context"),
+                "model": self.presets.server_id(), "running_model": hl.get("model"), "max_context": hl.get("max_context"),
                 "images": hl.get("images", False), "image_generation": hl.get("image_generation", False),
                 "loaded": bool(self.hold.loaded and self.hold.ready.is_set()), "api_key": not is_open,
                 "auth": "open" if w is not None and time.time() < w.until else "enforced",
@@ -1418,7 +1438,7 @@ class Gateway:
         body = {
             "server": {"version": config.VERSION, "features": list(status.FEATURES)},
             "engine": {"state": "ready" if state == "ok" else state, "reason": self.hold.reason(), "since": since,
-                       "preset": self.preset, "model": hl.get("model", self.net.model_id),
+                       "preset": self.preset, "model": self.presets.server_id(), "running_model": hl.get("model"),
                        "context": hl.get("max_context"), "images": hl.get("images"), "kind": kind,
                        "switch": self._switch_now(tok.id, now), "last_switch": self._last_switch(tok.id)},
             "speed": self.speeds.figures(self.preset, now, tok.id),
@@ -1426,7 +1446,7 @@ class Gateway:
                               "cache": status.cache_figures(met, kind, slots, cost),
                               "recent": self.recent.counts(tok.id, now)},
             "queue": status.queue(tel, slots),
-            "presets": [{"name": p["name"], "model": p["model"], "alias": p["alias"], "label": p["label"],
+            "presets": [{"name": p["name"], "model": p["alias"], "model_id": p["model"], "label": p["label"],
                          "summary": p["summary"], "context": p["context"], "running": p["name"] == running,
                          "default": p["name"] == default, "at_once": p["at_once"], "can_run": can.get(p["name"], True),
                          "kept_ready": status.preset_kept_ready(p, ram),

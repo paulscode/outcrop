@@ -235,9 +235,10 @@ interface Status {
     reason: string // why it is not ready, in words; '' when it is
     since: number // unix seconds: when this state began (to within a second), or when the gateway started, if later
     preset: string | null // the preset that runs (that ran last, while it is not ready)
-    // model, context and images: the engine's own, as last known while it is not ready.  model: the running model's
-    // ID (qwen3.8-flash-next for the Flash-Next presets, qwen3.8-27b for the dense one)
-    model: string
+    model: string // the server's own model ID (qwen3.8-flash-next), whatever runs: the name to send
+    // running_model, context and images: the engine's own, as last known while it is not ready.  running_model: the ID
+    // of the model that runs (qwen3.8-flash-next for the Flash-Next presets, qwen3.8-27b for the dense one)
+    running_model: string | null
     context: number | null // the tokens one conversation can hold
     images: boolean | null // it reads pictures
     kind: 'strata' | 'llama.cpp' // llama.cpp for a dense preset
@@ -287,8 +288,8 @@ interface Status {
 
 interface Preset {
   name: string
-  model: string // the ID of the model it runs: qwen3.8-flash-next, or qwen3.8-27b for the dense preset
-  alias: string // model:name, the alias it answers to while it runs (as /v1/models lists it)
+  model: string // model_id:name, the alias it answers to while it runs (as /v1/models lists it)
+  model_id: string // the ID of the model it runs: qwen3.8-flash-next, or qwen3.8-27b for the dense preset
   label: string // the model's short name: 'Flash-Next' or 'Dense'
   summary: string | null // the preset's description: what it trades, in one sentence
   context: number | null // the tokens one conversation can hold
@@ -404,7 +405,8 @@ interface Request {
 {
   "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
-              "model": "qwen3.8-flash-next", "context": 262144, "images": true, "kind": "strata", "switch": null,
+              "model": "qwen3.8-flash-next", "running_model": "qwen3.8-flash-next", "context": 262144, "images": true,
+              "kind": "strata", "switch": null,
               "last_switch": {"to": "speed", "at": 1794018960.4, "by": "the server", "ok": true}},
   "speed":   {"reads_tok_s": 200.0, "writes_tok_s": 44.0},
   "conversations": {"at_once": 1, "kept_ready": 3,
@@ -412,11 +414,11 @@ interface Request {
                               "per_conversation": {"base_mib": 450, "kib_per_token": 20}, "outside_budget": 1},
                     "recent": {"yours": 1, "others": 0, "window_s": 300}},
   "queue":   {"running": 1, "waiting": 0},
-  "presets": [{"name": "speed", "model": "qwen3.8-flash-next", "alias": "qwen3.8-flash-next:speed", "label": "Flash-Next",
+  "presets": [{"name": "speed", "model": "qwen3.8-flash-next:speed", "model_id": "qwen3.8-flash-next", "label": "Flash-Next",
                "summary": "Q2_0 pack, 2.4 bits/weight: the fastest; task average 89.1 against the original's 93.1",
                "context": 262144, "running": true, "default": true, "at_once": 1, "can_run": true, "kept_ready": 3,
                "speed": {"reads_tok_s": 200.0, "writes_tok_s": 44.0}},
-              {"name": "dense", "model": "qwen3.8-27b", "alias": "qwen3.8-27b:dense", "label": "Dense",
+              {"name": "dense", "model": "qwen3.8-27b:dense", "model_id": "qwen3.8-27b", "label": "Dense",
                "summary": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: …", "context": 262144,
                "running": false, "default": false, "at_once": 1, "can_run": true, "kept_ready": 3,
                "speed": {"reads_tok_s": 110.0, "writes_tok_s": 27.0}}],
@@ -454,10 +456,26 @@ What a request's `model` means (chat, messages and count_tokens, Responses, Olla
 | The model that runs, or any alias of a preset of it (`qwen3.8-flash-next:balanced` while `speed` runs) | whatever runs: within one model the preset is not checked |
 | Another model of this server (`qwen3.8-27b` while a Flash-Next preset runs; `qwen3.8-flash-next:speed` while the dense one runs) | **409**, never a switch (below) |
 
-An Ollama name's `:latest` counts as the name without it. `qwen3.8-flash-next` is both the server's name and
-Flash-Next's ID: an app that wants Flash-Next and nothing else names one of its aliases.
+Names are compared without spaces around them and whatever their case (Ollama's are not case sensitive), and an
+Ollama name's `:latest` counts as the name without it; anything else the server does not recognise gets whatever runs.
+The checks hold only while the server knows what runs: while the engine starts or has just switched, a request goes
+on as before. `qwen3.8-flash-next` is both the server's name and Flash-Next's ID: an app that wants Flash-Next and
+nothing else names one of its aliases. `/health`'s `model` and the status's `engine.model` are always the server's own
+name; the running model's ID is beside them, as `running_model`.
 
-**The 409** is in the route's own format, and says what runs. A switch changes the model for everyone, so a request never
+**What is refused now that was answered before** (servers with the dense preset only; a server with one model refuses
+nothing):
+
+| While | Refused names |
+| --- | --- |
+| A Flash-Next preset runs | `qwen3.8-27b`, `qwen3.8-27b:dense`, `qwen3.8-flash-next:dense` (with `:latest` or not) |
+| The dense preset runs | every Flash-Next alias: `qwen3.8-flash-next:speed`, `…:balanced`, `…:quality`, `…:speed-1m` … |
+
+So an app that saved `qwen3.8-27b` (or a Flash-Next alias) from the model list while the other model ran gets a 409
+after a switch: give it `qwen3.8-flash-next`, which is never refused.
+
+**The 409** is in the route's own format, and says what runs (to a request without a token, while the API is open or
+with the token-less Ollama option, only that the model is not running, without `outcrop`). A switch changes the model for everyone, so a request never
 starts one; the console does (the Presets page, `outcrop switch`). A request that waits during a switch is checked when
 it is let go, against the model that runs then.
 
@@ -473,7 +491,8 @@ routes `{"error": …}`; only the OpenAI-style routes carry `outcrop`.
 **`GET /v1/models`** (and `/models`, also on the Ollama port) is answered by the gateway itself, never held during a
 switch. `data` lists what answers now: the server's own name (with `alias_of`: the model that runs), the running model's
 ID and its preset's aliases, each with `outcrop: {running, preset}`; while no engine runs, only the server's name.
-Beside it, `outcrop.available` lists the server's other presets: apps that list `data` (Open WebUI, LibreChat,
+Beside it, `outcrop.available` lists the server's other presets (a request without a token gets `data` alone, without
+`outcrop`): apps that list `data` (Open WebUI, LibreChat,
 Continue, the OpenAI SDKs, which keep unknown keys on the page object) show nothing that would be refused.
 
 ```json
@@ -486,7 +505,8 @@ Continue, the OpenAI SDKs, which keep unknown keys on the page object) show noth
                             "context": 262144, "at_once": 1, "can_run": true}, "…"]}}
 ```
 
-Ollama's `/api/tags` lists what runs, as before.
+Ollama's `/api/tags` and `/api/ps` list what runs, with the server's own name first (`qwen3.8-flash-next:latest`),
+also while the dense model runs.
 
 ## A token revokes itself, for apps
 

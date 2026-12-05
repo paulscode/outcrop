@@ -118,8 +118,11 @@ def test_which_names_are_refused(tmp_path):
     for name in (DENSE, f"{DENSE}:dense", f"{SERVER}:dense", f"{DENSE}:latest"):
         assert find(name, ps, "dense", SERVER) is None
     # another model of this server
-    for name in (DENSE, f"{DENSE}:dense", f"{SERVER}:dense", f"{DENSE}:latest"):
-        assert find(name, ps, "speed", SERVER)["name"] == "dense"
+    for name in (DENSE, f"{DENSE}:dense", f"{SERVER}:dense", f"{DENSE}:latest", "Qwen3.8-27B", " qwen3.8-27b ",
+                 "QWEN3.8-27B:LATEST", f"{DENSE}:Latest", "Qwen3.8-27B:Dense"):
+        assert find(name, ps, "speed", SERVER)["name"] == "dense", name
+    for name in ("QWEN3.8-FLASH-NEXT", " qwen3.8-flash-next:LATEST ", "['qwen3.8-27b']", "qwen3.8-27b-q8", "27b"):
+        assert find(name, ps, "speed", SERVER) is None, name
     assert find(f"{SERVER}:speed", ps, "dense", SERVER)["name"] == "speed"
     assert find(f"{SERVER}:quality", ps, "dense", SERVER)["name"] == "quality"
     # what runs is not known: whatever runs
@@ -194,6 +197,11 @@ def test_a_presets_speeds_stay_once_it_no_longer_runs():
     for i in range(40):
         sp.add("dense", s, later + i, "a")
     assert sp.figures("speed", later, "a", running=False)["reads_tok_s"] == 3000.0
+    # nor many tokens on the preset that runs: each preset keeps MAX_TOKENS lists
+    for i in range(sp.MAX_TOKENS + 5):
+        sp.add("dense", s, later + 100 + i, f"t{i}")
+    assert sp.figures("speed", later, "a", running=False)["reads_tok_s"] == 3000.0
+    assert sum(1 for k in sp.reads if k[1] == "dense") == sp.MAX_TOKENS
 
 
 def test_who_switched_in_words():
@@ -313,20 +321,21 @@ def test_the_status_describes_every_preset(two):
     t = two.token()
     st = status_of(two, t)
     ps = {p["name"]: p for p in st["presets"]}
-    assert set(ps["dense"]) == {"name", "model", "alias", "label", "summary", "context", "running", "default", "at_once",
-                                "can_run", "kept_ready", "speed"}
+    assert set(ps["dense"]) == {"name", "model", "model_id", "label", "summary", "context", "running", "default",
+                                "at_once", "can_run", "kept_ready", "speed"}
     d = ps["dense"]
-    assert (d["model"], d["alias"], d["label"], d["running"], d["can_run"], d["kept_ready"]) == (
-        DENSE, f"{DENSE}:dense", "Dense", False, True, 3)
+    # model: the alias, as before (apps match it against the server's name); model_id: the model's own ID
+    assert (d["model"], d["model_id"], d["label"], d["running"], d["can_run"], d["kept_ready"]) == (
+        f"{DENSE}:dense", DENSE, "Dense", False, True, 3)
     assert d["speed"] == {"reads_tok_s": None, "writes_tok_s": None}
     s = ps["speed"]
-    assert (s["model"], s["alias"], s["running"], s["default"], s["kept_ready"]) == (SERVER, f"{SERVER}:speed", True,
-                                                                                    True, 3)
+    assert (s["model"], s["model_id"], s["running"], s["default"], s["kept_ready"]) == (f"{SERVER}:speed", SERVER,
+                                                                                       True, True, 3)
     assert st["conversations"]["cache"]["per_conversation"] == {"base_mib": 450, "kib_per_token": 20}
     assert st["you"]["may_switch"] == "scope"
     run(two, "dense", DENSE)
     st = status_of(two, t)
-    assert st["engine"]["model"] == DENSE and st["engine"]["preset"] == "dense"
+    assert (st["engine"]["model"], st["engine"]["running_model"], st["engine"]["preset"]) == (SERVER, DENSE, "dense")
     # the fake engine reports a Strata cache: the dense pack's figure is given with it
     assert st["conversations"]["cache"]["per_conversation"] == {"base_mib": 600, "kib_per_token": 110}
 
@@ -375,3 +384,98 @@ def test_the_fake_controller_tells_the_gateway_where_its_switch_is(stack):
     assert (first["to"], first["from"], first["by"], first["estimate_s"]) == ("speed", "quality", "admin", 66.0)
     assert told[-1] == ("/switch", {"done": True})
     assert httpx.get(stack.fake.url + "/health").json()["model"] == SERVER
+
+
+def test_health_names_the_server_whatever_runs(two):
+    """Apps pin /health's model (Fieldbook's setup does): it stays the server's own name across a switch, and a request
+    for it is never refused; the running model's ID is beside it."""
+    t = two.token()
+    for preset, model in (("speed", SERVER), ("dense", DENSE), ("speed", SERVER)):
+        run(two, preset, model)
+        h = httpx.get(two.url + "/health").json()
+        assert (h["model"], h["running_model"]) == (SERVER, model)
+        assert post(two, t, h["model"]).status_code == 200
+        assert status_of(two, t)["engine"]["model"] == SERVER
+
+
+ROUTES = [  # (port, path, body for a model)
+    ("api", "/v1/chat/completions", lambda m: chat(model=m)),
+    ("api", "/v1/chat/completions", lambda m: chat(stream=True, model=m)),
+    ("api", "/v1/responses", lambda m: {"model": m, "input": "hi"}),
+    ("api", "/v1/messages", lambda m: {"model": m, "max_tokens": 20, "messages": [{"role": "user", "content": "hi"}]}),
+    ("api", "/v1/v1/messages", lambda m: {"model": m, "max_tokens": 20, "messages": [{"role": "user", "content": "hi"}]}),
+    ("api", "/v1/messages/count_tokens", lambda m: {"model": m, "messages": [{"role": "user", "content": "hi"}]}),
+    ("api", "/v1/v1/messages/count_tokens", lambda m: {"model": m, "messages": [{"role": "user", "content": "hi"}]}),
+    ("ollama", "/api/chat", lambda m: {"model": m, "messages": [{"role": "user", "content": "hi"}], "stream": False}),
+    ("ollama", "/api/generate", lambda m: {"model": m, "prompt": "hi", "stream": False}),
+    ("ollama", "/v1/chat/completions", lambda m: chat(model=m)),
+    ("ollama", "/v1/messages", lambda m: {"model": m, "max_tokens": 20, "messages": [{"role": "user", "content": "hi"}]}),
+    ("ollama", "/v1/responses", lambda m: {"model": m, "input": "hi"}),
+]
+
+
+def test_every_route_refuses_the_other_model_and_lets_the_rest_through(two):
+    t = two.token()
+    for port, path, body in ROUTES:
+        url = two.url if port == "api" else two.ollama_url
+        for model in (DENSE, "Qwen3.8-27B:latest"):
+            r = httpx.post(url + path, json=body(model), headers=auth(t), timeout=30)
+            assert r.status_code == 409, (port, path, model, r.text[:200])
+        for model in (SERVER, f"{SERVER}:latest", f"{SERVER}:balanced", "gpt-4"):
+            r = httpx.post(url + path, json=body(model), headers=auth(t), timeout=30)
+            # passed on: the fake engine does not serve /v1/v1/… itself (Strata does), and says so
+            assert r.status_code == (404 if path.startswith("/v1/v1/") else 200), (port, path, model, r.text[:200])
+
+
+def test_what_runs_unknown_lets_everything_through(two, monkeypatch):
+    t = two.token()
+    # the preset may have changed and the engine's list does not say: not refused on a guess
+    async def nothing():
+        return None
+    monkeypatch.setattr(two.gw, "_learn_preset", nothing)
+    two.gw._preset_stale = True
+    assert post(two, t, DENSE).status_code == 200
+    time.sleep(1.5)                                     # the probe tried, and failed: still not known
+    assert two.gw._preset_stale is True
+    assert post(two, t, DENSE).status_code == 200
+    monkeypatch.undo()
+    until(lambda: not two.gw._preset_stale)             # the probe learns it again
+    assert post(two, t, DENSE).status_code == 409
+    # the engine not loaded (it lets the request decide once the hold gives up): not refused either
+    httpx.post(two.fake.url + "/_fake/config", json={"loaded": False})
+    until(lambda: not two.gw.hold.loaded)
+    assert post(two, t, DENSE).status_code != 409
+
+
+def test_the_probe_learns_a_preset_changed_under_a_hold(two):
+    hid = two.control("POST", "/hold", {"reason": "switching to dense", "max_s": 30})["hold_id"]
+    httpx.post(two.fake.url + "/_fake/config", json={"preset": "dense", "model": DENSE})
+    two.control("POST", "/release", {"hold_id": hid})
+    until(lambda: two.gw.preset == "dense" and not two.gw._preset_stale, timeout=10)
+
+
+def test_a_request_without_a_token_is_told_nothing_of_the_presets(two):
+    two.set("auth.mode", {"mode": "open", "until": time.time() + 120, "at": time.time()})
+    m = httpx.get(two.url + "/v1/models").json()
+    assert set(m) == {"object", "data"} and [d["id"] for d in m["data"]] == [SERVER, f"{SERVER}:speed"]
+    assert all("outcrop" not in d for d in m["data"])
+    r = httpx.post(two.url + "/v1/chat/completions", json=chat(model=DENSE), timeout=30)
+    assert r.status_code == 409 and "outcrop" not in r.json()
+    assert r.json()["error"]["message"] == f"{DENSE} is not running on this server"
+    t = two.token()
+    m = httpx.get(two.url + "/v1/models", headers=auth(t)).json()      # a token still sees them
+    assert "available" in m["outcrop"]
+
+
+def test_the_ollama_tags_name_the_server_first_whatever_runs(two):
+    t = two.token()
+    run(two, "dense", DENSE)
+    names = [m["name"] for m in httpx.get(two.ollama_url + "/api/tags", headers=auth(t)).json()["models"]]
+    assert names[0] == f"{SERVER}:latest" and f"{DENSE}:latest" in names
+    ps = [m["name"] for m in httpx.get(two.ollama_url + "/api/ps", headers=auth(t)).json()["models"]]
+    assert ps[0] == f"{SERVER}:latest"
+    run(two, "speed", SERVER)
+    got = {n: post(two, t, n, "/api/chat", url=two.ollama_url).status_code for n in names}
+    assert got[f"{SERVER}:latest"] == 200 and got[f"{DENSE}:latest"] == 409
+    names = [m["name"] for m in httpx.get(two.ollama_url + "/api/tags", headers=auth(t)).json()["models"]]
+    assert names == [f"{SERVER}:latest", f"{SERVER}:speed"]
