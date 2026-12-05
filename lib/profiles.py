@@ -33,9 +33,11 @@ PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 31
 # server, 2026-11-22: the copy is as big as shard 1 again; IQ3_S's shard 1 from its 84 GB download less the shared table)
 PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 31}
 # Dense models (llama.cpp, the two-card profiles' `dense` preset): plain files in models/<dir>, nothing to prepare, and none
-# of Flash-Next's shared files (setup/download-models.sh)
-DENSE_PACKS = {"dense-q8": {"dir": "dense", "quantization": "Q8_0",
+# of Flash-Next's shared files (setup/download-models.sh).  model_id: the model ID it answers to (the Flash-Next packs
+# answer to presets.json's server.model_id); label: its short name in the status (docs/CHAT-API.md)
+DENSE_PACKS = {"dense-q8": {"dir": "dense", "quantization": "Q8_0", "model_id": "qwen3.8-27b", "label": "Dense",
                             "files": ["Qwen3.8-27B-Q8_0.gguf", "mtp-Qwen3.8-27B-Q8_0.gguf", "mmproj-Qwen3.8-27B-Q8_0.gguf"]}}
+FLASH_NEXT_LABEL = "Flash-Next"
 BASE_GB = 42
 
 

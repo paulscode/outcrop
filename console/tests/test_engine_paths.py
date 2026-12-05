@@ -164,7 +164,9 @@ print(json.dumps({{"one": one, "four": four, "bad": SP.unsafe(cfg, "bad"), "mine
     assert one["model_file"].endswith("models/dense/Qwen3.8-27B-Q8_0.gguf") and one["draft_file"].endswith("mtp-Qwen3.8-27B-Q8_0.gguf")
     assert "--no-mmproj-offload" in a and "mmproj-Qwen3.8-27B-Q8_0.gguf" in a          # pictures, on the CPU
     assert one["env"]["NCCL_P2P_DISABLE"] == "1" and one["env"]["CUDA_VISIBLE_DEVICES"] == "0,1"
-    assert one["aliases"] == ["qwen3.8-flash-next:dense"] and one["upstream_port"] != one["port"]
+    # the dense model's own ID, its preset alias, and the server's name with the preset (what it answered to before)
+    assert one["model_name"] == "qwen3.8-27b" and "--alias qwen3.8-27b" in a
+    assert one["aliases"] == ["qwen3.8-27b:dense", "qwen3.8-flash-next:dense"] and one["upstream_port"] != one["port"]
     b = " ".join(four["args"])
     assert "-np 4 -c 131072" in b and "--spec-type" not in b and four["drafts"] == 0
     assert out["bad"] and "not a dense model" in out["bad"][0]

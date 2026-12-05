@@ -269,6 +269,26 @@ def effective(cfg: dict) -> dict:
     return {**cfg, "presets": {n: with_settings(p, s) for n, p in (cfg.get("presets") or {}).items()}}
 
 
+DEFAULT_MODEL_ID = "qwen3.8-flash-next"
+
+
+def server_model_id(cfg: dict) -> str:
+    """The server's own model ID (server.model_id): every preset answers to it, whichever model it runs."""
+    return str((cfg.get("server") or {}).get("model_id", DEFAULT_MODEL_ID))
+
+
+def model_id(cfg: dict, p: dict) -> str:
+    """The ID of the model preset `p` runs: a dense pack's own (profiles.DENSE_PACKS model_id), else the server's."""
+    import profiles as PF
+    return str((PF.DENSE_PACKS.get(p.get("pack")) or {}).get("model_id") or server_model_id(cfg))
+
+
+def model_label(p: dict) -> str:
+    """The short name of the model preset `p` runs ("Dense", "Flash-Next")."""
+    import profiles as PF
+    return str((PF.DENSE_PACKS.get(p.get("pack")) or {}).get("label") or PF.FLASH_NEXT_LABEL)
+
+
 # engine flags a preset's own args set in place of the profile's (common.args), so each is on the command line once
 OWN_FLAGS = ("--conversation-cache-mib", "--conversation-cache-slots")
 
@@ -504,13 +524,14 @@ def render(name: str, cfg: dict | None = None, strict: bool = True) -> tuple[Pat
     if changed:
         notes.append("settings: " + ", ".join(changed))
     engine = ENGINE_DIR / p.get("engine", cfg.get("engine", "strata"))
-    model_id = server.get("model_id", "qwen3.8-flash-next")
+    mid = model_id(cfg, p)
     run = {
         "exe": str(engine), "args": args, "cwd": str(STRATA),
         "tokenizer": str(OUTCROP_HOME / "data" / "packs" / p["pack"] / "tokenizer"),
-        "model_name": model_id,
-        # every preset answers to the stable id above; the alias says which preset runs (GET /v1/models lists both)
-        "aliases": [f"{model_id}:{name}"],
+        "model_name": mid,
+        # every Flash-Next preset answers to the stable id above; the alias says which preset runs (the engine's GET
+        # /v1/models lists both, and the gateway learns the preset from it)
+        "aliases": [f"{mid}:{name}"],
         "arch": "qwen4exp",
         "log": str(OUTCROP_HOME / "logs" / f"engine-{name}.log"),
         "lib_dirs": [CUDA_LIB], "cuda": int(cfg.get("cuda", 12)),
@@ -607,17 +628,19 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     d = OUTCROP_HOME / "models" / pack["dir"]
     model, draft = d / pack["files"][0], d / pack["files"][1]
     mmproj = d / pack["files"][2] if len(pack["files"]) > 2 else None
-    server = cfg.get("server", {})
     host, port = bind(cfg)
     gpus = p.get("gpu") or card_numbers(cfg.get("common", {}))
     slots = int(p.get("parallel") or 1)
     drafts = int(p.get("drafts", 3) or 0)
     ctx = int(p["context"])
-    model_id = server.get("model_id", "qwen3.8-flash-next")
+    # the dense model's own ID (qwen3.8-27b); its preset alias, and the server's name with the preset, which it answered
+    # to before it had its own ID (the gateway still gives any request for the server's own name to the model that runs)
+    mid, sid = model_id(cfg, p), server_model_id(cfg)
+    aliases = [f"{mid}:{name}"] + ([f"{sid}:{name}"] if sid != mid else [])
     notes = []
     exe = ENGINE_DIR / LLAMA
     args = ["-m", str(model), "-ngl", "99", "-fa", "on", "-np", str(slots), "-c", str(ctx * slots),
-            "--alias", model_id, "--metrics", "--slots", "--no-webui", "--jinja"]
+            "--alias", mid, "--metrics", "--slots", "--no-webui", "--jinja"]
     if len(gpus) > 1:
         args += ["-sm", "tensor"]
     elif gpus:
@@ -642,7 +665,7 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     run = {
         "kind": "llama", "exe": str(exe), "args": args, "env": env, "lib_dirs": [CUDA_LIB, str(ENGINE_DIR)],
         "host": host, "port": port, "upstream_port": port + 10, "api_key": api_key(cfg),
-        "model_name": model_id, "aliases": [f"{model_id}:{name}"], "preset": name,
+        "model_name": mid, "aliases": aliases, "preset": name,
         "log": str(OUTCROP_HOME / "logs" / f"engine-{name}.log"),
         "model_file": str(model), "draft_file": str(draft) if drafts else None,
         "gpu": list(gpus), "slots": slots, "context": ctx, "drafts": drafts,
