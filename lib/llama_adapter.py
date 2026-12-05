@@ -184,11 +184,22 @@ class State:
                 "work": {"queued": 0, "active": live["active"], "live": live},
                 "devices": [], "steps": steps, "time": now}
 
+    def prompt_cache(self) -> dict:
+        """llama-server's prompt cache in RAM, in the shape of Strata's conversation cache as far as it goes: its budget
+        (budget_mib; None and unlimited for no limit) and whether it is on.  llama.cpp has no parking slots and does not
+        say how many prompts it holds, so slots and parked are None.  Empty when the config does not say (an older one
+        written before the budget was set): the status then counts on no prompt cache."""
+        mib = self.cfg.get("cache_ram_mib")
+        if not isinstance(mib, int) or isinstance(mib, bool):
+            return {}
+        return {"enabled": mib != 0, "slots": None, "parked": None, "budget_mib": mib if mib >= 0 else None,
+                "unlimited": mib < 0}
+
     def metrics(self) -> dict:
         with self.lock:
             reqs = list(self.done)
             totals = dict(self.totals)
-        return {"engine": self.engine(), "live": self.live(), "conversation_cache": {}, "totals": totals,
+        return {"engine": self.engine(), "live": self.live(), "conversation_cache": self.prompt_cache(), "totals": totals,
                 "requests": reqs, "hardware_static": {}, "time": time.time()}
 
 

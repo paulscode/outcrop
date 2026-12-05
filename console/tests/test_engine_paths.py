@@ -144,7 +144,12 @@ cfg["settings"] = {{"dense_slots": "4"}}
 four = json.load(open(SP.render("dense", cfg)[0]))
 bad = dict(cfg["presets"]["dense"], pack="q2_0")
 cfg["presets"]["bad"] = bad
-print(json.dumps({{"one": one, "four": four, "bad": SP.unsafe(cfg, "bad")}}))
+cfg["settings"] = {{}}
+cfg["presets"]["dense"]["args"] = ["--cache-ram 4096"]
+mine = json.load(open(SP.render("dense", cfg)[0]))
+cfg["presets"]["dense"]["args"] = ["-cram=0"]
+off = json.load(open(SP.render("dense", cfg)[0]))
+print(json.dumps({{"one": one, "four": four, "bad": SP.unsafe(cfg, "bad"), "mine": mine, "off": off}}))
 """
     e = {k: v for k, v in os.environ.items() if k not in KEYS}
     e.update(OUTCROP_HOME=str(tmp_path / "home"), OUTCROP_STRATA="/opt/strata", OUTCROP_ENGINE_DIR=str(eng),
@@ -163,3 +168,6 @@ print(json.dumps({{"one": one, "four": four, "bad": SP.unsafe(cfg, "bad")}}))
     b = " ".join(four["args"])
     assert "-np 4 -c 131072" in b and "--spec-type" not in b and four["drafts"] == 0
     assert out["bad"] and "not a dense model" in out["bad"][0]
+    # llama-server's prompt cache in RAM: its default budget set, so the status knows it; a preset's own wins
+    assert "--cache-ram 8192" in a and one["cache_ram_mib"] == 8192 and four["cache_ram_mib"] == 8192
+    assert out["mine"]["cache_ram_mib"] == 4096 and out["off"]["cache_ram_mib"] == 0

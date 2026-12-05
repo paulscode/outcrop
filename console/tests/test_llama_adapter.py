@@ -46,7 +46,7 @@ def adapter(tmp_path):
            "lib_dirs": [], "host": "127.0.0.1", "port": port, "upstream_port": up, "api_key": [KEY],
            "model_name": "qwen3.8-flash-next", "aliases": ["qwen3.8-flash-next:dense"], "preset": "dense",
            "log": str(tmp_path / "engine.log"), "model_file": "/x/Qwen3.8-27B-Q8_0.gguf", "gpu": [0, 1], "slots": 1,
-           "context": 262144, "drafts": 3, "images": True, "quantization": "Q8_0"}
+           "context": 262144, "drafts": 3, "images": True, "quantization": "Q8_0", "cache_ram_mib": 8192}
     f = tmp_path / "dense.json"
     f.write_text(json.dumps(cfg))
     p = subprocess.Popen([sys.executable, str(ROOT / "lib" / "llama_adapter.py"), "--config", str(f)],
@@ -87,6 +87,26 @@ def test_health_and_models_as_strata_has_them(adapter):
         time.sleep(0.2)
         m = json.loads(req(port, "GET", "/v1/models")[1])["data"][0]
     assert m["meta"]["n_params"] == 27_300_000_000
+
+
+def test_the_prompt_cache_budget_is_reported_as_strata_reports_its_conversation_cache(adapter):
+    """llama-server's prompt cache in RAM (--cache-ram): its budget where Strata's conversation cache has its own, so the
+    gateway's status can count the prompts it keeps; llama.cpp has no parking slots and no count of what it holds."""
+    port, _, _ = adapter
+    cc = json.loads(req(port, "GET", "/metrics")[1])["conversation_cache"]
+    assert cc == {"enabled": True, "slots": None, "parked": None, "budget_mib": 8192, "unlimited": False}
+
+
+@pytest.mark.parametrize("mib, want", [
+    (0, {"enabled": False, "slots": None, "parked": None, "budget_mib": 0, "unlimited": False}),
+    (-1, {"enabled": True, "slots": None, "parked": None, "budget_mib": None, "unlimited": True}),
+    (None, {}),                                         # a config written before the budget was set: nothing said
+])
+def test_the_prompt_cache_off_unlimited_or_unknown(mib, want):
+    sys.path.insert(0, str(ROOT / "lib"))
+    import llama_adapter
+    cfg = {} if mib is None else {"cache_ram_mib": mib}
+    assert llama_adapter.State(cfg).prompt_cache() == want
 
 
 def test_a_streamed_answer_passes_through_and_its_steps_are_counted(adapter):

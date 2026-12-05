@@ -1169,8 +1169,22 @@ def test_ollama_answers_count_for_writing_only_and_anthropic_ones_not_at_all(sta
 
 # ------------------------------------------------------------------------------------------------- the pieces
 
+LLAMA_CC = {"enabled": True, "slots": None, "parked": None, "budget_mib": 8192, "unlimited": False}
+
+
 @pytest.mark.parametrize("kind, slots, met, want", [
     ("llama.cpp", 4, None, 4),
+    # llama.cpp's prompt cache in RAM (lib/llama_adapter.py prompt_cache): measured with 8192 MiB
+    ("llama.cpp", 1, {"conversation_cache": LLAMA_CC}, 3),
+    ("llama.cpp", 4, {"conversation_cache": LLAMA_CC}, 6),
+    ("llama.cpp", 1, {"conversation_cache": {**LLAMA_CC, "budget_mib": 16384}}, 3),
+    ("llama.cpp", 1, {"conversation_cache": {**LLAMA_CC, "budget_mib": 4096}}, 2),
+    ("llama.cpp", 1, {"conversation_cache": {**LLAMA_CC, "budget_mib": 2047}}, 1),
+    ("llama.cpp", 1, {"conversation_cache": {**LLAMA_CC, "budget_mib": None, "unlimited": True}}, 3),
+    ("llama.cpp", 1, {"conversation_cache": {**LLAMA_CC, "enabled": False, "budget_mib": 0}}, 1),       # off
+    ("llama.cpp", 2, {"conversation_cache": {}}, 2),                    # an older adapter: nothing said, its slots
+    ("llama.cpp", 2, {"conversation_cache": {**LLAMA_CC, "budget_mib": "8192"}}, 2),      # malformed: no more said
+    ("llama.cpp", None, {"conversation_cache": LLAMA_CC}, None),        # its slots not known: nothing known
     ("strata", 1, None, None),
     ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 32 << 30}}, 1),
     ("strata", 1, {"conversation_cache": {"enabled": True, "slots": 16}, "hardware": {"ram_total": 31 << 30}}, 1),   # 32 GB
@@ -1433,7 +1447,8 @@ def test_kept_ready_prefers_what_the_cache_did_and_never_exceeds_its_slots():
     assert status.kept_ready("strata", 1, small, seen((16, 0), (16, 9)), now) == 17    # evicting with every slot full
     assert status.kept_ready("strata", 1, big, seen((0, 0)), now) == 17                # nothing parked, nothing evicted
     assert status.kept_ready("strata", 1, {**big, "hardware": {}}, status.Parking(), now) is None
-    assert status.kept_ready("llama.cpp", 2, big, seen((5, 9)), now) == 2
+    assert status.kept_ready("llama.cpp", 2, big, seen((5, 9)), now) == 2              # Strata's figures: not its own
+    assert status.kept_ready("llama.cpp", 2, {"conversation_cache": LLAMA_CC}, seen((5, 9)), now) == 4
     assert status.kept_ready("strata", 1, small, seen((5, 0)), 3600.0) == 1             # an hour on: the rule again
 
 

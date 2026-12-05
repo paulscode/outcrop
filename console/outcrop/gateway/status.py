@@ -30,6 +30,12 @@ RECENT_S = 300                  # conversations.recent: the last five minutes
 # kept_ready: from this much RAM (hardware.ram_total) the engine keeps its parked conversations.  The measured 32 GB server
 # reports about 31 GiB and keeps none; a "48 GB" one reports a little under 48 GiB, so the line is drawn at 40
 BIG_RAM = 40 << 30
+# kept_ready for llama.cpp: its prompt cache in RAM (--cache-ram, lib/strata_presets.py LLAMA_CACHE_RAM_MIB) keeps
+# prompts that left a slot.  Measured with 8192 MiB on two M6000s (docs/FINDINGS.md): a cached prompt takes about 1 GiB
+# at 4K tokens, 1.4 GiB at 11K and up to 5 GiB at 42K; one slot kept about 7 short conversations, 3 of 11K and 2 of 42K,
+# four slots about 6 short ones.  So slots + 2 with that budget or more (met by every measurement but the 42K one), slots
+# + 1 with at least LLAMA_ONE_MIB (one 11K prompt fits), else slots
+LLAMA_TWO_MIB, LLAMA_ONE_MIB = 8192, 2048
 
 
 def _int(v) -> int | None:
@@ -278,7 +284,8 @@ def kept_ready(kind: str, slots: int | None, met: dict | None, parking: Parking 
                now: float = 0.0) -> int | None:
     """How many conversations can take turns without their prompts being read again: an upper bound, met with short
     conversations.  A long conversation takes more of the cache's budget (8.5 GB for 500K tokens, docs/FINDINGS.md), so
-    fewer of them fit.  llama.cpp keeps one per slot.
+    fewer of them fit.  llama.cpp keeps one per slot, and with its prompt cache in RAM on, a few more (LLAMA_TWO_MIB):
+    slots + 2 with a budget of 8 GiB or more (or none), slots + 1 with 2 GiB or more, else its slots.
 
     Strata keeps its conversation cache's slots plus the conversation in use, but on a server with little RAM it keeps
     no parked conversations (measured on a 32 GB server), and it decides that from figures a client cannot see.  So the
@@ -289,7 +296,13 @@ def kept_ready(kind: str, slots: int | None, met: dict | None, parking: Parking 
     its cache's figures are missing or malformed (1, the rule for an engine without a cache, would then be a guess),
     or neither its RAM nor its parking is known."""
     if kind == "llama.cpp":
-        return slots
+        pc = met.get("conversation_cache") if isinstance(met, dict) else None
+        if slots is None or not isinstance(pc, dict) or pc.get("enabled") is not True:
+            return slots
+        budget = _int(pc.get("budget_mib"))
+        if pc.get("unlimited") is True or (budget is not None and budget >= LLAMA_TWO_MIB):
+            return slots + 2
+        return slots + 1 if budget is not None and budget >= LLAMA_ONE_MIB else slots
     cc = met.get("conversation_cache") if isinstance(met, dict) else None
     if not isinstance(cc, dict):
         return None

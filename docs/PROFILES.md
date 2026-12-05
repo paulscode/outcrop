@@ -69,8 +69,9 @@ writing gains little (0 to 13%). There is no two-card profile for 192 GB and mor
 **The dense preset.** The two-card profiles also offer `dense`: Qwen3.8-27B, a dense model (all 27B parameters work on
 every token), at Q8_0, run by llama.cpp's server instead of Strata, with both cards on every layer (its tensor split,
 over NCCL with peer-to-peer off) and its MTP draft layer guessing 3 tokens a step. Measured on two M6000s: 23.9 / 28.2 /
-18.1 / 26.1 tok/s (chat / code / story / 4K document), the model's full 262K context, and almost no system RAM, since it
-all lives on the cards; but long prompts read at 62 to 121 tok/s, 3 to 5 times slower than the Flash-Next presets
+18.1 / 26.1 tok/s (chat / code / story / 4K document), the model's full 262K context, and little system RAM, since it
+all lives on the cards: up to 8 GiB for llama.cpp's prompt cache (`--cache-ram 8192`, its default), which keeps the
+prompts of conversations that left the slot and brings one back in about a second; but long prompts read at 62 to 121 tok/s, 3 to 5 times slower than the Flash-Next presets
 ([FINDINGS.md](FINDINGS.md)). Its pack (`dense-q8`, about 30 GiB with the draft layer) downloads with the others. The
 setting **Dense model: conversations at once** (`dense_slots`) chooses one conversation with drafts (the default) or four
 at once without them (about 33 tok/s together, 32,768 tokens each). `lib/llama_adapter.py` sits in front of llama.cpp

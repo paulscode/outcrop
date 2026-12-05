@@ -489,3 +489,18 @@ slower, and serves four users at about 60% of Flash-Next's total. What it offers
 VRAM; Flash-Next wants 32 GB or more, and 64 GB for its best pack), and Q8_0 keeps the model's full 262K context on
 two cards. Their answer quality was not compared here (Flash-Next's packs score 89.1 to 93.3 on ISTA-DASLab's task
 average; no matching figure for these 27B quants).
+
+## Conversations kept ready on two M6000s with 64 GB (2026-12-05)
+
+How many conversations can take turns without their prompts being read again (the status's `kept_ready`), measured on
+the two-card T5810 with 64 GB under StartOS: three or more conversations, each a few thousand to a hundred thousand
+tokens long, answered in turn (thinking off, 8 tokens written each), and whether each turn back reused its prompt.
+
+**The dense preset (llama.cpp).** llama-server keeps the prompts that leave its slot in a prompt cache in RAM
+(`--cache-ram`, 8,192 MiB by default) and restores one in about 1.3 s. A kept prompt took about 1.0 GiB at 4K tokens,
+1.4 GiB at 11K and up to 5 GiB at 42K (its own log, "making room for prompt cache entry"). With one slot (the default)
+eight conversations of 4K took turns with about 7 kept; three of 11K were all kept; two of 42K were both kept. With
+four slots (`dense_slots` 4), eight of 4K kept about 6. Outcrop now passes `--cache-ram 8192` itself, reports the
+budget as the status's `cache.budget_mib`, and counts `kept_ready` as the slots + 2 (slots + 1 under 8 GiB, from 2 GiB;
+the slots alone with the cache off): 3 with one slot, 6 with four, as the other presets' figure, an upper bound met with
+short conversations.

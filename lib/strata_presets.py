@@ -23,6 +23,10 @@ CUDA_LIB = os.environ.get("OUTCROP_CUDA_LIB") or "/usr/local/cuda-12.9/lib64"
 # The GSQ-RCO pack files.  Shard 1 holds the model; shard 2 is the 28.8 GB n-gram table every pack shares.
 SHARD = "Qwen3.8-Flash-Next-GSQ-RCO-{Q}-{n:05d}-of-00002.gguf"
 LLAMA = "llama-server"          # a preset's "engine" for a dense model: llama.cpp's server, behind lib/llama_adapter.py
+# llama-server's prompt cache in RAM (--cache-ram, MiB): prompts that leave a slot are kept there and restored in about a
+# second when their conversation comes back.  8192 is llama.cpp's own default, set here so the figure is known, not
+# assumed (the status's kept_ready counts on it; docs/FINDINGS.md); a preset's args may set another (0 turns it off).
+LLAMA_CACHE_RAM_MIB = 8192
 # Free RAM (GiB) the engine needs to pin every routed expert in RAM ("full" arena); below it the engine keeps the most used experts
 # in RAM and reads the rest from the model file ("resident").  From the M6000 exploration's 64 GB measurements, with margin.
 FULL_ARENA_GIB = {"q2_0": 42, "iq2_xs": 44, "iq3_xxs": 50, "iq3_s": 57}
@@ -558,6 +562,20 @@ def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
     return write_run(name, run), notes
 
 
+def cache_ram_mib(args: list[str]) -> int | None:
+    """llama-server's prompt cache budget as `args` set it: the last --cache-ram (or -cram) wins, as in llama.cpp's own
+    parsing; -1 is no limit, 0 off.  None when no value can be read (the status then counts on no prompt cache)."""
+    v = None
+    for i, a in enumerate(args):
+        k, eq, rest = a.partition("=")
+        if k in ("--cache-ram", "-cram"):
+            v = rest if eq else (args[i + 1] if i + 1 < len(args) else None)
+    try:
+        return int(v) if v is not None else None
+    except ValueError:
+        return None
+
+
 def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     """A dense model's config for lib/llama_adapter.py: llama.cpp's server on a private port behind the adapter, which
     serves the API on Strata's address with Strata's internal key, and the telemetry the console reads.  Measured on two
@@ -591,8 +609,10 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
         args += ["--mmproj", str(mmproj), "--no-mmproj-offload"]
     else:
         args += ["--no-mmproj"]
+    args += ["--cache-ram", str(LLAMA_CACHE_RAM_MIB)]
     for a in p.get("args", []):
         args += a.split() if isinstance(a, str) else [str(a)]
+    cache_ram = cache_ram_mib(args)
     env = {"NCCL_P2P_DISABLE": "1", **{k: str(v) for k, v in (p.get("env") or {}).items()
                                       if k not in p.get("drop_env", [])}}
     if gpus:
@@ -607,7 +627,7 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
         "model_file": str(model), "draft_file": str(draft) if drafts else None,
         "gpu": list(gpus), "slots": slots, "context": ctx, "drafts": drafts,
         "images": "--mmproj" in args, "quantization": pack.get("quantization"),
-        "engine_ready_s": 1800,
+        "cache_ram_mib": cache_ram, "engine_ready_s": 1800,
     }
     return run, notes
 

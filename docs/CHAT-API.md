@@ -249,7 +249,9 @@ interface Status {
     // at most this many conversations can take turns without their prompts being read again; null: not known right
     // now (the engine's cache figures are missing), assume 1
     kept_ready: number | null
-    cache: { slots: number | null; parked: number | null; budget_mib: number | null } // the engine's own figures
+    // the engine's own figures: Strata's conversation cache, or a dense preset's llama.cpp prompt cache in RAM (its
+    // budget only: slots and parked are null)
+    cache: { slots: number | null; parked: number | null; budget_mib: number | null }
     recent: { yours: number; others: number; window_s: 300 } // conversations answered lately (see Conversations)
   }
   // the engine's own count of the requests it works on and of those waiting their turn: everyone's, also those that did
@@ -321,8 +323,13 @@ interface Request {
   reports about 31 GiB, a "48 GB" one a little under 48), else just the one in use. What the cache did in the last ten
   minutes comes first: if it let a conversation go while it held fewer than its slots, it says the most it held parked
   in those ten minutes, plus the one in use; if it kept conversations parked on a small server, it counts them. Never
-  more than the cache's slots + 1; llama.cpp keeps `at_once`. Conversations beyond it have their whole prompt read
-  again when their turn comes.
+  more than the cache's slots + 1. Conversations beyond it have their whole prompt read again when their turn comes.
+- **A dense preset (llama.cpp)** keeps the conversation of each of its slots (`at_once`), and the prompts that leave a
+  slot in a prompt cache in RAM, restored in about a second. Its budget is `cache.budget_mib` (8,192 MiB as Outcrop
+  starts it; `null` with `cache.slots` and `cache.parked`, which llama.cpp does not report, when it has no limit).
+  `kept_ready` is `at_once` + 2 with 8,192 MiB or more, + 1 with 2,048 or more, else `at_once`. Measured with 8,192 MiB
+  on two M6000s: a kept prompt takes about 1 GiB at 4K tokens and up to 5 GiB at 42K, so one slot kept about 7 short
+  conversations, 3 of 11K tokens and 2 of 42K; four slots about 6 short ones.
 - **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
   now: OpenAI chat and Responses answers for both; Ollama answers for writing only (they do not say how much of the
   prompt was reused); Anthropic answers carry no timings. Short requests are left out because a request that reuses a
