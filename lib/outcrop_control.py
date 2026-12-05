@@ -362,6 +362,9 @@ class SwitchError(RuntimeError):
     pass
 
 
+TELL_AGAIN_S = 60          # a switch tells the gateway where it is again this often (its SWITCH_LAPSE_S is longer)
+
+
 def tell_gateway(rec: dict | None, phase: str | None = None, call=None) -> None:
     """Tell the gateway where a switch is (its control socket's /switch), for the status's engine.switch: the switch
     record's to, from, start, estimate and who, with the phase; rec None: it ended (the switches table has it then).
@@ -467,7 +470,10 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
             phases[-1]["end"] = now
         phases.append({"key": key, "label": label, "start": now, "end": None, **kw})
         on({"type": "phase", "phase": key, "label": label, "at": now, **kw})
+        told["phase"], told["at"] = key, now
         tell_gateway(rec, key)
+
+    told = {"phase": None, "at": 0.0}       # the phase the gateway was last told, and when (renew tells it again)
 
     # 1. plan
     phase("plan", "Plan")
@@ -498,6 +504,9 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
     def renew():
         """Keep the hold alive through a long answer or a long start (it lapses after 600 s otherwise)."""
         nonlocal last_renew
+        if told["phase"] and time.time() - told["at"] > TELL_AGAIN_S:      # the gateway forgets a switch not heard of
+            told["at"] = time.time()
+            tell_gateway(rec, told["phase"])
         if _HOLD["id"] and time.time() - last_renew > 60:
             h2 = gateway("POST", "/hold", {"reason": f"switching to {name}", "max_s": 600})
             if h2:

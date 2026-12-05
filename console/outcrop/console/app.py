@@ -84,12 +84,25 @@ class SwitchRunner:
     def _run(self, name, when, cancel_inflight, by, source, restart):
         cur = self.cur                       # this switch's record, even if another starts the moment it ends
         emit = lambda ev: self._emit(ev, cur)  # noqa: E731
+        told = False                         # this runner told the gateway it waits (and must say when it gave up)
+
+        def tell_waiting():
+            # the status's engine.switch while it waits (the switch itself tells the rest, LC.tell_gateway), again every
+            # TELL_AGAIN_S, as the gateway forgets a switch it has not heard of; not over another switch that runs
+            nonlocal told
+            if not LC_mod().switch_running():
+                LC_mod().tell_gateway({"to": name, "from": cur["from"], "started_at": cur["started_at"], "by": by},
+                                      "waiting", self.ctx.gateway_sync)
+                told = True
+
+        def untell():
+            if told and not LC_mod().switch_running():
+                LC_mod().tell_gateway(None, call=self.ctx.gateway_sync)
         try:
             if when == "idle":
                 emit({"type": "waiting", "reason": "waiting until no request is running"})
-                # the status's engine.switch, while it waits (the switch itself tells the rest, LC.tell_gateway)
-                LC_mod().tell_gateway({"to": name, "from": cur["from"], "started_at": cur["started_at"], "by": by},
-                                      "waiting", self.ctx.gateway_sync)
+                tell_waiting()
+                last_tell = time.time()
                 while not cur["cancel"].is_set():
                     st = self.ctx.gateway_sync("GET", "/state") or {}
                     busy = [f for f in st.get("inflight") or [] if f.get("kind") in ("chat", "messages", "responses",
@@ -97,10 +110,13 @@ class SwitchRunner:
                             and f.get("phase") != "held"]
                     if not busy:
                         break
+                    if time.time() - last_tell > LC_mod().TELL_AGAIN_S:
+                        tell_waiting()
+                        last_tell = time.time()
                     time.sleep(1.0)
                 if cur["cancel"].is_set():
                     cur["status"] = "cancelled"
-                    LC_mod().tell_gateway(None, call=self.ctx.gateway_sync)
+                    untell()
                     emit({"type": "done", "ok": False, "error": "cancelled before it started"})
                     return
                 cur["status"] = "running"
@@ -110,6 +126,7 @@ class SwitchRunner:
             with contextlib.suppress(Exception):
                 self.alerts.close(f"switch:{name}", f"switched to {name}")
         except Exception as e:
+            untell()                         # it never started (another switch runs): its waiting is no longer so
             cancelled = cur["cancel"].is_set() and isinstance(e, getattr(LC_mod(), "SwitchCancelled", ()))
             cur["status"] = "cancelled" if cancelled else "failed"
             cur["error"] = str(e)
