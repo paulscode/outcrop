@@ -54,6 +54,8 @@ describe('words and time', () => {
   it('says what was asked for', () => {
     expect(wantsText(['inference'])).toBe('the model')
     expect(wantsText(['inference', 'web'])).toBe('the model and web tools')
+    expect(wantsText(['inference', 'switch'])).toBe("the model and switching the server's model")
+    expect(wantsText(['inference', 'web', 'switch'])).toBe("the model, web tools and switching the server's model")
   })
   it('counts down in minutes and seconds', () => {
     expect(left(1000 + 600, 1000)).toBe('10:00')

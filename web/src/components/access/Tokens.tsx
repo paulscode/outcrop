@@ -23,7 +23,17 @@ function ScopeBadges({ t }: { t: Token }) {
   return (
     <span className="flex flex-wrap gap-1">
       {t.scopes.map((s) => (
-        <Badge key={s} tone={s === 'admin' ? 'warn' : s === 'web' ? 'info' : 'neutral'} title={s === 'web' ? 'Web tools: this app’s model may search the web and read pages through the server' : undefined}>
+        <Badge
+          key={s}
+          tone={s === 'admin' ? 'warn' : s === 'web' || s === 'switch' ? 'info' : 'neutral'}
+          title={
+            s === 'web'
+              ? 'Web tools: this app’s model may search the web and read pages through the server'
+              : s === 'switch'
+                ? 'Switch the model: this app may change the model for everyone, when nobody else is using it'
+                : undefined
+          }
+        >
           {s}
         </Badge>
       ))}

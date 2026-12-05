@@ -57,9 +57,26 @@ export function freeName(base: string, active: Set<string>): string {
   return `${base.slice(0, 55)}-${Date.now() % 10000}`
 }
 
+/** One thing a computer may ask for, in words. */
+export function wantText(w: string): string {
+  return w === 'web' ? 'web tools' : w === 'switch' ? "switching the server's model" : 'the model'
+}
+
 /** What the request asked for, in words. */
 export function wantsText(wants: string[]): string {
-  return wants.map((w) => (w === 'web' ? 'web tools' : 'the model')).join(' and ')
+  const words = wants.map(wantText)
+  return words.length > 2 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words.join(' and ')
+}
+
+/** Each thing a computer may ask for, as the approval lists it: its label and what it allows. */
+export function wantLabel(w: string): { label: string; hint: string } {
+  if (w === 'web') return { label: 'Web tools', hint: 'lets its model search the web and read pages through this server: asks for your password' }
+  if (w === 'switch')
+    return {
+      label: 'Switch the model',
+      hint: 'lets it change the model for everyone, only when no answer runs and nobody else has used the server for 5 minutes (and only while Settings allows apps to)',
+    }
+  return { label: 'Ask the model', hint: 'chat, messages, responses, models' }
 }
 
 /** A fingerprint grouped for reading aloud and comparing: 4 pairs a group. */

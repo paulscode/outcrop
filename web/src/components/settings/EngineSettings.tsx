@@ -27,10 +27,11 @@ export function EngineSettingsSection() {
     try {
       const r = await api.put<EngineSettings>('/api/settings/engine', { key, value })
       qc.setQueryData(qk.engineSettings, r)
-      setChangedHere(true)
+      if (r.settings.find((s) => s.key === key)?.restart !== false) setChangedHere(true)
       void qc.invalidateQueries({ queryKey: qk.presets })
+      const atOnce = r.settings.find((s) => s.key === key)?.restart === false
       toast.success('Setting saved', {
-        description: r.running ? `Restart ${r.running} to use it (below).` : 'The next preset that starts uses it.',
+        description: atOnce ? 'It applies at once.' : r.running ? `Restart ${r.running} to use it (below).` : 'The next preset that starts uses it.',
       })
     } catch (e) {
       toast.error('Saving the setting failed', { description: e instanceof ApiError ? e.message : String(e) })

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { api, ApiError } from '@/lib/api'
 import { useLiveTopic, type LiveMsg } from '@/lib/live'
-import { codeComplete, freeName, groupedFingerprint, left, nameChoice, networkOptions, normCode, shownCode, wantsText, type Network } from '@/lib/pairing'
+import { codeComplete, freeName, groupedFingerprint, left, nameChoice, networkOptions, normCode, shownCode, wantLabel, wantsText, type Network } from '@/lib/pairing'
 import { qk, queryClient, useConnectHttps, usePairing, useServerState, useTokens } from '@/lib/queries'
 import type { PairingState, PairRequest } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -108,13 +108,10 @@ function ApproveDialog({ req, active, onClose }: { req: PairRequest; active: Set
                   checked={scopes.includes(s)}
                   onCheckedChange={(c) => setScopes(c === true ? [...new Set([...scopes, s])] : scopes.filter((x) => x !== s))}
                   className="mt-0.5"
-                  aria-label={s === 'web' ? 'Web tools' : 'Ask the model'}
+                  aria-label={wantLabel(s).label}
                 />
                 <span>
-                  <span className="font-medium">{s === 'web' ? 'Web tools' : 'Ask the model'}</span>{' '}
-                  <span className="text-faint">
-                    {s === 'web' ? 'lets its model search the web and read pages through this server: asks for your password' : 'chat, messages, responses, models'}
-                  </span>
+                  <span className="font-medium">{wantLabel(s).label}</span> <span className="text-faint">{wantLabel(s).hint}</span>
                 </span>
               </label>
             ))}

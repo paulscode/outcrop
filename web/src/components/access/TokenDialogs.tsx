@@ -73,6 +73,7 @@ export function TokenForm({
             ['inference', 'Ask the model', 'chat, messages, responses, models; the Ollama API'],
             ['telemetry', 'Read metrics', 'for Grafana or Home Assistant sensors'],
             ['web', 'Web tools', 'lets this app’s model search the web and read pages through the server (off unless you grant it)'],
+            ['switch', 'Switch the model', 'this app may change the model for everyone, only when no answer runs and nobody else has used the server for 5 minutes (Settings must allow apps to)'],
             ['admin', 'Admin', 'loading, settings and the request log: asks for your password'],
           ] as Array<[Scope, string, string]>
         ).map(([s, label, hint]) => (

@@ -328,7 +328,7 @@ export interface AuthFail {
 }
 
 // --------------------------------------------------------------------------------------------------------- tokens
-export type Scope = 'inference' | 'telemetry' | 'web' | 'admin'
+export type Scope = 'inference' | 'telemetry' | 'web' | 'switch' | 'admin'
 export type Listener = 'openai' | 'ollama'
 
 export interface Token {
@@ -752,6 +752,8 @@ export interface EngineSetting {
   default: string
   value: string
   values: Array<{ value: string; label: string }>
+  /** false: it applies at once (who may switch the model); true or missing: the running preset takes it when restarted */
+  restart?: boolean
 }
 export interface EngineSettings {
   settings: EngineSetting[]
@@ -812,7 +814,7 @@ export interface PairRequest {
   name: string
   ip: string
   app: string
-  wants: Array<'inference' | 'web'>
+  wants: Array<'inference' | 'web' | 'switch'>
   code: string
   created_at: number
   state: 'waiting' | 'approved'
