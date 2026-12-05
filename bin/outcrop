@@ -420,9 +420,11 @@ def cmd_setting(args):
     if now == before:
         print(f"{key} is already {now[key]}")
         return
+    LC.audit("settings.engine", f"setting {key} changed to {now[key]}", details={"key": key, "from": before.get(key),
+                                                                             "to": now[key]})
     print(f"{G}{key}{X}: {now[key]}  ({SP.SETTINGS[key]['values'][now[key]]})")
     n = LC.current()
-    if not n:
+    if not n or not SP.restarts(key):           # app_switch: the gateway reads it at once
         return
     if "--restart" in args:
         cmd_restart([])

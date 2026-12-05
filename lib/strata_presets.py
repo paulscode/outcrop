@@ -218,7 +218,25 @@ SETTINGS = {
                  "its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is "
                  "too small for every pack.",
     },
+    # not the engine's: who may switch the server's model besides the console (docs/CHAT-API.md, "An app switches the
+    # model"); the gateway reads it at once, nothing restarts
+    "app_switch": {
+        "title": "Apps may switch the model",
+        "values": {"no": "No: only the console switches it (recommended)",
+                   "idle": "When nobody else is using it: apps allowed to switch may"},
+        "default": "no",
+        "restart": False,
+        "about": "The server runs one model at a time, for everyone. An app whose token has the switch scope (pairing "
+                 "can ask for it) may switch the model when this is on, and only when no answer is running and no other "
+                 "app has used the server in the last 5 minutes: it never stops anyone's answer, and the next start runs "
+                 "the boot preset again. Off, only the console, the command line and schedules switch it.",
+    },
 }
+
+
+def restarts(key: str) -> bool:
+    """Whether setting `key` changes what the engine runs (it applies when the preset restarts), or applies at once."""
+    return SETTINGS[key].get("restart", True)
 
 
 def settings(cfg: dict) -> dict[str, str]:
@@ -561,7 +579,8 @@ def render(name: str, cfg: dict | None = None, strict: bool = True) -> tuple[Pat
         return render_llama(name, p, cfg)
     server = cfg.get("server", {})
     args, env, notes = engine_args(p, cfg.get("common", {}), strict=strict)
-    changed = [f"{SETTINGS[k]['title'].lower()}: {v}" for k, v in settings(cfg).items() if v != SETTINGS[k]["default"]]
+    changed = [f"{SETTINGS[k]['title'].lower()}: {v}" for k, v in settings(cfg).items()
+               if v != SETTINGS[k]["default"] and restarts(k)]
     if changed:
         notes.append("settings: " + ", ".join(changed))
     engine = ENGINE_DIR / p.get("engine", cfg.get("engine", "strata"))

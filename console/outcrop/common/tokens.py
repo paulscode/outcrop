@@ -25,7 +25,9 @@ ALPHABET = string.ascii_letters + string.digits
 PREFIX = "lls_"
 TOKEN_RE = re.compile(r"^lls_([A-Za-z0-9]{8})_[A-Za-z0-9]{32}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}$")
-SCOPES = ("inference", "telemetry", "admin", "web")   # web: the web tools for apps (POST /tools/mcp)
+# web: the web tools for apps (POST /tools/mcp); switch: an app may switch the server's model when nobody else is using it
+# (POST /v1/outcrop/switch, docs/CHAT-API.md), and only while the setting app_switch allows apps to
+SCOPES = ("inference", "telemetry", "admin", "web", "switch")
 LISTENERS = ("openai", "ollama")
 IMPORT_MIN = 24
 GRACE_CHOICES = {"none": 0, "0": 0, "1h": 3600, "24h": 86400, "7d": 7 * 86400}

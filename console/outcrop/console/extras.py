@@ -708,8 +708,10 @@ def register(app, h) -> None:
                 pending = ctx_now != int(want["context"]) or skip_now != want["env"].get("STRATA_ROUTE_TAIL_SKIP")
             except (OSError, ValueError, KeyError, IndexError):
                 pending = None
+        # restart: whether the running preset takes it only when restarted (app_switch applies at once)
         return {"settings": [{"key": k, "title": d["title"], "about": d["about"], "default": d["default"],
-                              "value": cur[k], "values": [{"value": v, "label": lab} for v, lab in d["values"].items()]}
+                              "value": cur[k], "values": [{"value": v, "label": lab} for v, lab in d["values"].items()],
+                              "restart": SP.restarts(k)}
                              for k, d in SP.SETTINGS.items()],
                 "running": running, "pending": pending}
 
