@@ -36,9 +36,9 @@ class Controller:
         LC.set_default(name, by=by, source=source)
 
     def switch(self, name: str, *, cancel_inflight: bool, by: str, source: str, on, restart: bool = False,
-               should_cancel=None, never_cancel: bool = False) -> dict:
+               should_cancel=None, never_cancel: bool = False, recheck=None) -> dict:
         return LC.switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=on, restart=restart,
-                         should_cancel=should_cancel, never_cancel=never_cancel)
+                         should_cancel=should_cancel, never_cancel=never_cancel, recheck=recheck)
 
     def estimate(self, name: str, warm: float | None) -> float | None:
         return LC.estimate_s(name, warm)
@@ -123,7 +123,8 @@ class FakeController(Controller):
         except httpx.HTTPError:
             pass
 
-    def switch(self, name, *, cancel_inflight, by, source, on, restart=False, should_cancel=None, never_cancel=False):
+    def switch(self, name, *, cancel_inflight, by, source, on, restart=False, should_cancel=None, never_cancel=False,
+               recheck=None):
         if name not in SP.names():
             raise LC.SwitchError(f"unknown preset {name!r}")
         t0 = time.time()
@@ -158,6 +159,10 @@ class FakeController(Controller):
             phase("hold", "Hold new requests", 0.3)
             if should_cancel and should_cancel():          # as the real switch: cancelled before anything is stopped
                 raise LC.SwitchCancelled("cancelled before the running preset was stopped")
+            no = recheck() if recheck is not None else None   # as the real switch: an app's, given up once held
+            if no:
+                raise LC.SwitchRefused(str(no.get("reason") or "busy"), str(no.get("message") or "the server is in use"))
+            on({"type": "committed"})
             if self._current:
                 phase("stop", f"Stop {self._current}", 2.5, preset=self._current)
             self._fake(loaded=False)

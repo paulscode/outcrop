@@ -424,9 +424,14 @@ def switch_running() -> bool:
 
 
 def switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source: str = "", on=None,
-           timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False) -> dict:
+           timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False,
+           recheck=None) -> dict:
     """Run preset `name` now (or restart it).  `on(event: dict)` is told about each step.  Returns the switch record.
-    never_cancel: an app's switch, which never cancels a running answer, not even after DRAIN_MAX_S; it gives up then.
+    never_cancel: an app's switch, which never cancels a running answer: it gives up (SwitchRefused) when the plan says
+    the preset would not fit in the RAM free, when `recheck()` (the polite rule, asked again once new requests are
+    held) gives a refusal {reason, message}, or when an answer still runs after DRAIN_MAX_S.  An `on` event
+    {"type": "committed"} says the switch goes ahead from there.  A switch that fails once the running preset was
+    stopped starts that preset again.
 
     One switch at a time across processes: the console, outcrop and the schedules take a lock on state/switch.lock
     (an flock: the kernel lets go when a process dies, so a crashed switch never blocks the next)."""
@@ -440,10 +445,10 @@ def switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source:
             except BlockingIOError:
                 time.sleep(0.05)
         else:
-            raise SwitchError("another preset switch is running; wait for it to finish")
+            raise SwitchBusy("another preset switch is running; wait for it to finish")
         try:
             return _switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=on, timeout=timeout,
-                           restart=restart, should_cancel=should_cancel, never_cancel=never_cancel)
+                           restart=restart, should_cancel=should_cancel, never_cancel=never_cancel, recheck=recheck)
         finally:
             tell_gateway(None)              # however it ended (recorded in the switches table by then)
 
@@ -452,7 +457,8 @@ DRAIN_MAX_S = 600          # how long a switch lets running answers finish befor
 
 
 def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source: str = "", on=None,
-            timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False) -> dict:
+            timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False,
+            recheck=None) -> dict:
     on = on or (lambda ev: None)
     should_cancel = should_cancel or (lambda: False)
     cfg = SP.load()
@@ -497,6 +503,10 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
     rec.update(warm=warm, estimate_s=est, ram_need_gib=need, ram_avail_gib=round(avail, 1))
     on({"type": "plan", "preset": name, "from": rec["from"], "warm": warm, "estimate_s": est, "ram_need_gib": need,
         "ram_avail_gib": round(avail, 1), "low_ram": avail < need})
+    if never_cancel and avail < need:
+        # an app's switch to a preset that would not fit: refused before anything is held (the console may still try)
+        raise SwitchRefused("low_ram", f"{name} needs about {need:.0f} GiB of RAM and about {avail:.0f} GiB are free: "
+                            "the switch was not made")
 
     # 2. hold new requests at the gateway, 3. drain or cancel what runs
     _HOLD["id"] = None
@@ -519,7 +529,10 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
     try:
         if gw is not None:
             _hold_and_drain(name, gw, restart, cancel_inflight and not never_cancel, phase, on, should_cancel, renew,
-                            never_cancel)
+                            never_cancel, recheck)
+        elif recheck is not None:
+            raise SwitchRefused("gateway", "the gateway does not answer, so the switch could not check that nobody is "
+                                "using the server")
     except BaseException as e:
         # cancelled, interrupted or failed while draining: the hold must not outlive the switch
         if _HOLD["id"]:
@@ -539,6 +552,7 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         rec["ended_at"] = time.time()
         _record_switch(rec, source)
         raise SwitchCancelled(rec["error"])
+    on({"type": "committed"})                              # from here the switch goes ahead
     try:
         # 4. stop
         others = [n for n, _ in running() if n != name or restart]
@@ -597,6 +611,16 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         return rec
     except Exception as e:
         rec["error"] = str(e)
+        prev = rec["from"]
+        if prev and prev != name and not restart and prev in cfg["presets"] and prev not in [n for n, _ in running()]:
+            # the preset that ran was stopped and this one did not start: the one that ran starts again, so the server
+            # is not left without a model (new requests stay held meanwhile)
+            back = _restore(prev, name, phase, renew, timeout)
+            rec["restored"] = back
+            first, _, rest = str(e).partition("\n")           # the reason's first line says it (the status shows it)
+            rec["error"] = (f"{first}; {prev} runs again" if back else f"{first}; {prev} did not start again either") + (
+                "\n" + rest if rest else "")
+            raise SwitchError(rec["error"]) from e
         raise
     finally:
         if _HOLD["id"]:
@@ -611,18 +635,61 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
 _HOLD = {"id": None}         # the hold this process's switch has (for the release after an interrupted drain)
 
 
+def _restore(prev: str, failed: str, phase, renew, timeout: float) -> bool:
+    """Start preset `prev` again after the switch to `failed` failed: True once it is loaded."""
+    try:
+        phase("restore", f"Start {prev} again", preset=prev)
+        systemctl("stop", UNIT.format(failed), check=False, timeout=300)
+        unit = UNIT.format(prev)
+        systemctl("reset-failed", unit, check=False)
+        systemctl("start", "--no-block", unit)
+        t = time.time()
+        while time.time() - t < timeout:
+            h = health()
+            if h and h.get("loaded"):
+                return True
+            if unit_state(unit) in ("failed", "inactive") and time.time() - t > 3:
+                return False
+            renew()
+            time.sleep(1.0)
+    except Exception:
+        pass
+    return False
+
+
 class SwitchCancelled(SwitchError):
     pass
 
 
-def _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel, renew, never_cancel=False) -> None:
+class SwitchRefused(SwitchCancelled):
+    """An app's switch given up before anything was stopped (reason: low_ram, busy, others_recent, ... as the gateway's
+    refusals name them): not a failure, and no alert."""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+
+
+class SwitchBusy(SwitchError):
+    """Another process holds the switch lock: nothing was done."""
+
+
+def _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel, renew, never_cancel=False,
+                    recheck=None) -> None:
     """Hold new requests at the gateway, then let running answers finish (or cancel them).  Running answers get
     DRAIN_MAX_S; then they are cancelled, so a stuck generation can't hold every client forever, or with never_cancel
-    (an app's switch) the switch gives up instead.  `should_cancel()` true: give up the switch (the hold is released by
-    the caller)."""
+    (an app's switch) the switch gives up instead.  What runs is read again once the hold is in place: a request let
+    through just before it is waited for like any other.  `recheck()`, once the hold is in place: a refusal gives the
+    switch up at once (SwitchRefused).  `should_cancel()` true: give up the switch (the hold is released by the
+    caller)."""
     phase("hold", "Hold new requests")
     h = gateway("POST", "/hold", {"reason": f"switching to {name}" if not restart else f"restarting {name}", "max_s": 600})
     _HOLD["id"] = (h or {}).get("hold_id")
+    gw = gateway("GET", "/state") or gw
+    if recheck is not None:
+        no = recheck()
+        if no:
+            raise SwitchRefused(str(no.get("reason") or "busy"), str(no.get("message") or "the server is in use"))
     busy = [f for f in (gw.get("inflight") or []) if f.get("kind") in GENERATING and f.get("phase") != "held"]
     if not busy:
         return
@@ -640,8 +707,8 @@ def _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel
         if not left:
             return
         if time.time() - t_drain > DRAIN_MAX_S and never_cancel:
-            raise SwitchCancelled(f"gave up: an answer was still running after {DRAIN_MAX_S // 60} minutes, and an "
-                                  "app's switch never stops one")
+            raise SwitchRefused("busy", f"gave up: an answer was still running after {DRAIN_MAX_S // 60} minutes, "
+                                "and an app's switch never stops one")
         if time.time() - t_drain > DRAIN_MAX_S:
             on({"type": "drain", "left": len(left), "cancelling": True})
             for f in left:
