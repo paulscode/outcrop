@@ -89,7 +89,10 @@ export const inputSpec = InputSpec.of({
   }),
   // the boot preset: the same as the console's Presets page and `outcrop default`
   bootPreset: Value.dynamicSelect(async ({ effects }) => {
-    const presets = await readPresets(effects)
+    // a failure to read them leaves the choice as before the first start (it then changes nothing), not the form broken
+    const presets = await readPresets(effects).catch(
+      () => ({}) as Record<string, string>,
+    )
     const names = Object.keys(presets)
     return {
       name: i18n('Model at start'),
