@@ -88,7 +88,7 @@ def test_the_answer_has_every_field(stack):
     assert q.pop("summary").startswith("IQ3_S pack")
     assert q == {"name": "quality", "model": "qwen3.8-flash-next:quality", "model_id": "qwen3.8-flash-next",
                  "label": "Flash-Next", "context": 262144, "running": True, "default": False, "at_once": 1,
-                 "can_run": True, "kept_ready": 17 if status.machine_ram() >= status.BIG_RAM else 1,
+                 "can_run": True, "kept_ready": 17,  # the running preset: the engine's own RAM (the fake reports a big machine)
                  "speed": {"reads_tok_s": None, "writes_tok_s": None}}
     tok = tokens.find(stack.con, "laptop")
     assert st["you"] == {"token": {"id": tok["id"], "name": "laptop", "scopes": ["inference"], "expires_at": None,
