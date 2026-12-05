@@ -127,8 +127,8 @@ class Net:
     # where the console is on the name a request came in on; a name not listed has no console address in /health.
     console_ports: dict = field(default_factory=dict)
     # Behind StartOS: the server's own .local name and IP addresses among the console's names (no domain, no onion), as
-    # host_key gives them.  StartOS's own interface is, by StartOS's convention (the SDK does not give its address), on
-    # port 443 of these: /health's `startos`.
+    # host_key gives them.  StartOS's own interface is on port 443 of these (the SDK does not give its address; checked
+    # on StartOS 0.4.2.1): /health's `startos`.
     lan_names: frozenset = frozenset()
 
     @property

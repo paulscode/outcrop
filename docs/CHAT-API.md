@@ -501,13 +501,13 @@ feature is `"ca"` in `features`.
 A certificate fetched over plain HTTP proves nothing by itself. Trust it only once its SHA-256 fingerprint (over the
 DER bytes, upper-case hex pairs separated by colons, as `openssl x509 -noout -fingerprint -sha256` prints it) matches one
 you got another way: the `https.ca_sha256` of a pairing's answer, the console's Connect page (HTTPS for apps), or
-`outcrop console ca` on the server. Never put it in the computer's system store. How far the trust reaches depends
+`outcrop console ca` on the server (on StartOS too, where it prints StartOS's root CA and its fingerprint). Never put it in the computer's system store. How far the trust reaches depends
 on how you give it: as the CA of your own requests to this server (Node's `ca` option, an agent for this origin), it
 is trusted for this server alone; to a Node process as `NODE_EXTRA_CA_CERTS`, it is trusted by that process, and by
 whatever inherits its environment, for every name it may sign. The console's CA is name-constrained (critical;
 permitted DNS names and addresses of this server only), so that is still this server; StartOS's root CA is not, and
-signs for any site. Take an unconstrained CA's fingerprint from the person (the Connect page, StartOS), never from a
-pairing answer alone, and say that it will be trusted beyond this server.
+signs for any site. Take an unconstrained CA's fingerprint from the person (the Connect page, `outcrop console ca`,
+StartOS), never from a pairing answer alone, and say that it will be trusted beyond this server.
 
 ## Where the console is, for apps
 
@@ -520,8 +520,8 @@ pairing answer alone, and say that it will be trusted beyond this server.
 - **On Ubuntu:** `https://`, the name the request came in on (its `Host`, without the port), and the console's own
   HTTPS port, `console.port` in `presets.json` (443, left out): `"https://YOUR-SERVER.local/"`,
   `"https://192.168.1.20/"`, `"https://[fd00::20]/"`.
-- **On StartOS:** the port StartOS assigned to the "Web console" interface for that same name, which can differ from
-  name to name and change: `"https://YOUR-SERVER.local:49800/"`.
+- **On StartOS:** the port StartOS assigned to the "Web console" interface for that same name, which can change (on
+  StartOS 0.4.2.1 every name of an interface has the same port): `"https://YOUR-SERVER.local:49800/"`.
 - **Absent** (the key is left out, never null) when the server cannot say: the request's `Host` is missing or is not
   one of the server's names (its `.local` name, its LAN addresses, the names added in its settings; not the address of
   a VPN, tunnel or container bridge it was reached on, which the console's certificate does not cover); on Ubuntu, the
@@ -546,9 +546,9 @@ StartOS", useful when Outcrop itself does not answer:
 It is `https://`, the name the request came in on, and `/` (an IPv6 address in brackets: `"https://[fd00::20]/"`), and
 only for the server's own `.local` name or one of its private IP addresses as StartOS lists them for Outcrop's console.
 It is left out (never null) on Ubuntu, for any other name (a domain, a Tor address, a public address), and for a `Host`
-that is missing or not the server's, as for `console`. It is given **by StartOS's convention** (the dashboard on port
-443 of the server's own `.local` name and addresses): the StartOS SDK does not expose that address to a service, so it
-is still to be checked on a running StartOS. It is not in `features` either: an answer that has `startos` is the
+that is missing or not the server's, as for `console`. The StartOS SDK does not expose that address to a service; it
+is the dashboard on port 443 of the server's own `.local` name and addresses, checked on StartOS 0.4.2.1 for the
+`.local` name, a private IPv4 address and a ULA IPv6 address. It is not in `features` either: an answer that has `startos` is the
 signal. Treat it as the same kind of hint as `console`: open it only in the person's browser, when they ask, and only on
 the name the person gave the app.
 

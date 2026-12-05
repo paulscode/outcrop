@@ -50,28 +50,33 @@ sees each app's own address, so a token can be limited to the address of the dev
 **Pairing** (Connect → Pair a device in the console) works on StartOS as on Ubuntu, with one difference: inside its
 container Outcrop cannot see your LAN's subnet, so a paired token is always limited to the computer's own address. A
 computer whose address changes is paired again, or its token's networks widened on Access. There is no StartOS action
-that opens pairing; open it in the console.
+that opens pairing: open it in the console, or with `outcrop pair open` from the server over SSH
+(`sudo start-cli package attach outcrop --name outcrop --user outcrop -- outcrop pair open`).
 
 **HTTPS for apps:** the API's HTTPS interface uses StartOS's certificate, which chains to your StartOS server's root
 CA. Outcrop asks StartOS for that root at every start and serves it at `http://YOUR-SERVER.local:8080/v1/outcrop/ca.crt`;
 `/health` lists the port StartOS assigned to the interface's `.local` name (it can change), and a paired computer gets
-the port for the name it paired under, with the root's fingerprint. The Connect page shows the fingerprint. If StartOS does not give the root, the route answers 404 and the
-Connect page says so: download the root CA from StartOS itself and trust it on the computer.
+the port for the name it paired under, with the root's fingerprint. StartOS 0.4.2.1 gives every name of an interface
+(its `.local` name, its IP addresses) the same HTTPS port: the port is per interface, not per name. Outcrop still
+keeps one port per name, which gives the same answer there. The root Outcrop serves is StartOS's own root CA, byte for
+byte (the one in `/usr/local/share/ca-certificates/startos-root-ca.crt` on the server, with the fingerprint StartOS
+gives as its `caFingerprint`). It is not name-constrained: it can sign for any site, so trust it on a computer only as
+the CA of its requests to this server. The Connect page shows the fingerprint, and `outcrop console ca` on the server
+prints the root and its fingerprint. If StartOS does not give the root, the route answers 404 and the Connect page
+says so: download the root CA from StartOS itself and trust it on the computer.
 
 **Where the console is:** `/health`'s `console` gives an app the web console's HTTPS address on the name it asked under,
 with the port StartOS assigned to the "Web console" interface for that name (Outcrop learns them at every start, as for
 the API's HTTPS). For a name StartOS did not list there, `/health` leaves `console` out. `/health`'s `startos` gives
 StartOS's own interface as `https://NAME/` for the server's `.local` name and private IP addresses (never a domain, a
-Tor address or a public address), by StartOS's convention (the dashboard on 443 of the server's own `.local` name and
-addresses): the SDK does not expose that address, so it is to be checked on a running StartOS
+Tor address or a public address). The SDK does not expose that address; checked on StartOS 0.4.2.1, the dashboard is
+at `https://NAME/` for the server's `.local` name, its private IPv4 address and its ULA IPv6 address
 ([CHAT-API.md](CHAT-API.md#where-the-console-is-for-apps)).
 
-Not yet checked on a running StartOS server (written against the SDK 4.1.0's types and source only): that
-`sdk.getRootCa` returns the root that signs the HTTPS interface's certificate; that the HTTPS and console interfaces'
-address lists hold one SSL entry per name with its port (a missing port is taken as 443); that the names there are
-the ones apps put in `Host`; and that StartOS's own interface is at `https://NAME/` for the `.local` name and the
-private IP addresses among them (`/health`'s `startos`). Until then, compare the fingerprint on the Connect page with
-the one StartOS shows for its root CA.
+Checked on StartOS 0.4.2.1: `sdk.getRootCa` returns the root that signs the HTTPS interface's certificate, StartOS's
+own root CA; one HTTPS port per interface for all of its names; StartOS's dashboard at `https://NAME/` for the `.local`
+name and private addresses; `outcrop pair open` through `start-cli package attach`. Not yet checked (written against
+the SDK 4.1.0's types and source only): that an address entry without a port means 443.
 
 ## What is different from Ubuntu
 
@@ -79,7 +84,8 @@ the one StartOS shows for its root CA.
   Outcrop secures: tokens, the API, the console's HTTPS.
 - **HTTPS** for the console comes from StartOS, with StartOS's certificate. There is no `http://YOUR-SERVER.local/ca`
   page: trust StartOS's root CA on your devices instead (StartOS's own docs show how).
-- **No desktop**: `outcrop desktop` and the console's certificate commands are for Ubuntu servers.
+- **No desktop**: `outcrop desktop` and `outcrop console tls` are for Ubuntu servers. `outcrop console ca` prints
+  StartOS's root CA (the one the API's HTTPS port uses) and its fingerprint.
 - **Memory.** StartOS keeps a share of the RAM for itself and starts reclaiming its services' memory at about 90% of
   the rest. Outcrop stays below that line, so it has a few GiB less than on Ubuntu: about 25 GiB of 32 GB, and about
   52 GiB of 64 GB. With 64 GB, the `quality` preset therefore runs in low-RAM mode, reading some of its model from
