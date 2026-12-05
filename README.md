@@ -138,9 +138,10 @@ outcrop token create home-assistant --listener ollama --cidr 192.168.1.20
 - **The model.** `qwen3.8-flash-next`, the server's own name, is answered by whatever model runs, as is any name the
   server does not know. A request that names another of the server's models (`qwen3.8-27b`, the dense model, while a
   Flash-Next preset runs, or a Flash-Next preset's alias such as `qwen3.8-flash-next:speed` while the dense one runs)
-  gets a 409: it never switches the model, which changes it for everyone. The console switches it. An app that saved
-  one of those names should use `qwen3.8-flash-next` instead ([docs/CHAT-API.md](docs/CHAT-API.md), "Which model
-  answers").
+  gets a 409: it never switches the model, which changes it for everyone. The console switches it, or an app you allow
+  to (the `switch` scope, when nobody else is using the server: [docs/CHAT-API.md](docs/CHAT-API.md), "An app switches
+  the model"). An app that saved one of those names should use `qwen3.8-flash-next` instead
+  ([docs/CHAT-API.md](docs/CHAT-API.md), "Which model answers").
 - **One request at a time.** Others wait their turn. The engine is fastest with one stream.
 - **Tokens** can be limited to one port, to addresses, to a scope, to a rate, and can expire.
   [docs/SECURITY.md](docs/SECURITY.md) has the details, and [docs/CONNECT-WEB.md](docs/CONNECT-WEB.md) how apps can use

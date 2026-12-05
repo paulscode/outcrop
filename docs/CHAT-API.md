@@ -8,9 +8,9 @@ All calls need the console session, or an admin API token as `Authorization: Bea
 `X-Outcrop` header, and it never counts as the password entered again). Changes need the usual `X-Outcrop: 1` header and JSON bodies, exactly as the rest of
 the console does (`api.post` in `web/src/lib/api.ts`).
 
-Two calls here are for apps, on the API's ports instead (with [which model answers](#which-model-answers-for-apps)):
-[the server's status](#the-servers-status-for-apps) and
-[a token revoking itself](#a-token-revokes-itself-for-apps).
+Some calls here are for apps, on the API's ports instead (with [which model answers](#which-model-answers-for-apps)):
+[the server's status](#the-servers-status-for-apps),
+[a token revoking itself](#a-token-revokes-itself-for-apps) and [an app switching the model](#an-app-switches-the-model-for-apps).
 
 ## Objects
 
@@ -229,7 +229,7 @@ needs no token, says whether the server is up.
 
 ```ts
 interface Status {
-  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca'], as /health has them
+  server: { version: string; features: string[] } // features: ['status', 'self-revoke', 'pairing', 'ca', 'switch'], as /health has them
   engine: {
     state: 'ready' | 'loading' | 'switching' | 'unavailable' // /health's status, with ready for 'ok'
     reason: string // why it is not ready, in words; '' when it is
@@ -280,8 +280,12 @@ interface Status {
     // your generations in flight (chat, messages, responses, Ollama chat and generate), the oldest first; not a count
     // of tokens, the model list or a web tool call
     requests: Request[]
-    // whether this token may switch the server's model: true, or why not.  Always 'scope' for now: no token may yet
-    may_switch: true | 'scope' | 'others_recent' | 'busy' | 'switching' | 'disabled'
+    // whether this token may switch the server's model now (POST /v1/outcrop/switch): true, or why not, by the same
+    // rules as the switch's refusals (an app switches the model, below).  Its kind of refusal: scope (the token lacks
+    // the switch scope), disabled (Apps may switch the model is off), switching, not_ready, busy, others_recent
+    may_switch: true | 'scope' | 'disabled' | 'switching' | 'not_ready' | 'busy' | 'others_recent'
+    // this token's last request to switch, of the last 10 minutes, and what became of it; null when none
+    switch_request: SwitchRequest | null
   }
   web: { enabled: boolean } // this token may use the web tools (CONNECT-WEB.md) and Internet access is on
 }
@@ -319,6 +323,19 @@ interface Switch {
 // who started a switch, never a name: you (this token), another app (another token), or the server (the console, a
 // schedule, the command line, Telegram)
 type By = 'you' | 'another app' | 'the server'
+
+interface SwitchRequest {
+  id: number
+  to: string // the preset asked for
+  at: number // when it was asked (unix seconds)
+  // waiting: for the console to take it (a second at most); started: the switch runs (engine.switch, then
+  // engine.last_switch, say the rest); refused: the console checked again and the rules said no; expired: the console
+  // did not take it within 30 seconds (it is not running)
+  state: 'waiting' | 'started' | 'refused' | 'expired'
+  // refused or expired: why (may_switch's words, switching also for a switch the console started meanwhile, gateway
+  // when the console could not ask it, console when it expired); null otherwise
+  reason: string | null
+}
 
 interface Request {
   rid: string // the request's X-Request-Id
@@ -388,7 +405,8 @@ interface Request {
   may keep fewer than this says; `kept_ready` falls then, from what the cache did.
 - **Presets and switches.** `presets[].kept_ready` and `presets[].speed` describe a preset before anyone switches to it.
   `engine.switch` says where a switch is while it runs; the gateway has it from the console, so it is null when the
-  console does not say (a switch it has said nothing of for 15 minutes is taken as over). `engine.last_switch` is the
+  console does not say (a switch it has said nothing of for 15 minutes is taken as over). While an app's request waits
+  for the console to take it (a second at most), it is there too, with phase `waiting`. `engine.last_switch` is the
   last switch that ended, also one that failed (`ok: false`), from the console's record.
 - **speed** is the gateway's own measurement, from the engine's timings at the end of each answer of the preset that runs
   now: OpenAI chat and Responses answers for both; Ollama answers for writing only (they do not say how much of the
@@ -403,7 +421,7 @@ interface Request {
 
 ```json
 {
-  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca"]},
+  "server":  {"version": "0.1.0", "features": ["status", "self-revoke", "pairing", "ca", "switch"]},
   "engine":  {"state": "ready", "reason": "", "since": 1794019006.2, "preset": "speed",
               "model": "qwen3.8-flash-next", "running_model": "qwen3.8-flash-next", "context": 262144, "images": true,
               "kind": "strata", "switch": null,
@@ -427,7 +445,7 @@ interface Request {
           "requests": [{"rid": "req_9f2c41d07a1b", "conversation": "session-5af7", "phase": "reading", "ahead": 0,
                         "started_at": 1794019001.4, "held_ms": 0, "reading_for_s": 16.5,
                         "prompt_tokens": 12200, "prompt_read": null, "written": 0}],
-          "may_switch": "scope"},
+          "may_switch": "scope", "switch_request": null},
   "web": {"enabled": false}
 }
 ```
@@ -476,11 +494,12 @@ after a switch: give it `qwen3.8-flash-next`, which is never refused.
 
 **The 409** is in the route's own format, and says what runs (to a request without a token, while the API is open or
 with the token-less Ollama option, only that the model is not running, without `outcrop`). A switch changes the model for everyone, so a request never
-starts one; the console does (the Presets page, `outcrop switch`). A request that waits during a switch is checked when
+starts one; the console does (the Presets page, `outcrop switch`), or an app allowed to
+([an app switches the model](#an-app-switches-the-model-for-apps)). A request that waits during a switch is checked when
 it is let go, against the model that runs then.
 
 ```json
-{"error": {"message": "qwen3.8-27b is not running: this server runs speed (qwen3.8-flash-next). Switching changes the model for everyone: use the Outcrop console",
+{"error": {"message": "qwen3.8-27b is not running: this server runs speed (qwen3.8-flash-next). Switching changes the model for everyone: use the Outcrop console, or an app allowed to switch",
            "type": "invalid_request_error", "code": "model_not_loaded"},
  "outcrop": {"running": "speed", "requested": "dense"}}
 ```
@@ -507,6 +526,76 @@ Continue, the OpenAI SDKs, which keep unknown keys on the page object) show noth
 
 Ollama's `/api/tags` and `/api/ps` list what runs, with the server's own name first (`qwen3.8-flash-next:latest`),
 also while the dense model runs.
+
+## An app switches the model, for apps
+
+The server runs one model at a time, for everyone. An app allowed to may switch it, by asking explicitly: a request
+that names another model never switches it (it gets a 409, [above](#which-model-answers-for-apps)). `/health` lists
+`"switch"` in its `features` on servers that have the call; the status's `you.may_switch` says whether this token may
+switch now, and if not why, by the same rules as the call itself.
+
+**Who may.** A token with the `switch` scope (or `admin`), on a server whose owner allows apps to: **Apps may switch the
+model** (StartOS's Configure, the console's Settings under "Answers and memory", `outcrop setting app_switch idle`) is
+off by default, and while it is off every token is refused. A token gets the scope on the console's Tokens page ("Switch
+the model"), with `outcrop token create NAME --scope inference,switch`, or by pairing: an app asks for it with
+`"wants": ["inference", "switch"]`, and the approver sees it on its own line and can leave it out.
+
+**The polite rule.** The switch is refused, not queued, unless at that moment no answer is running or waiting at the
+engine (the app's own included) and no other caller has had an answer started in the last 5 minutes (the status's
+`conversations.recent.others`). It never cancels anyone's answer and never changes the boot preset: the next start of
+Outcrop runs the boot preset again (**Model at start** in StartOS's Configure, the console's Presets page, `outcrop
+default`). It cannot be undone by the app either, except by switching back under the same rule.
+
+**`POST /v1/outcrop/switch`** `{"preset": "dense"}`, or `{"model": "qwen3.8-27b"}` (a model's ID means its boot preset
+when that runs it, else its first preset; a preset's alias, `qwen3.8-27b:dense`, means that preset; one of the two, not
+both). On the API port (`:8080`) and its HTTPS twin, not the Ollama port; a JSON body of 1 KiB at most. It is never held
+during a switch and counts against none of the token's own limits; it has its own (below). No row goes in the request
+log; the token's last use is noted.
+
+- **202** once the request is written for the console, which runs every switch and takes it within a second:
+
+  ```json
+  {"switch": {"to": "dense", "from": "speed", "started_at": 1794019006.2, "estimate_s": 27.5},
+   "request": {"id": 12, "state": "waiting"}}
+  ```
+
+  `estimate_s` is the median of the last switches to that preset, null before the first. From here the status says the
+  rest: `engine.switch` (phase `waiting` until the console takes it, then the console's phases, by `you`),
+  `you.switch_request` (`started`, or `refused` when the console checked the rules again and something had changed in
+  that second, with the reason), then `engine.last_switch`. The switch itself takes about 30 s on the two-card servers;
+  every conversation then reads its whole prompt again on the new model.
+- Every refusal carries `outcrop.reason`, in the OpenAI error format:
+
+  | Status | `outcrop.reason` | When |
+  | --- | --- | --- |
+  | 403 | `scope` | the token has neither `switch` nor `admin` (`error.code`: `switch_not_allowed`) |
+  | 403 | `disabled` | Apps may switch the model is off (`switch_not_allowed`) |
+  | 400 | `unknown` | no such preset or model on this server, or neither or both of `preset` and `model` (`invalid_request`) |
+  | 400, 413, 408 | `invalid` | not a JSON object, over 1 KiB, or too slow to arrive |
+  | 409 | `same` | that preset runs already (`switch_refused`, as every 409 here) |
+  | 409 | `not_downloaded`, `boot_only` | its model is not on the disk (Models to keep: the boot preset's only); `presets[].can_run` says so beforehand |
+  | 409 | `switching` | a switch is in progress or waits for the console (anyone's), or the server holds new requests |
+  | 409 | `not_ready` | the engine is not running (starting, or stopped) |
+  | 409 | `busy` | an answer is running or waiting at the engine, yours included |
+  | 409 | `others_recent` | someone else had an answer in the last 5 minutes; `outcrop.others_last_at` is when (unix seconds), `outcrop.retry_at` when the window clears unless they ask again |
+  | 429 | `rate` | one switch a token a minute (a refused one does not count), and ten asks a minute; `Retry-After` |
+  | 503 | `unavailable` | the server cannot write its database; `Retry-After` |
+
+  ```json
+  {"error": {"message": "someone else used this server 2 minutes ago: an app switches the model only when nobody else has used it for 5 minutes, so it does not change under them (the Outcrop console can switch it if they agree)",
+             "type": "invalid_request_error", "code": "switch_refused"},
+   "outcrop": {"reason": "others_recent", "others_last_at": 1794018880.3, "retry_at": 1794019180.3}}
+  ```
+- A token without a usable key gets a 401, also while the API is open and with the token-less Ollama option, and so
+  does a request that carries a key that is no token beside a valid one.
+- Every accepted request is in the audit log (`switch.ask`), and so is what the console did with it (`switch.app`); the
+  switch is in the switches table and the audit log (`preset.switch`). All of them name the token by its ID
+  (`token:Ab12Cd34`), never by its name; other apps see only `"another app"`.
+
+```sh
+curl -s http://YOUR-SERVER.local:8080/v1/outcrop/switch -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"preset": "dense"}'
+```
 
 ## A token revokes itself, for apps
 
@@ -551,7 +640,8 @@ pairing in your console first" instead of failing. The rules and what they defen
 **The flow:**
 
 1. `GET /health`. With `"pairing": "closed"`, tell the person to open it (Connect → Pair a device), then ask again.
-2. `POST /v1/outcrop/pair` with `{"name": "my-laptop", "wants": ["inference"]}` (`"web"` too for the web tools).
+2. `POST /v1/outcrop/pair` with `{"name": "my-laptop", "wants": ["inference"]}` (`"web"` too for the web tools,
+   `"switch"` to [switch the server's model](#an-app-switches-the-model-for-apps)).
    Show the `code` it returns (`WXYZ-4821`) and the time left; keep the `id` and the `secret` to yourself.
 3. `POST /v1/outcrop/pair/collect` with `{"id": …, "secret": …}` every `poll_s` seconds (2), from the same address
    (for IPv6, the same /64) and over the same address family. A 202 says it still waits; the 200 carries the token,
@@ -561,12 +651,13 @@ Both are on the API port (`:8080`) and its HTTPS twin, not the Ollama port, and 
 most. Send no `Origin` and no `Sec-Fetch-Site` header, and a `Host` that is one of the server's names: anything else is
 a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
 
-**`POST /v1/outcrop/pair`** `{"name": string, "wants"?: ["inference"] | ["inference", "web"] | ["web"]}`
+**`POST /v1/outcrop/pair`** `{"name": string, "wants"?: string[]}`: `inference`, `web`, `switch`, each once
 
 - `name`: 1 to 64 letters, digits, spaces or `. _ @ -`, starting with a letter or digit (a token's name). Checked now:
   400 `invalid_name`.
-- `wants`: what the token may do; `["inference"]` when left out. Anything but `inference` and `web` (`admin`,
-  `telemetry`) is a 400 `invalid_wants`.
+- `wants`: what the token may do; `["inference"]` when left out. Anything but `inference`, `web` and `switch` (`admin`,
+  `telemetry`), or one of them twice, is a 400 `invalid_wants`. The approver sees each on its own line and may grant
+  less; the collected token's `scopes` say what was granted.
 - **201:** `{"id": "pr_…", "code": "WXYZ-4821", "secret": "…", "name": "my-laptop", "wants": ["inference"],
   "expires_at": 1794019600.0, "expires_in": 587, "poll_s": 2}`. `expires_at` is when the window closes, and the request
   with it unless approved by then.

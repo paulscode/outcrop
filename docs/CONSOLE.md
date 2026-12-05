@@ -31,14 +31,14 @@ Once every device you use has the CA, turn on HSTS in Settings (it makes browser
 | Live | A five-minute river of requests coloured by phase (waiting, reading the prompt, thinking, answering, held, refused), each request in flight with its progress and a cancel button, and the latest finished ones |
 | Requests | The request log: search and filters, and a drawer with each request's timings, engine figures and, when capture was on, its bodies |
 | Presets | Each preset's quality, measured speeds, how warm its files are and how long a switch should take; switch now or when idle with the launch sequence, set the boot default, the switch history, scheduled switches, and the presets.json editor |
-| Access | Enforced or open (with a countdown and who and where it applies to), tokens with their 30-day use, create, import, edit, rotate, revoke; refused requests, requests without a token, and requests let in on a token beside a key that is no token, by address (an IPv6 /64 as one), with the token when one was refused for its port, network or scope, or its key was revoked, expired or rotated away, or when one was let in beside a key that is no token; the token-less Ollama option and CORS |
+| Access | Enforced or open (with a countdown and who and where it applies to), tokens with their 30-day use, create, import, edit, rotate, revoke (a token may be given "Switch the model", the `switch` scope); refused requests, requests without a token, and requests let in on a token beside a key that is no token, by address (an IPv6 /64 as one), with the token when one was refused for its port, network or scope, or its key was revoked, expired or rotated away, or when one was let in beside a key that is no token; the token-less Ollama option and CORS |
 | Connect | Pick an app, make its token, copy the exact settings (or scan a QR code); it lights up when the app's first request arrives. "Web search for your apps" makes a token with the `web` scope and shows the MCP settings ([CONNECT-WEB.md](CONNECT-WEB.md)). "Pair a device" opens pairing for ten minutes: a computer asks (`fieldbook setup`), you approve it by typing the last four characters of the code on its screen, and its token goes straight to it ([SECURITY.md](SECURITY.md#pairing); on the server, `outcrop pair`). "HTTPS for apps" shows the API's HTTPS port and its CA's fingerprint |
 | Playground | Chat with thinking, tools and pictures, per-message speed and expert-cache figures, "view as code", and two settings side by side |
 | Lab | Benchmarks from the browser with a live log, their history (and the command line's, imported from bench/results), and any two runs compared against a noise band |
 | System | The security posture with a fix for anything that fails, the GPU's other users and its temperature, history charts from 15 minutes to 30 days, energy by day, hardware, software, services and ports |
 | Logs | The journal of every LLM service and the engine's log, live, with search and pause |
 | Timeline | Everything that happened (switches, sign-ins, token changes, the API opened or closed, alerts, benchmarks): the audit log |
-| Settings | Answers and memory (exact answers, the longest conversation, the models to keep: see "Settings for every preset" below), chat (internet access for the chat and apps, web on for new chats, ask before opening pages, suggested spaces, tool limits, export), password and sessions, alerts and Telegram (with commands), capture mode, energy price, backups, the CA certificate and HSTS |
+| Settings | Answers and memory (exact answers, the longest conversation, the models to keep, whether apps may switch the model: see "Settings for every preset" below), chat (internet access for the chat and apps, web on for new chats, ask before opening pages, suggested spaces, tool limits, export), password and sessions, alerts and Telegram (with commands), capture mode, energy price, backups, the CA certificate and HSTS |
 
 Press Ctrl+K (⌘K on a Mac) anywhere for the command palette: "switch to speed", "open the API for 15 min", "new token
 for n8n", "copy the Anthropic base URL".
@@ -137,7 +137,7 @@ unless capture names the console's token: deleting a chat must remove its text.
 
 ## Settings for every preset
 
-Four choices apply to the presets, each explained where it is chosen, with the recommended one as the default:
+Five choices apply to the presets, each explained where it is chosen, with the recommended one as the default:
 
 | Setting | Choices | What it trades |
 | --- | --- | --- |
@@ -145,11 +145,12 @@ Four choices apply to the presets, each explained where it is chosen, with the r
 | Longest conversation (`context`) | profile (the default), 131072, 262144 | Every preset's context limit, except the 1M presets'. The memory for it is set aside in advance, so a shorter one leaves more RAM for the experts |
 | Dense model: conversations at once (`dense_slots`) | 1 (the default), 4 | Only for the two-card profiles' dense preset: one conversation with drafts (18 to 28 tok/s), or four at once without them (about 33 tok/s together, 32,768 tokens each) |
 | Models to keep (`packs`) | all (the default), boot | Every pack the hardware profile offers, or only the boot preset's: about 120 GB instead of 230 GB and up, with one preset at a time ([PROFILES.md](PROFILES.md)). It takes effect when the models are next downloaded: `./setup.sh`, or the next start on StartOS |
+| Apps may switch the model (`app_switch`) | no (the default), idle | Whether an app whose token has the `switch` scope may switch the server's model, only when no answer runs and nobody else has used the server for 5 minutes ([CHAT-API.md](CHAT-API.md#an-app-switches-the-model-for-apps), [SECURITY.md](SECURITY.md#api-tokens)). It applies at once: nothing restarts |
 
 They are in presets.json's `settings` section, which applying a hardware profile keeps, and the same on the Settings page,
 on the command line (`outcrop setting`, `outcrop setting exact_answers on`) and under Configure on StartOS. A running
 preset takes them when restarted: the Settings page says when it still runs with the earlier ones and offers the restart
-(StartOS restarts Outcrop by itself).
+(StartOS restarts Outcrop by itself). Apps may switch the model is the exception: the gateway reads it at once.
 
 ## Editing presets
 

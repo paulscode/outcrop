@@ -112,6 +112,23 @@ conversations at once**: one at a time with drafts (the default), or four at onc
 Overview shows the two cards working together, each step of the drafts, and how deep the conversation is.
 A two-card server set up with an earlier version gets the preset with **Update hardware settings**.
 
+## The model at start, and apps switching it
+
+**Configure** has two choices about which model runs:
+
+- **Model at start**: the preset Outcrop runs when it starts, and so its model (on a two-card server, a Flash-Next preset
+  or the dense one). It is the boot preset the console's Presets page and `outcrop default` set, and Configure shows
+  what any of them chose last. It takes effect at the next start; nothing restarts when you change it. With **Models to
+  keep** set to the boot preset's only, that start downloads its pack and removes the old one.
+- **Apps may switch the model**: off by default ("No: only the console switches it"). When on ("When nobody else is
+  using it"), an app whose token has the `switch` scope (a pairing can ask for it; you see it and can leave it out when
+  you approve) may switch the model, and only when no answer is running and nobody else has used the server in the last
+  5 minutes ([CHAT-API.md](CHAT-API.md#an-app-switches-the-model-for-apps)). It applies at once; nothing restarts. It
+  is the console's Settings choice of the same name, and `outcrop setting app_switch`.
+
+An app's switch never changes the Model at start: after a restart, or an update of Outcrop, the server runs the Model at
+start again.
+
 ## Models to keep
 
 Each preset runs a model pack: with its prepared files, about 77 GB for `speed`'s, 94 GB for `balanced`'s and 109 GB for
@@ -119,8 +136,8 @@ Each preset runs a model pack: with its prepared files, about 77 GB for `speed`'
 
 - **Every pack the hardware profile offers** (the default): switching between presets takes a minute or two.
 - **Only the boot preset's**, for a small disk (about 120 GB with `speed`): only that preset runs, and the console
-  refuses a switch to another, saying why. To change preset, make another one the boot preset (the console's Presets
-  page or `outcrop default NAME`) and restart Outcrop: the start removes the old pack, then downloads the new one.
+  refuses a switch to another, saying why. To change preset, make another one the boot preset (**Model at start**
+  under Configure, the console's Presets page or `outcrop default NAME`) and restart Outcrop: the start removes the old pack, then downloads the new one.
 
 Outcrop chooses the second at the first start when the disk is too small for every pack, with 10% to spare.
 

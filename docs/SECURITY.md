@@ -48,7 +48,20 @@ from Strata too.
   grant nothing.
 - **Scopes:** `inference` (chat, messages, responses, token counting, the model list, the Ollama API), `telemetry`
   (read-only metrics), `admin` (Strata's own controls: load and unload, settings, config, slots, `/status`), `web` (the web tools for
-  apps, `POST /tools/mcp`). An admin token can do everything.
+  apps, `POST /tools/mcp`), `switch` (switching the server's model, `POST /v1/outcrop/switch`, under the polite rule
+  below, and only while the setting **Apps may switch the model** allows apps to). An admin token can do everything.
+- **The `switch` scope is narrow.** It starts a switch to another preset of this server, and nothing else: it cannot
+  cancel anyone's request, change a setting, change the boot preset or restart Outcrop. The **polite rule**: the gateway
+  refuses the switch, rather than queueing it, unless no answer is running or waiting at the engine (the app's own
+  included) and no other caller (another token, or an address without one) has had an answer started in the last 5
+  minutes. The console, which runs every switch, checks the rule again when it takes the request (within a second), and
+  the switch it then runs never cancels an answer: one that started in that second is let finish, and after 10 minutes
+  the switch gives up instead of cancelling it. One switch a token a minute, ten asks a minute. Not covered: someone
+  whose own app is idle for more than 5 minutes between two answers (a long tool run, a person reading); their next
+  answer comes from the other model, as after any switch. **Apps may switch the model** is off by default (StartOS's
+  Configure, the console's Settings, `outcrop setting app_switch`); while off, the endpoint refuses every token, admin
+  tokens included. Each request is in the audit log (`switch.ask`, `switch.app`) and the switch in the switches table,
+  by `token:<id>`, never by name.
 - **Rotate** gives a token a new secret and keeps its name, history and settings. The old secret works for the grace you
   choose (none, 1 h, 24 h or 7 days).
 - **Revoke** takes effect within a second: `outcrop` tells the gateway at once, and the gateway also polls the database's
@@ -90,6 +103,7 @@ outcrop token import NAME < value.txt       # keep a key your apps already use
 | public | `GET /` and Strata's page assets (`/web/*`, `/fonts/*`); `GET /health`; `GET /v1/outcrop/ca.crt` (the CA of the API's HTTPS port, 8080 only); `OPTIONS` | nothing |
 | pair | `POST /v1/outcrop/pair`, `/v1/outcrop/pair/collect` (8080 and its HTTPS twin only) | no token: an open pairing window and pairing's own rules ([Pairing](#pairing)); never from a browser |
 | self | `GET /v1/outcrop/status`, `DELETE /v1/outcrop/token` (both ports) | any valid token, whatever its scopes; never without one, not even while open or with the token-less option, nor beside a key that is no token |
+| switch | `POST /v1/outcrop/switch` (8080 and its HTTPS twin only) | `switch` or `admin`, and the setting Apps may switch the model; never without a token, nor beside a key that is no token; the polite rule ([API tokens](#api-tokens)) |
 | inference | `POST /v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/responses` (and sub-paths), `/v1/images/generations`; `GET /v1/models`, `/models`, `/v1/images/files/*`; on 11434: `/api/tags`, `/api/show`, `/api/chat`, `/api/generate`, `/api/version`, `/api/ps` and the `/v1` chat routes | `inference` or `admin` |
 | telemetry | `GET /metrics`, `/metrics/prometheus`, `/v1/telemetry`, `/v1/status`, `/slots`, `/props` | `telemetry` or `admin` |
 | admin | `POST /load`, `/unload`, `/v1/load`, `/v1/unload`, `/v1/vram`, `/settings`, `/config`, `/slots/*`; `GET /status`, `/config`, `/settings`, `/mcp`, `/api/requests`, `/tool-media/*` | `admin` |
@@ -102,8 +116,8 @@ every route. Credentials are read from `Authorization: Bearer …` or `x-api-key
 API's own error format (OpenAI, Anthropic, Ollama), so SDKs show a readable message.
 
 `/health` is public and carries what Strata's own `/health` does (model name, context, picture support, loaded), which
-Strata's chat page needs, plus the auth mode, `features` (`["status", "self-revoke", "pairing", "ca"]`: the status
-endpoint, a token revoking itself, pairing and the CA route exist; `console` and `startos` are not features, an answer
+Strata's chat page needs, plus the auth mode, `features` (`["status", "self-revoke", "pairing", "ca", "switch"]`: the
+status endpoint, a token revoking itself, pairing, the CA route and an app's switch exist; `console` and `startos` are not features, an answer
 that has them is the signal), whether a pairing window is open (`pairing`), the API's HTTPS port with where its CA is (`https`, no
 fingerprint: it travels over plain HTTP), where the web console is (`console`) and, on StartOS, where StartOS's own
 interface is (`startos`). These are hints for an app's "Open Outcrop Console" and "Open StartOS", given without a
@@ -158,8 +172,8 @@ someone signed in to the console saying yes.
 | Pairing answers | only while a window is open; otherwise both endpoints answer 403 and store nothing |
 | A window | 10 minutes at most; closed when you close it, when the gateway restarts, and once its one computer is approved unless you chose "more than one computer" |
 | Who opens it | someone signed in to the console (Connect → Pair a device); `outcrop pair open` on the server |
-| What can be asked for | `inference`, `web`; anything else is refused before it reaches your list |
-| What is granted | what was asked for, or less; `web` needs your password again, as for any token |
+| What can be asked for | `inference`, `web`, `switch`; anything else is refused before it reaches your list |
+| What is granted | what was asked for, or less: each on its own line of the approval (the console's dialog, `outcrop pair list`), which you can untick (`outcrop pair approve CODE --scope inference`); `web` needs your password again, as for any token. `switch` lets the computer switch the server's model under the polite rule ([API tokens](#api-tokens)), and only while Apps may switch the model is on |
 | The token works | on the API port and its HTTPS twin, not the Ollama port; from the LAN subnet the request came from (by default) when that is a real LAN address, else only from its address |
 | Waiting at once | 5 in a window, 3 from one address (an IPv6 /64 counts as one address) |
 | Asking | 6 a minute from one address (or /64), then 429 |
