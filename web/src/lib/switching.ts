@@ -60,6 +60,7 @@ export const PHASE_HELP: Record<string, string> = {
   gpu_cache: 'Copies the most-used experts into the GPU expert cache in VRAM.',
   final: 'Warms up and runs the first-answer check.',
   ready: 'The engine answers; held requests are released.',
+  restore: 'The new preset did not start: the one that ran starts again, so the server is not left without a model.',
 }
 
 export interface SwitchProgress {
@@ -117,7 +118,8 @@ export function switchProgress(sw: SwitchState, now = Date.now() / 1000): Switch
       detail,
     })
   })
-  if (!finished) {
+  // restore: the switch failed and the preset that ran starts again; the new preset's phases will not come
+  if (!finished && rows[rows.length - 1]?.key !== 'restore') {
     const seen = new Set(rows.map((r) => r.key))
     const lastIdx = rows.length ? PHASE_ORDER.indexOf(rows[rows.length - 1].key) : -1
     for (const k of PHASE_ORDER) {

@@ -22,12 +22,16 @@ export const v_0_1_0_5 = VersionInfo.of({
       'next start.\n\n' +
       'For apps: /v1/models lists what runs, and the other presets beside it; the status describes every preset ' +
       '(its model, whether it can run, how fast it was), the switch in progress and the last one, and what a ' +
-      'conversation kept ready takes of the engine’s memory.',
+      'conversation kept ready takes of the engine’s memory.\n\n' +
+      'If you go back to 0.1.0:4: a token given the switch scope keeps working, but its scopes cannot be edited ' +
+      'there (that version does not know the scope); revoke it and make another instead.',
   },
   migrations: {
     // Nothing to migrate: the database gains a table for apps' requests to switch (console/outcrop/common/migrations,
     // applied at start), presets.json's settings may gain app_switch (off when missing).  0.1.0:4 ignores both; its
-    // preset editor names app_switch as a setting it does not know until the setting is removed from the file.
+    // preset editor names app_switch as a setting it does not know until the setting is removed from the file, and
+    // editing the scopes of a token that has switch fails there (its console and `outcrop token` do not know the
+    // scope); such a token otherwise works as before.
     up: async ({ effects }) => {},
     down: async ({ effects }) => {},
   },

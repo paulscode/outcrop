@@ -5,6 +5,25 @@ import type { SwitchState } from './types'
 const base: SwitchState = { id: 'sw_1', to: 'balanced', from: 'quality', status: 'running', when: 'now', events: [], started_at: 1000, by: 'dev', restart: false }
 
 describe('the launch sequence', () => {
+  it('lists nothing more to come while the preset that ran starts again', () => {
+    const sw: SwitchState = {
+      ...base,
+      events: [
+        { type: 'phase', phase: 'hold', label: 'Hold new requests', at: 1000 },
+        { type: 'phase', phase: 'stop', label: 'Stop quality', at: 1001 },
+        { type: 'phase', phase: 'start', label: 'Start balanced', at: 1004 },
+        { type: 'phase', phase: 'restore', label: 'Start quality again', at: 1010 },
+      ],
+    }
+    const p = switchProgress(sw, 1020)
+    expect(p.phases.map((r) => [r.key, r.status])).toEqual([
+      ['hold', 'done'],
+      ['stop', 'done'],
+      ['start', 'done'],
+      ['restore', 'current'],
+    ])
+    expect(p.currentLabel).toBe('Start quality again')
+  })
   it('lists the phases done, the current one and the ones to come', () => {
     const sw: SwitchState = {
       ...base,

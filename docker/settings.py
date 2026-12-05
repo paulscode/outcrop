@@ -47,8 +47,11 @@ changed = []
 try:
     for k, v in want.items():
         if k in SP.SETTINGS and str(v) != cur.get(k):
-            SP.set_setting(k, str(v))
+            now = SP.set_setting(k, str(v))
             changed.append(k)
+            import outcrop_control as LC        # as the console's Settings page and `outcrop setting` record it
+            LC.audit("settings.engine", f"setting {k} changed to {now[k]}", actor="startos", source="Configure",
+                     details={"key": k, "from": cur.get(k), "to": now[k]})
     boot = want.get("boot_preset")
     if cfg and boot and boot in (cfg.get("presets") or {}) and boot != boot_preset():
         import outcrop_control as LC
