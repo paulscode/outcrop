@@ -616,7 +616,7 @@ class Gateway:
         held_bytes = 0
         try:
             if route.kind == "health":
-                return await self._health(send, listener, ip, rid, h)
+                return await self._health(send, listener, ip, rid, h, local_ip)
             if route.kind == "status":
                 return await self._status(send, rid, h, decision.token, ip, app)
             if route.kind == "revoke":
@@ -1176,7 +1176,7 @@ class Gateway:
             self._state = (s, time.time())
         return self._state
 
-    async def _health(self, send, listener: str, ip: str, rid: str, h: dict):
+    async def _health(self, send, listener: str, ip: str, rid: str, h: dict, local_ip: str = ""):
         hl = self.health or {}
         w = self.settings.open
         is_open = self.open_for(listener, ip)
@@ -1189,7 +1189,41 @@ class Gateway:
                 if w is not None and time.time() < w.until else None,
                 "gateway": config.VERSION, "features": list(status.FEATURES),
                 "pairing": "open" if self.pairing.is_open(time.time()) else "closed", "https": self.https_info()}
+        console = self.console_url(self._own_host(h, local_ip))
+        if console:
+            body["console"] = console
         await self._plain(send, 200, json_dumps(body), rid, self._cors_headers(h))
+
+    def _own_host(self, h: dict, local_ip: str = "") -> str | None:
+        """The request's Host, without its port, when it is one of this server's names or the address the connection
+        arrived on (as pairing accepts them), as config.host_key gives it; None for no Host or any other.  So nothing this
+        server hands out is built from a name a client made up."""
+        host = policy.host_of(h.get("host"))
+        if not host:
+            return None
+        key = config.host_key(host)
+        names = self.names | {local_ip} if local_ip else self.names
+        return key if key in {config.host_key(n) for n in names} else None
+
+    def console_url(self, host: str | None) -> str | None:
+        """/health's `console`: the web console's address on `host` (one of this server's names, _own_host), or None when
+        this server cannot say.  Behind StartOS's proxy, the HTTPS port StartOS assigned to the console's interface for
+        that very name (net.console_ports, from the package); a name StartOS did not list gets none, rather than a port
+        that may be another's.  Otherwise the console's own HTTPS port, once it has its certificate (as on Ubuntu; the dev
+        console's plain HTTP is not known here)."""
+        if not host:
+            return None
+        n = self.net
+        if n.console_proxied_port:
+            port = n.console_ports.get(host)
+        elif (config.TLS_DIR / "server-chain.pem").exists() and (config.TLS_DIR / "server.key").exists():
+            port = n.console_port
+        else:
+            port = None
+        if not port:
+            return None
+        h = f"[{host}]" if ":" in host else host
+        return f"https://{h}{'' if port == 443 else f':{port}'}/"
 
     # ------------------------------------------------------------------------------------------------- the status
     async def _engine_json(self, path: str) -> dict | None:

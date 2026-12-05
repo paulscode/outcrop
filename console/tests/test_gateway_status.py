@@ -66,7 +66,7 @@ def test_the_answer_has_every_field(stack):
     t = stack.token("laptop")
     st = ask(stack, t)
     assert set(st) == FIELDS
-    assert st["server"] == {"version": config.VERSION, "features": ["status", "self-revoke", "pairing", "ca"]}
+    assert st["server"] == {"version": config.VERSION, "features": ["status", "self-revoke", "pairing", "ca", "console"]}
     e = st["engine"]
     assert set(e) == {"state", "reason", "since", "preset", "model", "context", "images", "kind"}
     assert (e["state"], e["reason"], e["preset"], e["context"], e["images"], e["kind"]) == ("ready", "", "quality", 262144,
@@ -102,7 +102,7 @@ def test_health_says_the_endpoint_exists_and_agrees_on_the_state(stack):
     t = stack.token()
     for url in (stack.url, stack.ollama_url):
         h = httpx.get(url + "/health").json()
-        assert h["features"] == ["status", "self-revoke", "pairing", "ca"] and h["status"] == "ok" and h["loaded"] is True
+        assert h["features"] == ["status", "self-revoke", "pairing", "ca", "console"] and h["status"] == "ok" and h["loaded"] is True
         assert set(h) == {"status", "service", "model", "max_context", "images", "image_generation", "loaded", "api_key",
                           "auth", "open_until", "gateway", "features", "pairing", "https"}
         assert ask(stack, t, url)["engine"]["state"] == "ready"

@@ -123,6 +123,9 @@ class Net:
     # Behind StartOS: the HTTPS port for each name StartOS publishes the API's HTTPS interface under (its .local name,
     # its LAN addresses ...), when they differ; a paired computer is given the one for the name it paired under.
     https_ports: dict = field(default_factory=dict)
+    # Behind StartOS: the web console's HTTPS port for each name StartOS publishes its interface under, so /health can say
+    # where the console is on the name a request came in on; a name not listed has no console address in /health.
+    console_ports: dict = field(default_factory=dict)
 
     @property
     def strata_url(self) -> str:
@@ -161,9 +164,16 @@ def net(cfg: dict | None = None) -> Net:
         console_proxied_port=int(c.get("proxied_port", 0) or 0),
         https_public_port=int(g.get("https_public_port", 0) or 0),
         https_ca=str(g.get("https_ca", "") or ""),
-        https_ports={host_key(k): int(v) for k, v in (g.get("https_ports") or {}).items()
-                     if re.fullmatch(r"[0-9]{1,5}", str(v)) and 0 < int(v) < 65536},
+        https_ports=ports_by_name(g.get("https_ports")),
+        console_ports=ports_by_name(g.get("console_ports")),
     )
+
+
+def ports_by_name(d) -> dict:
+    """A name=port map from presets.json (gateway.https_ports, console_ports): each name as host_key gives it, ports of
+    ASCII digits from 1 to 65535 only; anything else is left out."""
+    return {host_key(k): int(v) for k, v in (d if isinstance(d, dict) else {}).items()
+            if re.fullmatch(r"[0-9]{1,5}", str(v)) and 0 < int(v) < 65536}
 
 
 # interfaces whose addresses are not this server's own names on the LAN (containers' bridges, tailscale, ZeroTier,
