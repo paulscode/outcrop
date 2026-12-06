@@ -58,14 +58,13 @@ def keepalive(sock) -> None:
         return
     with contextlib.suppress(OSError):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-        for name, value in (("TCP_KEEPIDLE", KEEPALIVE_IDLE_S), ("TCP_KEEPINTVL", KEEPALIVE_INTVL_S),
-                            ("TCP_KEEPCNT", KEEPALIVE_CNT)):
-            opt = getattr(socket, name, None)
-            if opt is not None:
-                sock.setsockopt(socket.IPPROTO_TCP, opt, value)
-        opt = getattr(socket, "TCP_USER_TIMEOUT", None)
+    # each option on its own: one the system refuses leaves the others set
+    for name, value in (("TCP_KEEPIDLE", KEEPALIVE_IDLE_S), ("TCP_KEEPINTVL", KEEPALIVE_INTVL_S),
+                        ("TCP_KEEPCNT", KEEPALIVE_CNT), ("TCP_USER_TIMEOUT", int(KEEPALIVE_USER_TIMEOUT_S * 1000))):
+        opt = getattr(socket, name, None)                   # TCP_USER_TIMEOUT in milliseconds
         if opt is not None:
-            sock.setsockopt(socket.IPPROTO_TCP, opt, int(KEEPALIVE_USER_TIMEOUT_S * 1000))     # milliseconds
+            with contextlib.suppress(OSError):
+                sock.setsockopt(socket.IPPROTO_TCP, opt, value)
 
 
 class GatewayProtocol(HttpToolsProtocol):

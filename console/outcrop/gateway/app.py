@@ -1989,7 +1989,9 @@ class Gateway:
             return await refuse(403, "browser_refused", "pairing does not answer web pages: send no Origin or "
                                 "Sec-Fetch-Site header")
         host = policy.host_of(h.get("host"))
-        if not host or host not in (self.names | {local_ip} if local_ip else self.names):
+        # one form per name, as /health compares them (config.host_key): [2001:DB8:0::20] is 2001:db8::20
+        host = config.host_key(host) if host else host
+        if not host or host not in {config.host_key(n) for n in (self.names | {local_ip} if local_ip else self.names)}:
             return await refuse(403, "host_refused", "this server does not answer to that host name (add it to the "
                                 "gateway's hosts if it is yours)")
         ask = route.kind == "pair-ask"
