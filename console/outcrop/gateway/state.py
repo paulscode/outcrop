@@ -96,7 +96,8 @@ class Hub:
     def publish(self, etype: str, /, **data) -> None:
         self.seq += 1
         ev = {**data, "type": etype, "seq": self.seq, "at": data.get("at") or time.time()}
-        self.recent.append(ev)
+        if etype != "request.text":          # an answer's words are passed on, never kept
+            self.recent.append(ev)
         for q in list(self.subs):
             if q.full():
                 try:

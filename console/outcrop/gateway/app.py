@@ -95,6 +95,8 @@ class Flight:
     error: str | None = None
     phase: str = "waiting"
     last_progress: float = 0.0
+    words_seq: int = 0          # the parser's words last sent to the console (request.text)
+    last_words: float = 0.0
     capture_req: bytes | None = None
     capture_resp: bytearray | None = None
     retry_ok: bool = False      # a refused connection to Strata may wait in the hold and try once more
@@ -1096,6 +1098,8 @@ class Gateway:
             ct = resp.headers.get("content-type", "")
             if f.route.kind in policy.GENERATING:
                 f.parser = streams.Parser(f.route.dialect, f.route.kind, ct)
+                if self._words_live(f):
+                    f.parser.words = streams.Words()
             out = [(k, v) for k, v in resp.headers.raw if k.lower() not in DROP_RESP]
             out.append((b"x-request-id", f.rid.encode()))
             out += self._cors_headers(h)
@@ -1138,7 +1142,31 @@ class Gateway:
         self.recent.note(f.token_id or ("address", policy.addr_key(f.client_ip)), ("key", f.conversation) if f.conversation
                          else ("app", f.app), time.time())
 
+    def _words_live(self, f: Flight) -> bool:
+        """Whether this request's words may be shown live in the console: its token is the console's own, or its owner
+        gave it the option (Token.words_live), as the token cache has it now (the option turned off stops them at once)."""
+        t = self.tokens.by_id.get(f.token_id) if f.token_id else None
+        return t is not None and t.revoked_at is None and t.words_live
+
+    def _words(self, f: Flight, final: bool = False) -> None:
+        """The newest words of a request whose words are shown live, to the console (request.text): at most four times
+        a second, and only when they moved; once more as it ends.  Kept nowhere: the console passes them to signed-in
+        sessions only."""
+        w = f.parser.words if f.parser else None
+        if w is None:
+            return
+        now = time.time()
+        if not final and (w.seq == f.words_seq or now - f.last_words < 0.25):
+            return
+        if not self._words_live(f):
+            f.parser.words = None
+            self.hub.publish("request.text", rid=f.rid, gone=True)
+            return
+        f.words_seq, f.last_words = w.seq, now
+        self.hub.publish("request.text", rid=f.rid, final=final, **w.snapshot())
+
     def _progress(self, f: Flight) -> None:
+        self._words(f)
         s = f.parser.stats
         ph = s.phase
         now = time.time()
@@ -1197,6 +1225,8 @@ class Gateway:
         want = (f.route.kind in policy.GENERATING and f.forwarded_at is not None and (f.status or 0) < 400
                 and f.route.target in (policy.T_STRATA, policy.T_BRIDGE))
         pub = {k: v for k, v in rec.items() if not k.startswith("_")}
+        if f.parser is not None and f.parser.words is not None:
+            self._words(f, final=True)
         self.hub.publish("request.end", **pub, token=f.token_name, phase="done")
         self.recorder.add(rec, want_match=want)
         if f.capture_req is not None:

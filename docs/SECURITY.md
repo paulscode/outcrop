@@ -276,7 +276,18 @@ still treats its own page as its own; any other origin is passed on unchanged, a
 - **Every change** needs JSON, the header `X-Outcrop: 1` and an Origin equal to the console's own; the WebSocket checks Origin
   at the upgrade and the session again every 5 minutes. Actions that widen access ask for the password again after 10
   minutes: admin tokens, opening the API for over an hour, the token-less option, CORS, Telegram, editing presets.json,
-  downloading a backup.
+  downloading a backup, showing a token's words live.
+- **Live words:** the Overview can show the newest thinking and answer of a request as it is written.
+  - **Which requests:** the console's own chat and playground always do. An app's request does only when its token has
+    **Show its words live in the console**, which is off by default. Turning it on asks for the password again
+    (`outcrop token set NAME --live-words on` from the server's shell).
+  - **Nothing is kept on disk:** the gateway holds the last 600 characters of thinking and of answer, plus the start of
+    a tool call's arguments, for the request while it runs.
+  - **Who receives them:** the gateway sends them on its control socket to the console. The console passes them only to
+    signed-in sessions that are showing them (the `words` topic), never to a token. It keeps the last answer's words in
+    memory for 10 minutes.
+  - **Turning the option off** stops the words of that token's running requests at once.
+  - **For an app's user:** the server's owner can read what the app's model writes, as with capture mode.
 - **Headers:** a CSP without inline scripts and with `frame-ancestors 'none'`, `nosniff`, `no-referrer`, `X-Frame-Options:
   DENY`, COOP and CORP same-origin, a Permissions-Policy, `no-store` on the API. Every asset is served locally.
 - **Strata's own page inside the console** runs in a CSP sandbox with an opaque origin (`null`), reached through a random

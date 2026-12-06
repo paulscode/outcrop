@@ -211,6 +211,7 @@ class TokenPatch(BaseModel):
     rpm: int | None = None
     concurrency: int | None = None
     notes: str | None = None
+    live_words: bool | None = None
 
 
 class ModeIn(BaseModel):
@@ -495,6 +496,7 @@ def create_app(opts: Options) -> FastAPI:
         out = {k: t[k] for k in ("id", "name", "notes", "kind", "scopes", "listeners", "cidrs", "expires_at", "rpm",
                                  "concurrency", "imported", "hint", "created_at", "created_by", "rotated_at", "revoked_at",
                                  "revoked_by", "revoke_reason", "last_used_at", "last_ip", "last_app")}
+        out["live_words"] = bool(t.get("live_words")) if isinstance(t, dict) else False
         out["status"] = status
         if usage is not None:
             out["usage"] = usage
@@ -567,6 +569,9 @@ def create_app(opts: Options) -> FastAPI:
         # the password again to give a wide scope, or to change anything about a token that has one (its networks,
         # listeners, expiry or limits would widen what it can do)
         if (body.scopes and WIDE & (set(body.scopes) - set(cur["scopes"]))) or WIDE & set(cur["scopes"]):
+            need_reauth(s)
+        # the password again to show an app's words live: from then on the console reads them as they are written
+        if body.live_words and not cur.get("live_words"):
             need_reauth(s)
         fields: dict[str, Any] = {k: v for k, v in body.model_dump(exclude_unset=True).items() if k != "expires"}
         if "expires" in body.model_fields_set:
@@ -773,13 +778,15 @@ def create_app(opts: Options) -> FastAPI:
 
     # -------------------------------------------------------------------------------------------------- requests
     @app.get("/api/requests")
-    def requests_(limit: int = 100, before: float | None = None, token: str | None = None,
+    def requests_(limit: int = 100, before: float | None = None, since: float | None = None, token: str | None = None,
                   app_: str | None = Query(None, alias="app"),
                   ip: str | None = None, status: str | None = None, q: str | None = None, path: str | None = None,
                   s: auth.Session = Depends(session_dep)):
         where, args = ["1=1"], []
         if before:
             where.append("started_at < ?"); args.append(before)
+        if since:                       # what ended since (the console's catch-up after a dropped connection)
+            where.append("ended_at >= ?"); args.append(since)
         if token:
             where.append("token_id = ?"); args.append(token)
         if app_:

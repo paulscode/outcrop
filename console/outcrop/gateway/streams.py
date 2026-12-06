@@ -47,6 +47,68 @@ class Stats:
         return "waiting"
 
 
+def _text(v) -> str:
+    return v if isinstance(v, str) else ""
+
+
+def _fn(tc) -> dict:
+    """A tool call's function, whatever shape the stream gave it."""
+    f = tc.get("function") if isinstance(tc, dict) else None
+    return f if isinstance(f, dict) else {}
+
+
+class Words:
+    """The newest words of an answer as it streams past, for the console's live view (internal plan §3.1): the tail of its
+    thinking and of its answer, and the tool call being written (its name, and how much of its arguments so far).  Kept
+    only in memory, only for a request whose token shows its words live (Token.words_live), and never written anywhere."""
+    MAX = 600
+
+    def __init__(self):
+        self.thinking = ""
+        self.answer = ""
+        self.tool: dict | None = None
+        self.seq = 0                    # changes so far: the gateway sends a new snapshot when it moved
+
+    @classmethod
+    def _tail(cls, s: str) -> str:
+        if len(s) <= cls.MAX:
+            return s
+        cut = s[-cls.MAX:]
+        sp = cut.find(" ")
+        return cut[sp + 1:] if 0 <= sp < 40 else cut
+
+    def think(self, text) -> None:
+        t = _text(text)
+        if t:
+            self.thinking = self._tail(self.thinking + t)
+            self.seq += 1
+
+    def say(self, text) -> None:
+        t = _text(text)
+        if t:
+            self.answer = self._tail(self.answer + t)
+            self.seq += 1
+
+    def tool_name(self, name) -> None:
+        n = _text(name)
+        if n and (self.tool is None or self.tool.get("name") != n or self.tool.get("chars")):
+            self.tool = {"name": n[:80], "chars": 0, "args": ""}
+            self.seq += 1
+
+    def tool_args(self, text) -> None:
+        t = _text(text)
+        if t:
+            if self.tool is None:
+                self.tool = {"name": "", "chars": 0, "args": ""}
+            self.tool["chars"] += len(t)
+            if len(self.tool["args"]) < 400:      # the start of its arguments: Outcrop's own tools are said in words
+                self.tool["args"] = (self.tool["args"] + t)[:400]
+            self.seq += 1
+
+    def snapshot(self) -> dict:
+        return {"thinking": self.thinking, "answer": self.answer, "tool": dict(self.tool) if self.tool else None}
+
+
 class Parser:
     def __init__(self, dialect: str, kind: str, content_type: str = "", clock=time.time):
         self.dialect = dialect          # openai | anthropic | responses | ollama
@@ -65,6 +127,7 @@ class Parser:
         self.stats = Stats()
         self.clock = clock
         self._block = None              # anthropic: the type of the open content block
+        self.words: Words | None = None  # set by the gateway for a request whose words are shown live
 
     # ------------------------------------------------------------------------------------------------------------ feed
     def feed(self, data: bytes) -> None:
@@ -225,6 +288,14 @@ class Parser:
                 self._think()
             if d.get("content") or d.get("tool_calls"):
                 self._answer()
+            w = self.words
+            if w is not None:
+                w.think(d.get("reasoning_content") or d.get("reasoning"))
+                w.say(d.get("content"))
+                for tc in d.get("tool_calls") or []:
+                    fn = _fn(tc)
+                    w.tool_name(fn.get("name"))
+                    w.tool_args(fn.get("arguments"))
             if ch.get("finish_reason"):
                 self.stats.finish = ch["finish_reason"]
         self._usage_openai(obj.get("usage"))
@@ -251,6 +322,8 @@ class Parser:
             self._block = (obj.get("content_block") or {}).get("type")
             if self._block == "tool_use":
                 self._answer(0)
+                if self.words is not None:
+                    self.words.tool_name((obj.get("content_block") or {}).get("name"))
         elif t == "content_block_delta":
             d = obj.get("delta") or {}
             dt = d.get("type")
@@ -258,6 +331,14 @@ class Parser:
                 self._think()
             elif dt in ("text_delta", "input_json_delta") and (d.get("text") or d.get("partial_json")):
                 self._answer()
+            w = self.words
+            if w is not None:
+                if dt == "thinking_delta":
+                    w.think(d.get("thinking"))
+                elif dt == "text_delta":
+                    w.say(d.get("text"))
+                elif dt == "input_json_delta":
+                    w.tool_args(d.get("partial_json"))
         elif t == "message_delta":
             d = obj.get("delta") or {}
             if d.get("stop_reason"):
@@ -284,10 +365,19 @@ class Parser:
 
     def _responses(self, obj: dict) -> None:
         t = obj.get("type") or ""
+        w = self.words
         if t in ("response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.reasoning.delta"):
             self._think()
+            if w is not None:
+                w.think(obj.get("delta"))
         elif t in ("response.output_text.delta", "response.function_call_arguments.delta", "response.refusal.delta"):
             self._answer()
+            if w is not None:
+                (w.tool_args if t == "response.function_call_arguments.delta" else w.say)(obj.get("delta"))
+        elif t == "response.output_item.added" and w is not None:
+            item = obj.get("item") or {}
+            if isinstance(item, dict) and item.get("type") == "function_call":
+                w.tool_name(item.get("name"))
         elif t in ("response.completed", "response.incomplete", "response.failed"):
             r = obj.get("response") or {}
             self._usage_responses(r.get("usage"))
@@ -322,6 +412,15 @@ class Parser:
             self._think()
         if msg.get("content") or msg.get("tool_calls") or obj.get("response"):
             self._answer()
+        w = self.words
+        if w is not None:
+            w.think(msg.get("thinking") or obj.get("thinking"))
+            w.say(msg.get("content") or obj.get("response"))
+            for tc in msg.get("tool_calls") or []:
+                fn = _fn(tc)
+                w.tool_name(fn.get("name"))
+                a = fn.get("arguments")
+                w.tool_args(a if isinstance(a, str) else json.dumps(a) if a else "")
         if obj.get("done"):
             s.finish = obj.get("done_reason") or "stop"
             if obj.get("prompt_eval_count") is not None:
@@ -346,6 +445,12 @@ class Parser:
             return
         if obj.get("type") == "message" or (self.dialect == "anthropic" and "content" in obj):
             kinds = [c.get("type") for c in obj.get("content") or [] if isinstance(c, dict)]
+            if self.words is not None:
+                for c in obj.get("content") or []:
+                    if isinstance(c, dict) and c.get("type") == "thinking":
+                        self.words.think(c.get("thinking"))
+                    elif isinstance(c, dict) and c.get("type") == "text":
+                        self.words.say(c.get("text"))
             if "thinking" in kinds:
                 self._think(0)
             if "text" in kinds or "tool_use" in kinds:
@@ -366,6 +471,9 @@ class Parser:
                 self._think(0)
             if m.get("content") or m.get("tool_calls"):
                 self._answer(0)
+            if self.words is not None:
+                self.words.think(m.get("reasoning_content"))
+                self.words.say(m.get("content"))
             s.finish = ch.get("finish_reason") or s.finish
         self._usage_openai(obj.get("usage"))
         self._timings(obj.get("timings"))

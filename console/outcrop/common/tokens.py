@@ -343,7 +343,7 @@ def revoke_unpaired(con: sqlite3.Connection, by: str = "gateway", reason: str = 
 
 
 def update(con: sqlite3.Connection, ref: str, *, by: str = "", source: str = "", **fields) -> dict:
-    """Change a token's settings: name, notes, scopes, listeners, cidrs, expires_at, rpm, concurrency."""
+    """Change a token's settings: name, notes, scopes, listeners, cidrs, expires_at, rpm, concurrency, live_words."""
     tok = find(con, ref)
     if tok is None or tok["revoked_at"]:
         raise TokenError(f"no active token {ref!r}")
@@ -365,6 +365,8 @@ def update(con: sqlite3.Connection, ref: str, *, by: str = "", source: str = "",
             v = norm_listeners(v); sets.append("listeners=?"); args.append(",".join(v))
         elif k == "cidrs":
             v = norm_cidrs(v); sets.append("cidrs=?"); args.append(json.dumps(v))
+        elif k == "live_words":
+            v = bool(v); sets.append("live_words=?"); args.append(1 if v else 0)
         elif k in ("expires_at", "rpm", "concurrency"):
             if v is not None and (k != "expires_at" and int(v) <= 0):
                 raise TokenError("limits must be positive numbers")
@@ -405,6 +407,13 @@ class Token:
     rpm: int | None
     concurrency: int | None
     revoked_at: float | None
+    live_words: bool = False         # its requests' words shown live in the console (the console's own always are)
+
+    @property
+    def words_live(self) -> bool:
+        """Its requests' thinking and answers may be shown live to signed-in console sessions: the console's own token
+        (the owner's chat and playground), or one its owner gave the option to."""
+        return self.kind == "console" or self.live_words
 
     def allows_scope(self, route_class: str) -> bool:
         if "admin" in self.scopes:
@@ -445,7 +454,8 @@ class TokenCache:
                     pass
             by_id[r["id"]] = Token(r["id"], r["name"], r["kind"], frozenset(s for s in r["scopes"].split(",") if s),
                                    frozenset(s for s in r["listeners"].split(",") if s), tuple(nets), r["expires_at"],
-                                   r["rpm"], r["concurrency"], r["revoked_at"])
+                                   r["rpm"], r["concurrency"], r["revoked_at"],
+                                   bool(r["live_words"]) if "live_words" in r.keys() else False)
         by_hmac = {}
         for r in con.execute("SELECT hmac, token_id, expires_at FROM token_secrets"):
             t = by_id.get(r["token_id"])

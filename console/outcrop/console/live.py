@@ -26,7 +26,8 @@ log = logging.getLogger("outcrop.console")
 UNITS = ["outcrop-gateway.service", "outcrop-console.service", "outcrop-ollama-bridge.service", "outcrop-boot.service",
          "outcrop-fetch.service", "outcrop-searxng.service"]
 TOPICS = {"metrics", "engine", "units", "gateway", "requests", "auth", "switch", "alerts", "events", "logs", "bench",
-          "chats", "pairing"}
+          "chats", "pairing", "words"}
+WORDS_REST_S = 600          # the last answer's words stay on the Overview this long after it ended (internal plan D2)
 
 
 class Client:
@@ -63,6 +64,8 @@ class Live:
         self._last_pcie = None
         self.numa = _numa_nodes()
         self.alerts = None          # set by the app (alerts.Alerts)
+        self.words_live: dict = {}  # rid -> the newest words of a request shown live (_on_words); memory only
+        self.words_last: dict | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self._roll = {"10s": [], "1m": [], "1h": []}
 
@@ -98,6 +101,42 @@ class Live:
             if t == "requests":
                 c.put({"t": "requests.snapshot", "d": {"inflight": list(self.inflight.values()),
                                                          "recent": list(self.recent_requests)[-50:]}, "at": time.time()})
+            if t == "words":
+                c.put({"t": "words.snapshot", "d": self.words_state(), "at": time.time()})
+
+    # ------------------------------------------------------------------------------------------------- live words
+    def _on_words(self, ev: dict) -> None:
+        """A request's newest words (gateway request.text: only for the console's own token, or a token whose owner
+        chose to show its words live).  Held in memory and passed to signed-in sessions on the `words` topic only:
+        never on `requests`, never kept on disk."""
+        rid = ev.get("rid")
+        if not rid:
+            return
+        words = self.words_live
+        if ev.get("gone"):                       # the option was turned off: nothing more, and nothing kept
+            words.pop(rid, None)
+            if (self.words_last or {}).get("rid") == rid:
+                self.words_last = None
+            self.publish("words", {"rid": rid, "gone": True}, keep=False)
+            return
+        w = {"rid": rid, "thinking": str(ev.get("thinking") or "")[:600], "answer": str(ev.get("answer") or "")[:600],
+             "tool": ev.get("tool") if isinstance(ev.get("tool"), dict) else None, "at": time.time()}
+        words[rid] = w
+        self.publish("words", w, keep=False)
+
+    def _words_ended(self, rid, ev: dict) -> None:
+        w = self.words_live.pop(rid, None)
+        if w is not None and (w["answer"] or w["thinking"]):
+            self.words_last = {**w, "ended_at": ev.get("ended_at") or time.time(), "app": ev.get("app")}
+            self.publish("words", {"rid": rid, "ended": True, "ended_at": self.words_last["ended_at"]}, keep=False)
+
+    def words_state(self) -> dict:
+        """For a page that starts listening: the words of the requests now running, and the last answer's for
+        WORDS_REST_S after it ended."""
+        last = self.words_last
+        if last and time.time() - float(last.get("ended_at") or 0) > WORDS_REST_S:
+            last = self.words_last = None
+        return {"live": list(self.words_live.values()), "last": last}
 
     # ---------------------------------------------------------------------------------------------------- startup
     async def start(self) -> None:
@@ -135,18 +174,27 @@ class Live:
             await asyncio.sleep(1.0)
 
     def _reading(self) -> bool:
-        """A prompt is being read, by the engine's last word on it or by a request it holds with nothing written yet."""
+        """A prompt may be being read: the engine's last word says so, or it holds a request with nothing written yet.
+        Strata leaves `generated` null in /v1/telemetry while it writes too, so a request being answered counts as well:
+        /metrics is then read every second for the whole request, a local call."""
         st = ((self.engine or {}).get("live") or {}).get("state")
         if st in ("reading", "prefill"):
             return True
         reqs = ((self.telemetry or {}).get("work") or {}).get("requests") or []
         return any(isinstance(r, dict) and not r.get("generated") and r.get("prompt_tokens") for r in reqs)
 
-    def _prompt_size(self) -> int | None:
+    def _prompt_size(self, any_state: bool = False) -> int | None:
         """The size of the prompt being read, from /v1/telemetry, which has it from the first second (/metrics only from
-        its first chunk's end): the request with nothing written yet, the oldest if several wait."""
-        reqs = ((self.telemetry or {}).get("work") or {}).get("requests") or []
-        unread = [r for r in reqs if isinstance(r, dict) and not r.get("generated") and isinstance(r.get("prompt_tokens"), int)]
+        its first chunk's end): the request with nothing written yet, the oldest if several wait (the engine takes them
+        in turn).  `any_state`: the request being answered if the engine says so (the fake engine fills `generated`;
+        Strata leaves it null, and then the oldest it holds is the one it is on)."""
+        reqs = [r for r in ((self.telemetry or {}).get("work") or {}).get("requests") or []
+                if isinstance(r, dict) and isinstance(r.get("prompt_tokens"), int)]
+        if any_state:
+            writing = [r for r in reqs if r.get("generated")]
+            if writing:
+                return writing[0]["prompt_tokens"]
+        unread = [r for r in reqs if not r.get("generated")]
         return unread[0]["prompt_tokens"] if unread else None
 
     # --------------------------------------------------------------------------------------------- the 1 s sample
@@ -228,6 +276,8 @@ class Live:
                        "prompt_total": live.get("prompt_total") or (self._prompt_size() if live.get("state") in
                                                                     ("reading", "prefill") else None),
                        "generated": live.get("generated"),
+                       # the prompt of the request the engine is on, also while it is answered (the window bar)
+                       "prompt_size": self._prompt_size(any_state=True),
                        "tok_s": live.get("tok_s"), "loaded": ((self.telemetry or {}).get("model") or {}).get("loaded")}
         # a dense model's verify steps since the last sample ([unix time, tokens]): the draft lane and the twin cards' link
         steps = (self.telemetry or {}).get("steps")
@@ -429,6 +479,9 @@ class Live:
             # pairing's window and waiting requests (gateway/pairing.py): never a secret, a whole code or a token
             self.publish("pairing", {k: v for k, v in ev.items() if k not in ("type", "seq", "at")})
             return
+        if t == "request.text":
+            self._on_words(ev)
+            return
         if t and t.startswith("request."):
             rid = ev.get("rid")
             if t == "request.start":
@@ -436,6 +489,7 @@ class Live:
             elif t in ("request.held", "request.first_byte", "request.progress") and rid in self.inflight:
                 self.inflight[rid] = {**self.inflight[rid], **{k: v for k, v in ev.items() if k not in ("type", "seq")}}
             elif t == "request.end":
+                self._words_ended(rid, ev)
                 base = self.inflight.pop(rid, {})
                 done = {**base, **ev}
                 self.recent_requests.append(done)

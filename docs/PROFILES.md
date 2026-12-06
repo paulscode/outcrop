@@ -142,6 +142,7 @@ profile itself.
 | `packs` | The model packs setup downloads and prepares: `q2_0`, `iq3_xxs`, `iq3_s`, `iq2_xs` |
 | `default_preset` | The preset started at boot |
 | `tested` | When and on what machine it was checked, or `null` |
+| `reading_tok_s` | How fast it reads prompts (tokens a second, measured at 4K): the Overview estimates a prompt's progress from it until the server has learned its own speed from its requests. A preset may give its own |
 
 **Everything else is presets.json:**
 

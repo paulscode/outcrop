@@ -27,7 +27,7 @@ Once every device you use has the CA, turn on HSTS in Settings (it makes browser
 | Page | What it is for |
 | --- | --- |
 | Chat | Your conversations with the model, saved on the server (see "Chat" below) |
-| Overview | What the server is doing now (in plain words, with tok/s or how far a prompt has been read), the GPU, today's totals, the queue, the conversation cache, memory drawn as strata, recent events, and short insight cards about the engine |
+| Overview | What the server is doing now (in plain words, with tok/s or how far a prompt has been read), the answer as it is written (the console's own chats, and apps whose token shows its words live), the prompt read chunk by chunk and what the conversation cache saved, the GPU, today's totals, the queue, the conversation cache, memory drawn as strata, recent events, and short insight cards about the engine |
 | Live | A five-minute river of requests coloured by phase (waiting, reading the prompt, thinking, answering, held, refused), each request in flight with its progress and a cancel button, and the latest finished ones |
 | Requests | The request log: search and filters, and a drawer with each request's timings, engine figures and, when capture was on, its bodies |
 | Presets | Each preset's quality, measured speeds, how warm its files are and how long a switch should take; switch now or when idle with the launch sequence, set the boot default, the switch history, scheduled switches, and the presets.json editor |
@@ -127,6 +127,17 @@ It is in the console (Chat's ⋯ menu, or Ctrl+K "engine's own page"; http://YOU
 internal key, on its own page. There it runs in a sandbox with an opaque origin, through a link that works for 12 hours
 and only while your session lasts, so a bug in that page cannot reach the console's session or API. Its policy lets it load
 nothing from other sites.
+
+## Live words
+
+The Overview shows the answer being written: the newest of its thinking, in italics, until the answer begins, then the
+answer with a caret, and a tool call being written in plain words ("Searching the web for …"). For 10 minutes after it
+ends, the last answer's final lines stay there, dimmed.
+
+The console's own chat and playground always show their words. An app's request shows only the app's name, unless its
+token has **Show its words live in the console**. That option is off by default and is set in the token's dialog on the
+Access page, which asks for the password again, or with `outcrop token set NAME --live-words on`. Nothing of it is
+kept. Anyone signed in to the console sees the words; the token list marks the tokens that show them.
 
 ## Capture mode
 

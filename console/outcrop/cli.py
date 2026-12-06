@@ -79,7 +79,7 @@ def token_line(t: dict) -> str:
     lim = ",".join(t["listeners"]) if set(t["listeners"]) != {"openai", "ollama"} else "both ports"
     nets = ",".join(t["cidrs"]) or "any address"
     return (f"{B}{t['name']:18s}{X} {t['hint']:16s} {','.join(t['scopes']):22s} {state:16s} expires {exp:16s} "
-            f"used {used}  {D}{lim}, {nets}{X}")
+            f"used {used}  {D}{lim}, {nets}{', words shown live' if t.get('live_words') else ''}{X}")
 
 
 def cmd_token(a):
@@ -174,6 +174,8 @@ def cmd_token(a):
                 fields["concurrency"] = a.concurrency or None
             if a.notes is not None:
                 fields["notes"] = a.notes
+            if a.live_words is not None:
+                fields["live_words"] = a.live_words == "on"
             t = tokens.update(c, a.name or "", by=WHO, source=src(), **fields)
             poke()
             print(token_line(t))
@@ -668,6 +670,8 @@ def parser() -> argparse.ArgumentParser:
     t.add_argument("--rpm", type=int, help="requests per minute (0: no limit)")
     t.add_argument("--concurrency", type=int, help="requests at once (0: no limit)")
     t.add_argument("--notes")
+    t.add_argument("--live-words", choices=["on", "off"], help="(set) show its requests' thinking and answers live on "
+                   "the console's Overview, to signed-in console sessions; nothing is kept (default off)")
     t.add_argument("--save", metavar="FILE", help="(create) write the token to FILE (readable by you only) instead of showing it")
     t.add_argument("--name", dest="new_name", help="(set) a new name")
     t.add_argument("--grace", help="(rotate) how long the old value keeps working: none, 1h, 24h, 7d")
