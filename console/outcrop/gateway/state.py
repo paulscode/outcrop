@@ -465,4 +465,9 @@ class Recorder:
 
 
 def json_dumps(obj) -> bytes:
-    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode()
+    """Compact UTF-8; text with a lone surrogate (from presets.json or the engine), which UTF-8 cannot hold, is written
+    with \\u escapes instead of failing every answer that carries it."""
+    try:
+        return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        return json.dumps(obj, separators=(",", ":")).encode()
