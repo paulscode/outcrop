@@ -544,9 +544,28 @@ briefly holds about 2.5 snapshots (3.1 GB with two parked at 42K), which explain
 | Pack | `base_mib` | `kib_per_token` | Basis | Against the measurements |
 | --- | --- | --- | --- | --- |
 | `q2_0` | 450 | 20 | the first park's 330 MB + one or two turns' growth, rounded up | 10K: 645 MiB (measured 502–750); 42K: 1,270 (1,175–1,366); 99K: 2,383 (2,235) |
-| `iq3_xxs`, `iq3_s` | 450 | 20 | **assumed** equal to Q2_0 (the same attention layout; the experts' quantization is not in a snapshot); not measured | — |
+| `iq3_xxs` | 450 | 20 | **measured** equal to Q2_0 (below) | 4K first park: 299.4 MB (Q2_0 298.4); 11K: 406.2 (408.7) |
+| `iq3_s` | 450 | 20 | **assumed** equal to Q2_0 (the same attention layout as IQ3_XXS; the experts' quantization is not in a snapshot); not measured | — |
 | `gb10-128g`'s `quality` (the preset's own `conversation_cost`) | 400 | 17 | the GB10's first measurement (350 MB + 17 kB a token), an older method | — |
-| `dense-q8` (llama.cpp) | 600 | 110 | the three sizes above (about 1.0 GiB at 4K, 1.4 at 11K, up to 5 at 42K), enveloped; not linear, perhaps from llama.cpp's context checkpoints kept beside each prompt; to be measured again | 4K: 1,040 MiB (about 1,024); 11K: 1,803 (about 1,434); 42K: 5,112 (about 5,120) |
+| `dense-q8` (llama.cpp) | 600 | 140 | four conversations built in turns (below), enveloped from above | 4K: 1,155 MiB (measured 923); 11K: 2,114 (1,879); 42K: 6,377 (6,235); 101K: 14,374 (11,918) |
+
+**The dense model (`dense-q8`, llama.cpp, two M6000s, `--cache-ram 8192`), measured again (2026-12-06).** The engine
+restarted (an empty cache), then conversations built one after another in turns of at most 6,000 new tokens (as an
+agent grows one, and so that no single read heats the cards for long), each pushed out of the slot by the next; the
+sizes are llama-server's own, from its "making room for prompt cache entry, removing oldest entry (size = …)" and
+"prompt state size … exceeds cache size limit" lines:
+
+| Tokens (turns) | 4,062 (1) | 11,076 (2) | 42,250 (7) | 100,744 (21) |
+| --- | --- | --- | --- | --- |
+| Kept prompt (MiB) | 923 | 1,879 | 6,235 | 11,918: over the 8 GiB cache, so not kept at all |
+
+Larger than the first figures (1.4 GiB at 11K and about 5 at 42K, read in one go): a conversation built in turns costs
+more, likely from llama.cpp's context checkpoints. 600 MiB + 140 KiB a token is above all four, so the status counts
+fewer conversations rather than more: with the 8 GiB cache it keeps one beside the one in use up to about 55K tokens
+(measured: up to about 60K), two up to about 25K (measured: about 27K), and none beyond.
+
+**IQ3_XXS against Q2_0** (`balanced` and `speed`, the same procedure, two M6000s, 2026-12-06): a 4K conversation's first
+park 299.4 MB against 298.4, an 11K one 406.2 MB against 408.7, a 48-token one 237.6 MB on both. The same figure.
 
 The base covers a few turns, not a fifty-turn session: a long agent session may keep fewer conversations than the
 figure says. The status's `kept_ready` falls then, from what the cache did, and caps the figure.

@@ -44,14 +44,15 @@ FLASH_NEXT_LABEL = "Flash-Next"
 # the code, not only in the profiles, so a presets.json written before them has the figures too.
 #   q2_0: two M6000s, Strata's "parked" log lines at 4K to 99K tokens: about 330 MB + 20.5 kB a token at the first park,
 #         each later turn adding 120-200 MB; rounded up to cover a few turns.
-#   iq3_xxs, iq3_s: assumed equal to q2_0 (the same attention layout; the experts' quantization is not in a snapshot),
-#         not measured.
-#   dense-q8: llama.cpp's prompt cache, from three figures (about 1 GiB at 4K, 1.4 at 11K, up to 5 at 42K), enveloped;
-#         to be measured again.
+#   iq3_xxs: measured equal to q2_0 on two M6000s (first parks at 4K and 11K within 1%); iq3_s: assumed equal (the same
+#         attention layout; the experts' quantization is not in a snapshot), not measured.
+#   dense-q8: llama.cpp's prompt cache on two M6000s, conversations built in turns as agents do: 923 MiB at 4K tokens,
+#         1,879 at 11K, 6,235 at 42K, 11,918 at 101K (beyond an 8 GiB cache: not kept at all); 600 + 140 is over every
+#         one of them, so the status errs towards fewer conversations kept, never more.
 CONVERSATION_COST = {"q2_0": {"base_mib": 450, "kib_per_token": 20},
                      "iq3_xxs": {"base_mib": 450, "kib_per_token": 20},
                      "iq3_s": {"base_mib": 450, "kib_per_token": 20},
-                     "dense-q8": {"base_mib": 600, "kib_per_token": 110}}
+                     "dense-q8": {"base_mib": 600, "kib_per_token": 140}}
 BASE_GB = 42
 
 

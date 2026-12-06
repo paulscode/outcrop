@@ -81,7 +81,7 @@ def test_every_pack_a_profile_offers_has_a_conversation_cost():
             assert SP.conversation_cost(p) is not None, (name, p.get("pack"))
     assert packs <= set(PF.CONVERSATION_COST)
     assert SP.conversation_cost({"pack": "q2_0"}) == {"base_mib": 450, "kib_per_token": 20}
-    assert SP.conversation_cost({"pack": "dense-q8"}) == {"base_mib": 600, "kib_per_token": 110}
+    assert SP.conversation_cost({"pack": "dense-q8"}) == {"base_mib": 600, "kib_per_token": 140}
     # a preset's own figure wins (the GB10's, measured with an older method); a broken one does not count
     gb10 = PF.compose("gb10-128g")["presets"]["quality"]
     assert SP.conversation_cost(gb10) == {"base_mib": 400, "kib_per_token": 17}
@@ -338,7 +338,7 @@ def test_the_status_describes_every_preset(two):
     st = status_of(two, t)
     assert (st["engine"]["model"], st["engine"]["running_model"], st["engine"]["preset"]) == (SERVER, DENSE, "dense")
     # the fake engine reports a Strata cache: the dense pack's figure is given with it
-    assert st["conversations"]["cache"]["per_conversation"] == {"base_mib": 600, "kib_per_token": 110}
+    assert st["conversations"]["cache"]["per_conversation"] == {"base_mib": 600, "kib_per_token": 140}
 
 
 def test_the_switch_in_progress_and_the_last_one(two):

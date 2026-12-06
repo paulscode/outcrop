@@ -406,8 +406,9 @@ interface Request {
   turns are about `outside_budget` + ⌊`budget_mib` ÷ that⌋ (at most `slots`, when it is not null), and never more than
   `kept_ready`, which also carries the rule for small servers and what the cache did lately. The figures come from a
   table in the server, by model pack (docs/FINDINGS.md, "What a kept conversation takes"): Flash-Next 450 MiB + 20 KiB
-  a token (10K tokens: about 645 MiB; 42K: 1,270; 99K: 2,383), the dense model 600 MiB + 110 KiB a token (4K: about
-  1,040 MiB; 42K: 5,112). A long conversation grows by a few hundred MB a turn beyond them, so a long agent session
+  a token (10K tokens: about 645 MiB; 42K: 1,270; 99K: 2,383), the dense model 600 MiB + 140 KiB a token (4K: about
+  1,155 MiB; 42K: 6,377; beyond about 55K tokens one no longer fits llama.cpp's 8 GiB prompt cache, so only the
+  conversation in use is kept). A long conversation grows by a few hundred MB a turn beyond them, so a long agent session
   may keep fewer than this says; `kept_ready` falls then, from what the cache did.
 - **Presets and switches.** `presets[].kept_ready` and `presets[].speed` describe a preset before anyone switches to it.
   `engine.switch` says where a switch is while it runs; the gateway has it from the console, so it is null when the
