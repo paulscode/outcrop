@@ -163,6 +163,10 @@ shortens switches and adds the million-token presets at 128 GB.
 
 Install the new version from the marketplace, or sideload it. The models are kept; only what changed is applied.
 
+A change to a hardware profile's presets reaches a server set up before it only with **Update hardware settings**, which
+keeps your own choices: from 0.1.0.5, `speed`'s 8 GiB conversation cache on a 64 GB server
+([PROFILES.md](PROFILES.md)), as 0.1.0.4's `dense` preset on a two-card one.
+
 A stop, update or restart waits for every health check to finish first, so each check is given one minute: one that
 has not answered by then (a command in the service's container still waiting on its files) is left behind. It shows
 its last result twice more, then reads _This check has not finished after one minute_ (starting, not failure), and its
