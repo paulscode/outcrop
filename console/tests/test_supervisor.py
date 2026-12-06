@@ -95,6 +95,22 @@ def test_on_failure_gives_up_at_the_start_limit_and_reset_failed(sup):
     assert sup.ctl(["start", "crash@a.service"])["rc"] == 0
 
 
+def test_an_automatic_restart_counts_and_starts_under_one_lock(sup):
+    """No reader sees the new restart count beside the old auto-restart state: outcrop_control.failed_starts would count
+    that one failed start twice."""
+    seen = []
+    start = sup.start
+
+    def recording(name, block=True, manual=True):
+        if not manual:
+            seen.append(sup.lock._is_owned())
+        return start(name, block=block, manual=manual)
+    sup.start = recording
+    sup.ctl(["start", "crash@b.service"])
+    until(lambda: sup.show(["crash@b.service"])["crash@b.service"]["Result"] == "start-limit-hit")
+    assert seen and all(seen)
+
+
 def test_stop_kills_after_the_timeout(sup):
     sup.start("stubborn.service")
     until(lambda: "up" in messages(sup, "stubborn.service"))

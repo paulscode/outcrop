@@ -281,7 +281,9 @@ class Supervisor:
             u.timer = None
             u.nrestarts += 1
             u.log(f"{u.name}: Scheduled restart job, restart counter is at {u.nrestarts}.", 0)
-        self.start(u.name, manual=False)
+            # under the same (reentrant) lock: nobody sees the new count beside the old auto-restart state, which would
+            # count one failed start twice (lib/outcrop_control.py failed_starts)
+            self.start(u.name, block=False, manual=False)
 
     def stop(self, name: str, timeout: float | None = None) -> str | None:
         u = self.resolve(name)
