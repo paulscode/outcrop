@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { clockOffset } from './clock'
-import { prefillFrom, readingStart } from './progress'
+import { prefillFrom, readingStart, receiptOf } from './progress'
 import type { Flight, MetricsSample } from './types'
 
 const sample = (t: number, state: string, read: number | null, total: number | null): MetricsSample => ({
@@ -56,5 +56,47 @@ describe('clockOffset', () => {
     const a = clockOffset(null, 1000, 1003.2)
     expect(clockOffset(a, 1001, 1004.5)).toBe(a)
     expect(clockOffset(a, 1002, 1009)).toBeCloseTo(7)
+  })
+})
+
+describe('reading between the engine’s chunk reports (measured on ai-twogpus, 2026-12-06)', () => {
+  // a 27,169-token prompt: nothing for 38 s, then 8,192, 16,384, 24,576 about 20 s apart
+  const h = (until: number) => {
+    const out: MetricsSample[] = []
+    for (let t = 0; t <= until; t++) {
+      const read = t >= 80 ? 24576 : t >= 60 ? 16384 : t >= 38 ? 8192 : null
+      out.push(sample(t, 'reading', read, read === null ? null : 27169))
+    }
+    return out
+  }
+  const live = { prompt_tokens: 27169 }
+  it('estimates within the first chunk from the learned speed, before any report', () => {
+    const p = prefillFrom(h(20), live, 316, { start: 0 })
+    expect(p.estimated).toBe(true)
+    expect(p.read).toBeCloseTo(20 * 316)
+    expect(p.reported).toBeNull()
+    expect(prefillFrom(h(37), live, 316, { start: 0 }).read).toBeLessThanOrEqual(8192)   // never past the first chunk
+  })
+  it('takes its speed from the reports, and moves on between them up to the chunk’s end', () => {
+    const p = prefillFrom(h(70), live, 999, { start: 0 })
+    expect(p.speed).toBeCloseTo(8192 / 22)              // 8,192 first seen at 38, 16,384 at 60
+    expect(p.reported).toBe(16384)
+    expect(p.read).toBeCloseTo(16384 + (8192 / 22) * 10)
+    expect(p.estimated).toBe(true)
+    const late = prefillFrom(h(79), live, 999, { start: 0, now: 200 })
+    expect(late.read).toBeLessThan(24576)              // held below the end of the chunk being read
+  })
+})
+
+describe('the receipt', () => {
+  it('says what was read, how fast, and what the conversation cache saved', () => {
+    // the measured extended prompt: 34,495 tokens, 27,169 from memory, read at about 316 tok/s
+    const f = { rid: 'x', started_at: 0, prompt_tokens: 34495, reused_tokens: 27169, prefill_tok_s: 316 } as Flight
+    const r = receiptOf(f, 316)!
+    expect(r.read).toBe(7326)
+    expect(r.secs).toBeCloseTo(7326 / 316)
+    expect(r.saved).toBeCloseTo(27169 / 316)
+    expect(receiptOf({ rid: 'y', started_at: 0 } as Flight, 316)).toBeNull()
+    expect(receiptOf({ rid: 'z', started_at: 0, prompt_tokens: 500 } as Flight, 316)!.saved).toBeNull()
   })
 })

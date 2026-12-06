@@ -7,7 +7,7 @@ import { compact, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib
 import { engineStore, metricsStore, riverStore, switchStore, useConnStatus } from '@/lib/live'
 import { useSecondsSince } from '@/lib/clock'
 import { useLost } from '@/lib/figures'
-import { readingStart, usePrefill } from '@/lib/progress'
+import { readingStart, receiptOf, useMeasuredPrefill, usePrefill } from '@/lib/progress'
 import { phaseRates } from '@/lib/rates'
 import { usePresets, useServerState } from '@/lib/queries'
 import { activeRid, decodeRate, firstToken, inflightList, isGenerating, liveRate } from '@/lib/requests'
@@ -20,6 +20,7 @@ import { Badge, LiveRegion } from '../ui/misc'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/menu'
 import { Bar, Sparkline, Ticker } from '../viz/basic'
 import { LiveDraftLane, useDense, useOwnPreset } from './live-dense'
+import { ReadingCells } from './ReadingCells'
 import { OpenChoices } from '../shell/AuthPill'
 import { useAuthMode } from '../shell/Banners'
 import { closeApi } from '@/lib/actions'
@@ -122,8 +123,13 @@ export function Hero() {
   const waiting = inflightList(river).filter((f) => isGenerating(f) && f.rid !== rid)
   // seconds of reading, counted once a second from when the engine took the prompt (lib/clock.ts)
   const { lost, since: heardAt } = useLost()
+  const cacheOn = useStore(engineStore, (e) => !!e?.conversation_cache?.enabled)
+  const readingSpeed = useMeasuredPrefill()
   const readSecs = useSecondsSince(!lost && active && !active.first_token_at && words.key === 'reading' ? readingStart(active, river) : null)
   const last = river.recent.find((r) => !r.denied && (r.output_tokens ?? 0) > 0)
+  // the last answer's receipt and its cells, for 10 minutes after it ended (D2: then the plain idle state)
+  const recentLast = last && last.ended_at && now - last.ended_at < 600 ? last : null
+  const receipt = recentLast ? receiptOf(recentLast, readingSpeed) : null
 
   // tokens/s while thinking and while answering, the last 5 minutes, on one scale (reading is left out: see lib/rates.ts)
   const rates = useMemo(() => phaseRates(history.slice(-300)), [history])
@@ -151,7 +157,16 @@ export function Hero() {
     )
     sub = (
       <>
-        {isNum(prefill.total) ? <span className="num">{int(prefill.read)} of {int(prefill.total)} tokens</span> : 'reading the prompt'}
+        {isNum(prefill.total) && prefill.reported === null && cacheOn ? (
+          <span className="num">up to {int(prefill.total)} tokens; some may already be in memory</span>
+        ) : isNum(prefill.total) ? (
+          <span className="num">
+            {prefill.estimated ? 'about ' : ''}
+            {int(prefill.read)} of {int(prefill.total)} tokens
+          </span>
+        ) : (
+          'reading the prompt'
+        )}
         {prefill.speed ? <span className="num"> · {fixed(prefill.speed, 0)} tok/s</span> : null}
         {isNum(prefill.left) ? (
           <span className="num">
@@ -189,7 +204,18 @@ export function Hero() {
     ) : (
       <span className="text-muted">Ready</span>
     )
-    sub = last ? (
+    sub = receipt && receipt.secs !== null ? (
+      // what reading the last prompt took, and what the conversation cache saved (internal plan §3.0)
+      <span className="num">
+        Read {int(receipt.read)} new tokens in {dur(receipt.secs)}
+        {receipt.reused > 0 ? (
+          <>
+            ; {int(receipt.reused)} were already in memory{receipt.saved !== null ? ` (saved about ${dur(receipt.saved)})` : ''}
+          </>
+        ) : null}{' '}
+        · <span className="text-faint">{recentLast?.ended_at ? dur(now - recentLast.ended_at) : '—'} ago</span>
+      </span>
+    ) : last ? (
       <>
         the last answer, <span className="num">{last.ended_at ? dur(now - last.ended_at) : '—'}</span> ago · ready for
         requests
@@ -281,11 +307,20 @@ export function Hero() {
 
         {/* The progress bar's slot is always there, empty when nothing is being read or switched, so the line below and
             everything under it stay put when a prompt starts and ends. */}
-        <div className="mt-4 h-1.5">
-          {words.key === 'reading' ? (
-            <Bar value={prefill.fraction ?? 0} indeterminate={!isNum(prefill.fraction)} color="var(--read)" height={6} label="prompt read" />
+        <div className="mt-4 flex h-2.5 items-center">
+          {words.key === 'reading' && isNum(prefill.total) ? (
+            <div className="w-full" role="progressbar" aria-label="prompt read" aria-valuemin={0} aria-valuemax={100}
+              aria-valuenow={isNum(prefill.fraction) ? Math.round(prefill.fraction * 100) : undefined}>
+              <ReadingCells total={prefill.total} cap={prefill.cap} read={prefill.read ?? 0} />
+            </div>
+          ) : words.key === 'reading' ? (
+            <Bar value={0} indeterminate color="var(--read)" height={6} label="prompt read" />
           ) : sp ? (
             <Bar value={sp.fraction} color="var(--warn)" height={6} label="switch progress" />
+          ) : receipt && words.key === 'idle' ? (
+            <div className="w-full" title="The last prompt: what came from the conversation cache, and what was read">
+              <ReadingCells total={receipt.total} cap={prefill.cap} read={receipt.total} reused={receipt.reused} rest />
+            </div>
           ) : null}
         </div>
 

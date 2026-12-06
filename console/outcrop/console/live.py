@@ -122,7 +122,9 @@ class Live:
                 tel = await self.ctx.strata_get("/v1/telemetry", timeout=3)
                 if tel:
                     self.telemetry = tel
-                if n % 5 == 0 or not self.engine:
+                # every 5 s, and every second while a prompt is read: the engine says how far it has read only in
+                # /metrics, once per chunk, and a report read 5 s late made the reading figures jump
+                if n % 5 == 0 or not self.engine or self._reading():
                     m = await self.ctx.strata_get("/metrics", timeout=5)
                     if m:
                         self.engine = summarize_metrics(m)
@@ -131,6 +133,21 @@ class Live:
                 log.debug("strata poll failed", exc_info=True)
             n += 1
             await asyncio.sleep(1.0)
+
+    def _reading(self) -> bool:
+        """A prompt is being read, by the engine's last word on it or by a request it holds with nothing written yet."""
+        st = ((self.engine or {}).get("live") or {}).get("state")
+        if st in ("reading", "prefill"):
+            return True
+        reqs = ((self.telemetry or {}).get("work") or {}).get("requests") or []
+        return any(isinstance(r, dict) and not r.get("generated") and r.get("prompt_tokens") for r in reqs)
+
+    def _prompt_size(self) -> int | None:
+        """The size of the prompt being read, from /v1/telemetry, which has it from the first second (/metrics only from
+        its first chunk's end): the request with nothing written yet, the oldest if several wait."""
+        reqs = ((self.telemetry or {}).get("work") or {}).get("requests") or []
+        unread = [r for r in reqs if isinstance(r, dict) and not r.get("generated") and isinstance(r.get("prompt_tokens"), int)]
+        return unread[0]["prompt_tokens"] if unread else None
 
     # --------------------------------------------------------------------------------------------- the 1 s sample
     async def _sample_loop(self) -> None:
@@ -208,7 +225,9 @@ class Live:
         w = (self.telemetry or {}).get("work") or {}
         s["engine"] = {"state": live.get("state"), "phase": live.get("phase"), "queued": w.get("queued"),
                        "active": w.get("active"), "prompt_read": live.get("prompt_read"),
-                       "prompt_total": live.get("prompt_total"), "generated": live.get("generated"),
+                       "prompt_total": live.get("prompt_total") or (self._prompt_size() if live.get("state") in
+                                                                    ("reading", "prefill") else None),
+                       "generated": live.get("generated"),
                        "tok_s": live.get("tok_s"), "loaded": ((self.telemetry or {}).get("model") or {}).get("loaded")}
         # a dense model's verify steps since the last sample ([unix time, tokens]): the draft lane and the twin cards' link
         steps = (self.telemetry or {}).get("steps")

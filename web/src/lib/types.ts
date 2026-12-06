@@ -427,6 +427,9 @@ export interface Measured {
 export interface PresetCard {
   name: string
   pack: string
+  /** how fast this server reads prompts on it, and where that figure comes from */
+  reading_tok_s?: number | null
+  reading_from?: 'learned' | 'profile' | 'bench' | null
   description: string
   context: number
   rope: { scaling: string; scale: number } | null

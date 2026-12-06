@@ -22,6 +22,7 @@
     ],
     "default_preset": "speed",
     "tested": "2026-11-23 on a VM with 16 EPYC 7742 threads, 31 GiB of RAM and the M6000 at PCIe Gen3 x8, with engine patches 0007-0009 and these settings: speed 40.4 / 46.9 / 32.0 / 39.1 tok/s (chat / code / story / 4K doc), prompts 194 tok/s; balanced 35.7 / 38.2 / 29.7 / 35.1 tok/s, prompts 180 tok/s; GSM8K answers as fast as without the settings (speed) and 7-8% faster (balanced), with 64% and 77% less read from the disk; both in low-RAM mode, answer checks passed",
+    "reading_tok_s": 194,
     "notes": [
       "IQ3_S (quality) needs about 57 GiB of free RAM and is not offered.",
       "The packs do not fit in RAM: the engine keeps the most used experts in RAM and reads the rest from disk (low-RAM mode), so a fast SSD matters.",

@@ -23,6 +23,7 @@
     ],
     "default_preset": "quality",
     "tested": "2026-11-06 to 2026-11-18 on the reference system: EPYC, 236 GiB of RAM, PCIe Gen3 x16 (docs/FINDINGS.md)",
+    "reading_tok_s": 200,
     "notes": [
       "The reference system. A 48 GiB conversation cache keeps 16 parked conversations, so agents that switch between several get their prompts back without re-reading them."
     ]

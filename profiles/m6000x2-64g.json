@@ -25,6 +25,7 @@
     ],
     "default_preset": "balanced",
     "tested": "2026-11-25 under StartOS (T5810, E5-2699 v3, NVMe): speed 46.2 / 58.8 / 33.1 / 46.7 tok/s (one card: 42.3 / 46.5 / 33.2 / 38.1), balanced 40.3 / 48.2 / 29.4 / 43.1 (39.6 / 40.6 / 29.5 / 34.8), quality 39.9 / 47.7 / 29.3 / 39.8 (35.8 / 38.8 / 29.2 / 34.5) (chat / code / story / 4K doc); quality reads 48K prompts at 310 tok/s (one card: 184); answer checks passed",
+    "reading_tok_s": 315,
     "notes": [
       "Both cards run Strata's layer split (about half the layers each, with their own expert cache and attention cache) and --pipeline-windows 2, which starts the next step on the first card while the second checks the drafts. Direct copies between the cards are not needed (on the test machine they did not work); the cards hand over through RAM.",
       "The dense preset runs Qwen3.8-27B (Q8_0) through llama.cpp's server instead of Strata: both cards on every layer (its tensor split) and MTP drafts of 3 tokens. Measured: 23.9 / 28.2 / 18.1 / 26.1 tok/s (chat / code / story / 4K doc), long prompts at 62 to 121 tok/s, four conversations at once 33 tok/s together without drafts (the setting Dense model: conversations at once)."

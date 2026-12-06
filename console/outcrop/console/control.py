@@ -253,10 +253,57 @@ FALLBACK_SLOTS = {"speed": 12301, "balanced": 9736, "quality": 8310, "speed-1m":
 FALLBACK_QUALITY = {"q2_0": (89.1, 2.4), "iq3_xxs": (92.6, 3.0), "iq3_s": (93.3, 3.5)}
 
 
+LEARN_MIN_READ = 2000          # a request teaches the reading speed only when it read at least this many new tokens
+LEARN_LAST = 20                # the median of this many of a preset's latest such requests
+LEARN_ENOUGH = 3               # below this many, the profile's figure stands in
+LEARN_DAYS = 14
+_reading_cache: dict[str, tuple[float, list[float]]] = {}
+
+
+def learned_reading(con, name: str, now: float | None = None) -> list[float]:
+    """The engine's own reading speeds (prefill_tok_s, matched to each request when it ended) for preset `name`'s latest
+    requests that read at least LEARN_MIN_READ new tokens, newest first.  Kept for a minute."""
+    now = time.time() if now is None else now
+    hit = _reading_cache.get(name)
+    if hit and now - hit[0] < 60:
+        return hit[1]
+    rows = con.execute(
+        "SELECT prefill_tok_s FROM requests WHERE started_at > ? AND preset = ? AND prefill_tok_s > 0 "
+        "AND coalesce(prompt_tokens, 0) - coalesce(reused_tokens, 0) >= ? ORDER BY started_at DESC LIMIT ?",
+        (now - LEARN_DAYS * 86400, name, LEARN_MIN_READ, LEARN_LAST)).fetchall()
+    speeds = [float(r[0]) for r in rows]
+    _reading_cache[name] = (now, speeds)
+    return speeds
+
+
+def reading_speed(con, name: str, p: dict, profile: dict, bench: dict) -> tuple[float | None, str | None]:
+    """How fast this server reads prompts on preset `name`, and where the figure comes from: learned (the median of its
+    own latest requests), profile (the profile's measured figure, or the preset's own), bench (an Ubuntu install's
+    benchmark files), or none."""
+    learned = learned_reading(con, name)
+    if len(learned) >= LEARN_ENOUGH:
+        return round(statistics.median(learned), 1), "learned"
+    fig = p.get("reading_tok_s") or profile.get("reading_tok_s")
+    if isinstance(fig, (int, float)) and not isinstance(fig, bool) and fig > 0:
+        return float(fig), "profile"
+    b = (bench.get("doc4k") or {}).get("prompt")
+    if isinstance(b, (int, float)) and b > 0:
+        return float(b), "bench"
+    return None, None
+
+
 def preset_cards(ctl: Controller, con) -> list[dict]:
     cfg = SP.effective(SP.load())
     cur, dflt = ctl.current(), ctl.default()
     cards = []
+    # the profile's own block (its measured reading speed): presets.json keeps only its name, the profile file the rest,
+    # so a server set up before a profile gained a figure has it too
+    prof_block: dict = {}
+    try:
+        import profiles as PF
+        prof_block = PF.compose((cfg.get("profile") or {}).get("name") or "").get("profile") or {}
+    except Exception:
+        prof_block = {}
     for name, p in cfg["presets"].items():
         desc = p.get("description", "")
         q = parse_description(desc)
@@ -264,14 +311,17 @@ def preset_cards(ctl: Controller, con) -> list[dict]:
         base = name.replace("-1m", "")
         warm = ctl.warm(name)
         info = last_switch_info(con, name)
+        meas = measured(base)
+        rtok, rfrom = reading_speed(con, name, p, prof_block, meas)
         cards.append({"name": name, "pack": p["pack"], "description": desc, "context": int(p["context"]),
                       "rope": p.get("rope"), "quality": q.get("quality", fq[0]), "bits": q.get("bits", fq[1]),
                       "running": name == cur, "default": name == dflt, "warm": warm,
                       "estimate_s": ctl.estimate(name, warm), "expert_slots": info.get("expert_slots")
-                      or FALLBACK_SLOTS.get(name), "measured": measured(base) if name == base else measured(base),
+                      or FALLBACK_SLOTS.get(name), "measured": meas,
                       "measured_from": base, "engine": p.get("engine", "strata"),
                       "shape": "dense" if p.get("engine") == SP.LLAMA else "moe", "drafts": p.get("drafts"),
                       "slots": p.get("parallel"), "depth": p.get("depth"),
+                      "reading_tok_s": rtok, "reading_from": rfrom,
                       **{k: v for k, v in info.items() if k != "expert_slots"}})
     return cards
 

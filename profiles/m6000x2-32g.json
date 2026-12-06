@@ -24,6 +24,7 @@
     ],
     "default_preset": "speed",
     "tested": "2026-11-25 under StartOS (T5810, E5-2699 v3, NVMe): speed 46.2 / 60.0 / 35.9 / 45.9 tok/s (one card: 41.2 / 45.9 / 32.7 / 40.2), balanced 40.4 / 49.3 / 31.4 / 41.4 (one card: 32.1 / 33.9 / 27.8 / 33.5, reading the disk) (chat / code / story / 4K doc); 48K prompts 311 tok/s (one card: 181); answer checks passed",
+    "reading_tok_s": 315,
     "notes": [
       "Both cards run Strata's layer split (about half the layers each, with their own expert cache and attention cache) and --pipeline-windows 2, which starts the next step on the first card while the second checks the drafts. Direct copies between the cards are not needed (on the test machine they did not work); the cards hand over through RAM.",
       "With 32 GB the second card is mostly a second expert cache: the two hold 86% of the experts, so balanced stops reading the disk while answering, as one card did with 48 GB of RAM.",

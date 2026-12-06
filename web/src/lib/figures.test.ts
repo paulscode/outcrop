@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { nowFigure, steadyLeft, titleFor } from './figures'
 import type { Prefill } from './progress'
 
-const NONE: Prefill = { reading: false, read: null, total: null, fraction: null, speed: null, left: null, elapsed: null, estimated: false }
+const NONE: Prefill = { reading: false, read: null, total: null, fraction: null, speed: null, left: null, elapsed: null, estimated: false, cap: 8192, reported: null }
 const base = { prefill: NONE, tokS: null, switching: null, readSecs: null, running: 0, waiting: 0, lost: false }
 
 describe('steadyLeft', () => {

@@ -23,6 +23,7 @@
     ],
     "default_preset": "quality",
     "tested": null,
+    "reading_tok_s": 195,
     "notes": [
       "Every pack keeps all its experts in RAM, with room for the 1M-token presets (about 12 GiB of pinned RAM at full length).",
       "Not measured yet: its settings sit between the tested 64g and 256g profiles. Measurements are welcome (CONTRIBUTING.md)."
