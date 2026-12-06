@@ -4,6 +4,9 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { signOut } from '@/lib/actions'
 import { engineWords, toneBg } from '@/lib/engine'
 import { useNowFigure, useTabTitle } from '@/lib/figures'
+import { CatchUp } from './CatchUp'
+import { Indicator } from './Indicator'
+import { Notifier } from './Notifier'
 import { live, metricsStore, riverStore, switchStore, useConnStatus, wireCoreTopics } from '@/lib/live'
 import { useServerState } from '@/lib/queries'
 import { useStore } from '@/lib/store'
@@ -188,6 +191,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
           <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => paletteStore.set(true)} aria-label="Search or run a command">
             <Search />
           </Button>
+          <Indicator />
           <AuthPill />
           <AlertBell />
           <UserMenu />
@@ -352,6 +356,8 @@ export function AppShell() {
       <MobileTabs onMore={() => setMenu(true)} />
       <ConnectionNotice />
       <TabTitle />
+      <CatchUp />
+      <Notifier />
       {paletteLoaded ? (
         <Suspense fallback={null}>
           <CommandPalette />

@@ -12,6 +12,7 @@ import { api, ApiError } from '@/lib/api'
 import { ago, dateTime } from '@/lib/format'
 import { qk, useAlerts } from '@/lib/queries'
 import type { AlertRule, AlertsSummary, TelegramPublic } from '@/lib/types'
+import { notifyBlocked, setNotify, useNotifyOn, type NotifyKind } from '@/lib/notify'
 import { cn, useNow } from '@/lib/utils'
 import { Callout, SettingsSection } from './Section'
 
@@ -191,6 +192,47 @@ function TelegramCommands({ on }: { on: boolean }) {
   )
 }
 
+/** Notifications from this browser (internal plan §3.3, D4): chosen here, for this device only. */
+function BrowserNotifications() {
+  const sw = useNotifyOn('switch')
+  const long = useNotifyOn('long')
+  const blocked = notifyBlocked()
+  const change = async (kind: NotifyKind, on: boolean) => {
+    const now = await setNotify(kind, on)
+    if (on && !now) toast.error('The browser did not allow notifications', { description: 'Allow them for this site in its settings, then try again.' })
+  }
+  const rows: Array<[NotifyKind, boolean, string, string]> = [
+    ['switch', sw, 'A switch finished or failed', 'switches take minutes: you can leave the tab'],
+    ['long', long, 'An answer that took over 2 minutes has ended', 'a long prompt on an older card can take tens of minutes'],
+  ]
+  return (
+    <div className="grid gap-3">
+      <div className="flex items-center gap-2">
+        <Bell className="size-4 text-faint" aria-hidden />
+        <h3 className="text-[13px] font-semibold text-fg">This browser</h3>
+      </div>
+      <p className="text-[13px] text-muted">
+        Notifications on this device while the console’s tab is in the background. They are chosen here, for this browser only.
+      </p>
+      {blocked ? (
+        <p className="text-[13px] text-warn">
+          {blocked === 'unsupported' ? 'This browser cannot show notifications.' : 'Notifications are blocked for this site: allow them in the browser’s settings.'}
+        </p>
+      ) : null}
+      <ul className="grid gap-2">
+        {rows.map(([kind, on, label, hint]) => (
+          <li key={kind} className="flex items-start justify-between gap-4 text-[13px]">
+            <span>
+              {label} <span className="text-faint">· {hint}</span>
+            </span>
+            <Switch checked={on} disabled={blocked === 'unsupported'} onCheckedChange={(c) => void change(kind, c)} aria-label={label} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function AlertsSection() {
   const qc = useQueryClient()
   const { data, isPending, isError, error, refetch } = useAlerts()
@@ -284,6 +326,8 @@ export function AlertsSection() {
             </ul>
           )}
         </div>
+
+        <BrowserNotifications />
 
         <div className="grid gap-4">
           <div className="flex items-center gap-2">
