@@ -7,7 +7,8 @@ import { isNum } from './format'
 import { engineStore, metricsStore } from './live'
 import { usePresets } from './queries'
 import { useStore } from './store'
-import type { MetricsSample } from './types'
+import { isGenerating, type RiverState } from './requests'
+import type { Flight, MetricsSample } from './types'
 
 export interface Prefill {
   reading: boolean
@@ -93,4 +94,16 @@ export function usePrefill(): Prefill {
   const live = useStore(engineStore, (e) => e?.live ?? null)
   const measured = useMeasuredPrefill()
   return useMemo(() => prefillFrom(history, live, measured), [history, live, measured])
+}
+
+/** When the engine began reading flight f's prompt, on the server's clock: when the gateway passed it on (its arrival
+ *  plus any hold), or, if a request that came before it was still being answered then, when that one ended (the engine
+ *  takes one at a time).  Known as soon as the request is, unlike the engine's own elapsed time, which comes with
+ *  /metrics every few seconds and would make a count of seconds stall and jump. */
+export function readingStart(f: Flight, s: RiverState): number {
+  let start = f.started_at + (f.held_ms ?? 0) / 1000
+  for (const r of s.recent) {
+    if (isGenerating(r) && r.started_at < f.started_at && r.ended_at && r.ended_at > start) start = r.ended_at
+  }
+  return start
 }

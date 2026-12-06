@@ -5,7 +5,8 @@ import { switchPreset } from '@/lib/actions'
 import { engineWords, toneText, toneVar, type Meaning } from '@/lib/engine'
 import { compact, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
 import { engineStore, metricsStore, riverStore, switchStore, useConnStatus } from '@/lib/live'
-import { usePrefill } from '@/lib/progress'
+import { useSecondsSince } from '@/lib/clock'
+import { readingStart, usePrefill } from '@/lib/progress'
 import { phaseRates } from '@/lib/rates'
 import { usePresets, useServerState } from '@/lib/queries'
 import { activeRid, decodeRate, firstToken, inflightList, isGenerating, liveRate } from '@/lib/requests'
@@ -118,6 +119,8 @@ export function Hero() {
   const rid = activeRid(river)
   const active = rid ? river.inflight[rid] : null
   const waiting = inflightList(river).filter((f) => isGenerating(f) && f.rid !== rid)
+  // seconds of reading, counted once a second from when the engine took the prompt (lib/clock.ts)
+  const readSecs = useSecondsSince(active && !active.first_token_at && words.key === 'reading' ? readingStart(active, river) : null)
   const last = river.recent.find((r) => !r.denied && (r.output_tokens ?? 0) > 0)
 
   // tokens/s while thinking and while answering, the last 5 minutes, on one scale (reading is left out: see lib/rates.ts)
@@ -142,7 +145,7 @@ export function Hero() {
     big = isNum(prefill.fraction) ? (
       <Ticker value={prefill.fraction * 100} format={(v) => `${Math.round(v)}%`} className="text-read" />
     ) : (
-      <span className="text-read">{prefill.elapsed ? dur(prefill.elapsed) : '…'}</span>
+      <span className="num text-read">{readSecs !== null ? dur(readSecs) : prefill.elapsed ? dur(prefill.elapsed) : '…'}</span>
     )
     sub = (
       <>

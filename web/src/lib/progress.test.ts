@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { prefillFrom } from './progress'
-import type { MetricsSample } from './types'
+import { clockOffset } from './clock'
+import { prefillFrom, readingStart } from './progress'
+import type { Flight, MetricsSample } from './types'
 
 const sample = (t: number, state: string, read: number | null, total: number | null): MetricsSample => ({
   t,
@@ -32,5 +33,28 @@ describe('prompt-reading progress', () => {
   it('is not reading when the engine is idle', () => {
     expect(prefillFrom([sample(1, 'idle', null, null)], null, 190).reading).toBe(false)
     expect(prefillFrom([], null, 190).reading).toBe(false)
+  })
+})
+
+describe('readingStart', () => {
+  const base = { inflight: {}, denied: [], seq: 0 }
+  it('is when the gateway passed the request on: its arrival plus its hold', () => {
+    const f = { rid: 'a', started_at: 100, held_ms: 2500 } as Flight
+    expect(readingStart(f, { ...base, recent: [] })).toBe(102.5)
+  })
+  it('waits for a request that came before it and was still being answered', () => {
+    const f = { rid: 'b', started_at: 100 } as Flight
+    const before = { rid: 'a', started_at: 90, ended_at: 107, kind: 'chat' } as Flight
+    const after = { rid: 'c', started_at: 101, ended_at: 120, kind: 'chat' } as Flight      // came after it: not ahead
+    const other = { rid: 'd', started_at: 95, ended_at: 130, kind: 'models' } as Flight      // takes no engine time
+    expect(readingStart(f, { ...base, recent: [before, after, other] })).toBe(107)
+  })
+})
+
+describe('clockOffset', () => {
+  it('holds steady through network jitter and follows a real change', () => {
+    const a = clockOffset(null, 1000, 1003.2)
+    expect(clockOffset(a, 1001, 1004.5)).toBe(a)
+    expect(clockOffset(a, 1002, 1009)).toBeCloseTo(7)
   })
 })

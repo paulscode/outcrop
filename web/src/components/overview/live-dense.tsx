@@ -5,6 +5,7 @@
 import { History } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { int, isNum, pct, packLabel } from '@/lib/format'
+import { clockOffset } from '@/lib/clock'
 import { engineStore, metricsStore, switchStore } from '@/lib/live'
 import { usePresets, useServerState } from '@/lib/queries'
 import { useStore } from '@/lib/store'
@@ -42,12 +43,7 @@ export function useDense(): boolean {
   return useStore(engineStore, (e) => e?.engine?.shape === 'dense') && !switching
 }
 
-/** The browser's clock less the server's, from when the newest sample arrives; held steady (moved only when it drifts
- *  by over half a second), so the steps already pulsed are not shifted past the twin cards' "seen" mark again. */
-export function clockOffset(prev: number | null, sampleT: number, nowS: number): number {
-  const off = nowS - sampleT
-  return prev === null || Math.abs(off - prev) > 0.5 ? off : prev
-}
+export { clockOffset } from '@/lib/clock'
 
 /** Every verify step of the last five minutes, from the 1 s samples, on the browser's clock (the steps carry the
  *  server's, and the replay compares them with Date.now()). */

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { engineStore, metricsStore, riverStore } from '@/lib/live'
+import { metricsStore, riverStore } from '@/lib/live'
+import { readingStart } from '@/lib/progress'
 import { PHASE_COLOR, PHASE_LABEL, packRows, segments, type Seg } from '@/lib/phases'
 import { activeRid, endOf, inflightList } from '@/lib/requests'
 import { useStore } from '@/lib/store'
@@ -63,7 +64,6 @@ interface Item {
 export function River({ onPick }: { onPick: (f: Flight) => void }) {
   const river = useStore(riverStore)
   const engineState = useStore(metricsStore, (m) => m.latest?.engine?.state ?? null)
-  const liveElapsed = useStore(engineStore, (e) => e?.live?.elapsed_s ?? null)
   const now = useFrameNow()
   const [ref, width] = useWidth<HTMLDivElement>()
   const left = 0
@@ -77,7 +77,8 @@ export function River({ onPick }: { onPick: (f: Flight) => void }) {
     const all: Item[] = []
     for (const f of inflightList(river)) {
       const isActive = f.rid === rid && reading && !f.first_token_at
-      const since = isActive && liveElapsed ? now - liveElapsed : lastEnd || undefined
+      // when the engine took it (lib/progress.ts readingStart): steady, unlike the engine's elapsed every 5 s
+      const since = isActive ? readingStart(f, river) : lastEnd || undefined
       all.push({ f, start: f.started_at, end: now, segs: segments(f, now, isActive, since), live: true })
     }
     for (const f of river.recent) {
@@ -90,7 +91,7 @@ export function River({ onPick }: { onPick: (f: Flight) => void }) {
     return { items: packed, denied, rows }
     // `now` changes every frame; the packing only needs the second
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [river, engineState, liveElapsed, Math.floor(now)])
+  }, [river, engineState, Math.floor(now)])
 
   const height = 22 + rows * (ROW + GAP) + 20
   const ticks = [0, 60, 120, 180, 240]
