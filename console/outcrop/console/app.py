@@ -92,7 +92,8 @@ class SwitchRunner:
         reported = []
 
         def tell(state, reason=None):
-            if report is not None and not reported:
+            # once, except that a switch reported started may still fail (it went ahead and did not finish)
+            if report is not None and (not reported or (reported == ["started"] and state == "failed")):
                 reported.append(state)
                 with contextlib.suppress(Exception):
                     report(state, reason)
@@ -154,6 +155,8 @@ class SwitchRunner:
             cur["error"] = str(e)
             if refused:
                 tell("refused", getattr(e, "reason", "switching"))
+            elif cancelled:                  # cancelled in the console before anything stopped: not a failure
+                tell("refused", "cancelled")
             else:
                 tell("failed", "failed")
             emit({"type": "done", "ok": False, "error": str(e)})

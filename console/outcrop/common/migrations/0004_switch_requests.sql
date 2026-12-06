@@ -8,7 +8,7 @@ CREATE TABLE switch_requests (
     from_preset TEXT,                             -- the one that ran when it asked
     token_id    TEXT NOT NULL,                    -- the token that asked (the switch is recorded as by token:<id>)
     at          REAL NOT NULL,                    -- when it asked
-    state       TEXT NOT NULL DEFAULT 'waiting',  -- waiting | started | refused | expired
+    state       TEXT NOT NULL DEFAULT 'waiting',  -- waiting | taken | started | refused | failed | expired
     taken_at    REAL,                             -- when the console took it
     reason      TEXT                              -- refused or expired: why (busy, others_recent, switching, ...)
 );

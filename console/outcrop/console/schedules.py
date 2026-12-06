@@ -141,11 +141,13 @@ class SwitchRequests:
             await asyncio.sleep(self.EVERY_S)
 
     def _record(self, r, state: str, reason: str | None, message: str) -> None:
-        """What became of request r: its row (only while it is still waiting or taken) and an audit entry."""
+        """What became of request r: its row (while it is still waiting or taken, or started and then failed) and an
+        audit entry."""
         con = self.h.ctx.con()
         with db.tx(con):
             n = con.execute("UPDATE switch_requests SET state=?, reason=?, taken_at=coalesce(taken_at, ?) "
-                            "WHERE id=? AND state IN ('waiting', 'taken')", (state, reason, time.time(), r["id"])).rowcount
+                            "WHERE id=? AND (state IN ('waiting', 'taken') OR (state='started' AND ?='failed'))",
+                            (state, reason, time.time(), r["id"], state)).rowcount
             if not n:
                 return
             if state == "taken":

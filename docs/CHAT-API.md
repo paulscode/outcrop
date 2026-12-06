@@ -339,7 +339,8 @@ interface SwitchRequest {
   state: 'waiting' | 'taken' | 'started' | 'refused' | 'failed' | 'expired'
   // refused: why, in may_switch's words (busy and others_recent also for someone who came in the second before the
   // hold), or low_ram (the preset would not fit in the RAM free now), gateway (the console could not ask it),
-  // switching (another switch started meanwhile); failed: failed; expired: console; null otherwise
+  // switching (another switch started meanwhile), cancelled (someone cancelled it in the console before anything
+  // stopped); failed: failed; expired: console; null otherwise
   reason: string | null
 }
 
