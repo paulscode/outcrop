@@ -21,6 +21,8 @@ export interface TokenFormValue {
   concurrency: string
   notes: string
   value: string
+  /** (edit) its requests' words shown live on the Overview */
+  liveWords?: boolean
 }
 
 export const EXPIRY_CHOICES = [
@@ -85,6 +87,20 @@ export function TokenForm({
           </label>
         ))}
       </fieldset>
+      {mode === 'edit' ? (
+        // internal plan §3.1, D1: off by default, turned on knowingly (it asks for the password again)
+        <label className="flex items-start gap-2.5 text-[13px]">
+          <Checkbox checked={!!v.liveWords} onCheckedChange={(c) => set({ ...v, liveWords: c === true })} className="mt-0.5"
+            aria-label="Show its words live in the console" />
+          <span>
+            Show its words live in the console{' '}
+            <span className="text-faint">
+              · the console’s Overview shows this app’s thinking and answers as they are written. Nothing is kept. Anyone
+              signed in to the console sees them.
+            </span>
+          </span>
+        </label>
+      ) : null}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">
           <span className="text-[13px] font-medium">Ports</span>
@@ -294,6 +310,7 @@ export function EditTokenDialog({ token, onOpenChange }: { token: Token | null; 
         concurrency: token.concurrency ? String(token.concurrency) : '',
         notes: token.notes,
         value: '',
+        liveWords: !!token.live_words,
       })
     setError(null)
   }, [token])
@@ -304,7 +321,8 @@ export function EditTokenDialog({ token, onOpenChange }: { token: Token | null; 
     setError(null)
     try {
       const { expires, ...rest } = toBody(v)
-      await api.patch(`/api/tokens/${token.id}`, v.expires === 'keep' ? rest : { ...rest, expires })
+      const body = { ...rest, live_words: !!v.liveWords }
+      await api.patch(`/api/tokens/${token.id}`, v.expires === 'keep' ? body : { ...body, expires })
       refresh()
       toast.success(`Token ${v.name} saved`)
       onOpenChange(false)

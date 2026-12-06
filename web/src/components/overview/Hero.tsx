@@ -5,9 +5,10 @@ import { switchPreset } from '@/lib/actions'
 import { engineWords, toneText, toneVar, type Meaning } from '@/lib/engine'
 import { compact, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
 import { engineStore, metricsStore, riverStore, switchStore, useConnStatus } from '@/lib/live'
-import { useSecondsSince } from '@/lib/clock'
+import { useSecondsSince, useServerOffset } from '@/lib/clock'
 import { useLost } from '@/lib/figures'
 import { readingStart, receiptOf, useMeasuredPrefill, usePrefill } from '@/lib/progress'
+import { useSettledIdle } from '@/lib/steady'
 import { phaseRates } from '@/lib/rates'
 import { usePresets, useServerState } from '@/lib/queries'
 import { activeRid, decodeRate, firstToken, inflightList, isGenerating, liveRate } from '@/lib/requests'
@@ -20,7 +21,10 @@ import { Badge, LiveRegion } from '../ui/misc'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/menu'
 import { Bar, Sparkline, Ticker } from '../viz/basic'
 import { LiveDraftLane, useDense, useOwnPreset } from './live-dense'
+import { LiveWords } from './LiveWords'
 import { ReadingCells } from './ReadingCells'
+import { WindowBar, type WindowParts } from './WindowBar'
+import { useWords } from '@/lib/words'
 import { OpenChoices } from '../shell/AuthPill'
 import { useAuthMode } from '../shell/Banners'
 import { closeApi } from '@/lib/actions'
@@ -113,7 +117,8 @@ export function Hero() {
   const dense = useDense()
   const drafting = useStore(engineStore, (e) => (e?.engine?.draft_max ?? 0) > 0)
   const switching = !!sw && (sw.status === 'running' || sw.status === 'waiting')
-  const words = engineWords(sample?.engine, switching)
+  // an idle moment between an agent's turns does not flash the hero (lib/steady.ts)
+  const words = useSettledIdle(engineWords(sample?.engine, switching))
   // matched by name, so the quant always belongs to the preset named beside it (the two come from different queries)
   // a dense model's adapter names its preset itself (the console's record can lag a switch)
   const ownPreset = useOwnPreset()
@@ -124,12 +129,25 @@ export function Hero() {
   // seconds of reading, counted once a second from when the engine took the prompt (lib/clock.ts)
   const { lost, since: heardAt } = useLost()
   const cacheOn = useStore(engineStore, (e) => !!e?.conversation_cache?.enabled)
+  const liveWords = useWords()
+  const serverNow = now - useServerOffset()      // ended_at is the server's time
   const readingSpeed = useMeasuredPrefill()
   const readSecs = useSecondsSince(!lost && active && !active.first_token_at && words.key === 'reading' ? readingStart(active, river) : null)
   const last = river.recent.find((r) => !r.denied && (r.output_tokens ?? 0) > 0)
   // the last answer's receipt and its cells, for 10 minutes after it ended (D2: then the plain idle state)
   const recentLast = last && last.ended_at && now - last.ended_at < 600 ? last : null
   const receipt = recentLast ? receiptOf(recentLast, readingSpeed) : null
+  // its window (internal plan §3.4): the running request's prompt and what it wrote; at rest, the last answer's
+  const promptSize = sample?.engine?.prompt_size ?? prefill.total ?? null
+  let windowParts: WindowParts | null = null
+  if (active && words.key === 'reading' && isNum(prefill.total)) {
+    const read = Math.round(prefill.read ?? 0)
+    windowParts = { read, toRead: prefill.total - read }
+  } else if (active && (words.key === 'thinking' || words.key === 'answering') && isNum(promptSize)) {
+    windowParts = { prompt: promptSize, written: active.tokens }
+  } else if (!active && receipt) {
+    windowParts = { kept: receipt.reused, read: receipt.read, written: recentLast?.output_tokens ?? null }
+  }
 
   // tokens/s while thinking and while answering, the last 5 minutes, on one scale (reading is left out: see lib/rates.ts)
   const rates = useMemo(() => phaseRates(history.slice(-300)), [history])
@@ -273,6 +291,7 @@ export function Hero() {
               {big}
             </div>
             <p className="mt-2.5 min-h-5 text-[13px] text-muted">{sub}</p>
+            <WindowBar parts={windowParts} context={preset?.context} rest={!active} />
           </div>
           <div className="hidden sm:block">
             <div
@@ -323,6 +342,10 @@ export function Hero() {
             </div>
           ) : null}
         </div>
+
+        {/* the answer taking shape (internal plan §3.1): its own height always, so nothing below moves */}
+        <LiveWords active={active} stateKey={words.key} words={active ? liveWords.live[active.rid] ?? null : null}
+          last={liveWords.last} now={serverNow} />
 
         {/* a dense model with drafts: each verify step of the answer, the token written and the drafts kept */}
         {dense && drafting ? (

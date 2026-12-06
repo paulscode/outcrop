@@ -125,6 +125,7 @@ export interface MetricsSample {
     active?: number | null
     prompt_read?: number | null
     prompt_total?: number | null
+    prompt_size?: number | null
     generated?: number | null
     tok_s?: number | null
     loaded?: boolean | null
@@ -353,6 +354,8 @@ export interface Token {
   last_used_at: number | null
   last_ip: string | null
   last_app: string | null
+  /** its requests' thinking and answers shown live on the Overview (internal plan §3.1) */
+  live_words?: boolean
   status: 'active' | 'revoked' | 'expired'
   usage?: {
     days: Record<string, number>

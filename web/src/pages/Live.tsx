@@ -18,6 +18,7 @@ import { activeRid, decodeRate, finished, firstToken, inflightList, isOk, liveRa
 import { useStore } from '@/lib/store'
 import type { Flight } from '@/lib/types'
 import { cn, useNow, useReducedMotion } from '@/lib/utils'
+import { toolWords, useWords, wordsStore } from '@/lib/words'
 
 function CancelButton({ f }: { f: Flight }) {
   return (
@@ -54,6 +55,8 @@ function Lane({ f, active, now, onOpen }: { f: Flight; active: boolean; now: num
   const w = flightWords(f, reading)
   const rate = liveRate(f, now)
   const queuedFor = now - f.started_at
+  // the tool call it is writing, in plain words, when its words are shown live (internal plan §3.1b)
+  const tool = useStore(wordsStore, (s) => toolWords(s.live[f.rid]?.tool))
   return (
     <div className={cn('relative grid gap-2 rounded-xl border bg-panel p-3.5 sm:p-4', active ? 'border-line-strong' : 'border-line')} data-testid="lane">
       <div className="absolute inset-y-3 left-0 w-0.5 rounded-full" style={{ backgroundColor: toneVar[w.tone] }} aria-hidden />
@@ -73,6 +76,11 @@ function Lane({ f, active, now, onOpen }: { f: Flight; active: boolean; now: num
             <span className={cn('size-2 rounded-full', w.key !== 'waiting' && 'animate-pulse')} style={{ backgroundColor: toneVar[w.tone] }} aria-hidden />
             {w.key === 'waiting' ? `waiting ${dur(queuedFor)}` : w.key === 'held' ? `held ${dur(queuedFor)}` : w.label}
           </span>
+          {tool ? (
+            <span className="max-w-[16rem] truncate rounded-full border border-line-strong bg-panel-2 px-2.5 py-0.5 text-[11px]" data-tool-chip>
+              {tool}
+            </span>
+          ) : null}
           <CancelButton f={f} />
         </div>
       </div>
@@ -150,6 +158,7 @@ function FinishedRow({ f, now, onOpen }: { f: Flight; now: number; onOpen: () =>
 
 export default function Live() {
   const river = useStore(riverStore)
+  useWords()                                    // the lanes' tool chips, for requests whose words are shown live
   const engine = useStore(metricsStore, (m) => m.latest?.engine ?? null)
   const now = useNow(1000)
   const reduced = useReducedMotion()

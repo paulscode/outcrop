@@ -1,6 +1,6 @@
 // A time left that counts down steadily (after LocalMotion's figures.ts): see lib/figures.ts.
 
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export interface Shown {
   key: string
@@ -29,3 +29,21 @@ export function useSteadyLeft(key: string | null, left: number | null): number |
   return prev.current.left
 }
 
+
+/** A busy state held for `ms` before the idle one replaces it (internal plan §5: no flicker): an agent's turns come one
+ *  after another, with a moment of idle between that would flash the hero.  Any move to a busy state shows at once.
+ *  Depends on the state's key alone: the caller may build a new object every render. */
+export function useSettledIdle<T extends { key: string }>(w: T, ms = 1500): T {
+  const busy = useRef<T | null>(w.key === 'idle' ? null : w)
+  const [idleSettled, setIdleSettled] = useState(w.key === 'idle')
+  useEffect(() => {
+    if (w.key !== 'idle') {
+      setIdleSettled(false)
+      return
+    }
+    const id = setTimeout(() => setIdleSettled(true), ms)
+    return () => clearTimeout(id)
+  }, [w.key, ms])
+  if (w.key !== 'idle') busy.current = w
+  return w.key === 'idle' && !idleSettled && busy.current ? busy.current : w
+}

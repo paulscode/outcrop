@@ -43,6 +43,11 @@ function ScopeBadges({ t }: { t: Token }) {
           <Badge>{t.cidrs.length === 1 ? t.cidrs[0] : `${t.cidrs.length} networks`}</Badge>
         </Tip>
       ) : null}
+      {t.live_words ? (
+        <Tip content="Its thinking and answers are shown live on the Overview (nothing is kept)">
+          <Badge tone="warn">words shown live</Badge>
+        </Tip>
+      ) : null}
     </span>
   )
 }
