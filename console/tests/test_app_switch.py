@@ -137,6 +137,8 @@ def test_an_app_asks_and_the_request_waits_for_the_console(two):
     t2 = two.token("sw2", scopes=["inference", "switch"])
     refused(ask(two, t2, {"preset": "quality"}), 409, "switching")
     refused(ask(two, t), 409, "switching")
+    # going back to the preset it leaves is no "same": that one is about to stop
+    refused(ask(two, t2, {"preset": "speed"}), 409, "switching")
     # the console never took it: given up after SWITCH_PENDING_S
     two.gw.switch_asks[me]["at"] -= 31
     st = status_of(two, t)
@@ -541,6 +543,21 @@ def test_a_pending_ask_survives_a_reload_that_read_an_older_row(two):
                               "reason": None}
     two.reload()
     assert two.gw.switch_asks[me]["to"] == "quality" and two.gw.switch_asks[me]["id"] is None
+
+
+def test_the_estimate_counts_switches_from_another_preset_only(two):
+    """A restart of the preset (a setting's, from_preset = to_preset: seconds) is no switch to it; the 202's estimate is
+    the median of the last five that came from another preset."""
+    t = two.token("sw", scopes=["inference", "switch"])
+    rows = [(1000.0, 1027.0, "speed", "dense"), (2000.0, 2026.0, "speed", "dense"), (3000.0, 3008.0, "dense", "dense"),
+            (4000.0, 4007.5, "dense", "dense"), (5000.0, 5007.7, "dense", "dense")]
+    with db.tx(two.con):
+        for a, b, f, to in rows:
+            two.con.execute("INSERT INTO switches(started_at, ended_at, from_preset, to_preset, by, phases, ok, error, "
+                            "warm) VALUES(?,?,?,?,?,?,?,?,?)", (a, b, f, to, "admin", "[]", 1, None, None))
+    r = ask(two, t)
+    assert r.status_code == 202, r.text
+    assert r.json()["switch"]["estimate_s"] == 27.0
 
 
 def test_the_last_switch_says_why_it_failed(two):

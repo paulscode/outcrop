@@ -1643,6 +1643,11 @@ class Gateway:
         if target is None:
             return await self._switch_refuse(send, rid, h, 400, "unknown", why)
         name = target["name"]
+        # a switch under way, or asked for and not yet taken, comes first: asking for the preset it leaves is not "same"
+        if (self._switch_now(tok.id, now) is not None or self.hold.active() is not None
+                or self._switch_pending(now) is not None):
+            return await self._switch_refuse(send, rid, h, 409, "switching", "the server is switching its model "
+                                             "already: ask again once it is done", {"to": name})
         if name == running:
             return await self._switch_refuse(send, rid, h, 409, "same", f"{name} runs already", {"to": name})
         can = self.presets.can_run(now).get(name, True)
@@ -1674,7 +1679,8 @@ class Gateway:
                              actor=f"token:{tok.id}", source=ip, details={"request": cur.lastrowid, "to": name,
                                                                           "from": running, "token_id": tok.id})
             took = sorted(r[0] for r in con.execute(
-                "SELECT ended_at - started_at FROM switches WHERE to_preset=? AND ok=1 AND ended_at IS NOT NULL "
+                "SELECT ended_at - started_at FROM switches WHERE to_preset=? AND from_preset IS NOT to_preset AND ok=1 "
+                "AND ended_at IS NOT NULL "
                 "ORDER BY started_at DESC LIMIT 5", (name,)))
             return int(cur.lastrowid), (round(took[len(took) // 2], 1) if took else None)
         try:

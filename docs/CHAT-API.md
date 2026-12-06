@@ -565,8 +565,9 @@ log; the token's last use is noted.
    "request": {"id": 12, "state": "waiting"}}
   ```
 
-  `estimate_s` is the median of the last switches to that preset, null before the first. From here the status says the
-  rest: `engine.switch` (phase `waiting` until the console takes it, then the console's phases, by `you`),
+  `estimate_s` is the median of the last switches to that preset from another one (a restart of it is no switch),
+  null before the first. From here the status says the rest: `engine.switch` (phase `waiting` until the console
+  takes it, then the console's phases, by `you`),
   `you.switch_request` (`taken`, then `started`; or `refused` with the reason when the console, checking the rules again
   when it takes the request and once more after new requests are held, found that something had changed in that
   second: the hold is let go at once), then `engine.last_switch`. A switch that fails after the preset that ran was
@@ -582,7 +583,7 @@ log; the token's last use is noted.
   | 400, 413, 408 | `invalid` | not a JSON object, over 1 KiB, or too slow to arrive |
   | 409 | `same` | that preset runs already (`switch_refused`, as every 409 here) |
   | 409 | `not_downloaded`, `boot_only` | its model is not on the disk (Models to keep: the boot preset's only); `presets[].can_run` says so beforehand |
-  | 409 | `switching` | a switch is in progress or waits for the console (anyone's), or the server holds new requests |
+  | 409 | `switching` | a switch is in progress or waits for the console (anyone's), or the server holds new requests; it comes before `same`, so asking for the preset a switch leaves is refused with it |
   | 409 | `not_ready` | the engine is not running (starting, or stopped) |
   | 409 | `busy` | an answer is running or waiting at the engine, yours included |
   | 409 | `others_recent` | someone else had an answer in the last 5 minutes; `outcrop.others_last_at` is when (unix seconds), `outcrop.retry_at` when the window clears unless they ask again |
