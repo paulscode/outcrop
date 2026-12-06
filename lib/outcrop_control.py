@@ -69,21 +69,25 @@ def unit_props(unit: str) -> dict[str, str]:
 FAILED_STARTS = 2
 
 
-def restarts(unit: str) -> int:
-    """The unit's automatic restarts so far (0 when unknown)."""
+def restarts(unit: str) -> int | None:
+    """The unit's automatic restarts so far; None when the service manager does not say (the supervisor never resets
+    its count, so a missing figure must not count as 0)."""
     try:
-        return max(0, int(unit_props(unit).get("NRestarts") or 0))
-    except ValueError:
-        return 0
+        return max(0, int(unit_props(unit)["NRestarts"]))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
-def failed_starts(unit: str, restarts_before: int) -> int:
+def failed_starts(unit: str, restarts_before: int | None) -> int:
     """How many starts of `unit` failed since it had `restarts_before` automatic restarts: each restart was one, and one
-    more while it waits to restart (auto-restart) or has given up (failed).  0 when the service manager does not say."""
+    more while it waits to restart (auto-restart) or has given up (failed).  0 when either count is unknown: then only
+    the unit's own failed state ends a start."""
+    if restarts_before is None:
+        return 0
     p = unit_props(unit)
     try:
-        n = max(0, int(p.get("NRestarts") or 0) - restarts_before)
-    except ValueError:
+        n = max(0, int(p["NRestarts"]) - restarts_before)
+    except (KeyError, TypeError, ValueError):
         return 0
     return n + (1 if p.get("SubState") == "auto-restart" or p.get("ActiveState") == "failed" else 0)
 
@@ -595,7 +599,12 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         t_start = time.time()
         phase("start", f"Start {name}")
         systemctl("reset-failed", unit, check=False)        # manual starts count toward StartLimitBurst too
-        restarts_before = restarts(unit)
+        prev = rec["from"]
+        # FAILED_STARTS gives up early only when the preset that ran will be started again: a restart of the same
+        # preset, or a start from a stopped server, leaves the service manager's own retries to run (one may succeed)
+        restorable = bool(prev and prev != name and not restart and prev in cfg["presets"]
+                          and prev not in [n for n, _ in running()])
+        restarts_before = restarts(unit) if restorable else None
         systemctl("start", "--no-block", unit)
         seen = set()
         arena_target = None

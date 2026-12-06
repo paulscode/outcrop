@@ -766,6 +766,47 @@ def test_an_engine_that_fails_once_and_then_starts_is_kept(monkeypatch):
     assert rec["ok"] is True and u.running == ["dense"] and u.nrestarts["dense"] == 1
 
 
+def test_without_a_preset_to_restore_the_service_managers_retries_run(monkeypatch):
+    """A restart of the same preset, or a start from a stopped server, has nothing to fall back on: the switch waits
+    for the unit's own failed state as before, so an engine that starts on its third try is a success."""
+    LC = SP_LC()
+    u = FakeUnits(LC, ["dense"], crashes={"dense": 2})
+    u.install(monkeypatch)
+    rec = LC._switch("dense", by="admin", restart=True)
+    assert rec["ok"] is True and u.running == ["dense"] and u.nrestarts["dense"] == 2
+    u2 = FakeUnits(LC, [], crashes={"dense": 2})
+    u2.install(monkeypatch)
+    rec = LC._switch("dense", by="admin")
+    assert rec["ok"] is True and u2.running == ["dense"] and u2.nrestarts["dense"] == 2
+
+
+def test_a_restore_that_fails_too_is_given_up_and_stopped(monkeypatch):
+    """Neither engine starts: the restore gives speed up after its second try as well, and stops it, so no automatic
+    restart is left pending behind the failed switch."""
+    LC = SP_LC()
+    u = FakeUnits(LC, ["speed"], crashes={"dense": None, "speed": None})
+    u.install(monkeypatch)
+    t0 = u.now
+    with pytest.raises(LC.SwitchError, match="speed did not start again either"):
+        LC._switch("dense", by="admin")
+    assert u.recorded[-1]["restored"] is False
+    restore_at = max(i for i, c in enumerate(u.calls) if c == ("start", "speed"))
+    assert ("stop", "speed") in u.calls[restore_at:]
+    assert u.starting == {} and u.running == []
+    assert u.nrestarts == {"dense": 1, "speed": 1}
+    assert u.now - t0 < 4 * (u.START_S + u.RESTART_S) + 20       # not the restore's whole timeout
+
+
+def test_an_unknown_restart_count_counts_nothing(monkeypatch):
+    """The supervisor never resets its count: a baseline it did not give must not turn every past restart into a
+    failed start."""
+    LC = SP_LC()
+    monkeypatch.setattr(LC, "unit_props", lambda unit: {})
+    assert LC.restarts("u") is None
+    monkeypatch.setattr(LC, "unit_props", lambda unit: {"NRestarts": "9", "SubState": "auto-restart"})
+    assert LC.failed_starts("u", None) == 0 and LC.failed_starts("u", 9) == 1
+
+
 def test_the_failed_start_count(monkeypatch):
     LC = SP_LC()
     seen = {}
