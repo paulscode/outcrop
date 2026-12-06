@@ -3,11 +3,11 @@ import { ArrowUpRight, Layers, ShieldOff } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { switchPreset } from '@/lib/actions'
 import { engineWords, toneText, toneVar, type Meaning } from '@/lib/engine'
-import { compact, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
+import { compact, ctx, dur, fixed, int, isNum, pct, secs, tps, packLabel } from '@/lib/format'
 import { engineStore, metricsStore, riverStore, switchStore, useConnStatus } from '@/lib/live'
-import { useSecondsSince, useServerOffset } from '@/lib/clock'
-import { useLost } from '@/lib/figures'
-import { readingStart, receiptOf, useMeasuredPrefill, usePrefill } from '@/lib/progress'
+import { useServerOffset } from '@/lib/clock'
+import { useLost, useReadSeconds } from '@/lib/figures'
+import { receiptOf, useMeasuredPrefill, usePrefill } from '@/lib/progress'
 import { useSettledIdle } from '@/lib/steady'
 import { phaseRates } from '@/lib/rates'
 import { usePresets, useServerState } from '@/lib/queries'
@@ -132,7 +132,7 @@ export function Hero() {
   const liveWords = useWords()
   const serverNow = now - useServerOffset()      // ended_at is the server's time
   const readingSpeed = useMeasuredPrefill()
-  const readSecs = useSecondsSince(!lost && active && !active.first_token_at && words.key === 'reading' ? readingStart(active, river) : null)
+  const readSecs = useReadSeconds()
   const last = river.recent.find((r) => !r.denied && (r.output_tokens ?? 0) > 0)
   // the last answer's receipt and its cells, for 10 minutes after it ended (D2: then the plain idle state)
   const recentLast = last && last.ended_at && now - last.ended_at < 600 ? last : null
@@ -171,7 +171,7 @@ export function Hero() {
     big = isNum(prefill.fraction) ? (
       <Ticker value={prefill.fraction * 100} format={(v) => `${Math.round(v)}%`} className="text-read" snap={25} />
     ) : (
-      <span className="num text-read">{readSecs !== null ? dur(readSecs) : prefill.elapsed ? dur(prefill.elapsed) : '…'}</span>
+      <span className="num text-read">{readSecs !== null ? secs(readSecs) : prefill.elapsed ? dur(prefill.elapsed) : '…'}</span>
     )
     sub = (
       <>
@@ -225,7 +225,7 @@ export function Hero() {
     sub = receipt && receipt.secs !== null ? (
       // what reading the last prompt took, and what the conversation cache saved (internal plan §3.0)
       <span className="num">
-        Read {int(receipt.read)} new tokens in {dur(receipt.secs)}
+        Read {int(receipt.read)} new {receipt.read === 1 ? 'token' : 'tokens'} in {dur(receipt.secs)}
         {receipt.reused > 0 ? (
           <>
             ; {int(receipt.reused)} were already in memory{receipt.saved !== null ? ` (saved about ${dur(receipt.saved)})` : ''}
@@ -291,7 +291,7 @@ export function Hero() {
               {big}
             </div>
             <p className="mt-2.5 min-h-5 text-[13px] text-muted">{sub}</p>
-            <WindowBar parts={windowParts} context={preset?.context} rest={!active} />
+            <WindowBar parts={windowParts} context={preset?.context ?? engine?.engine?.context} rest={!active} />
           </div>
           <div className="hidden sm:block">
             <div

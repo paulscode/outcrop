@@ -5,9 +5,10 @@
 import { useEffect, useRef, useState } from 'react'
 export { steadyLeft, useSteadyLeft, type Shown } from './steady'
 import { engineWords, type Meaning } from './engine'
-import { fixed } from './format'
+import { fixed, secs } from './format'
 import { metricsStore, riverStore, switchStore, useConnStatus } from './live'
-import { usePrefill, type Prefill } from './progress'
+import { useSecondsSince } from './clock'
+import { readingStart, usePrefill, type Prefill } from './progress'
 import { activeRid, inflightList, isGenerating } from './requests'
 import { useStore } from './store'
 import { switchProgress } from './switching'
@@ -72,7 +73,7 @@ export function nowFigure(args: {
   if (words.key === 'reading') {
     const f = prefill.fraction
     return { ...base, key: 'reading', tone: 'read', label: 'Reading the prompt',
-      figure: f !== null ? `${prefill.estimated ? '~' : ''}${Math.round(f * 100)}%` : readSecs !== null ? `${readSecs} s` : null,
+      figure: f !== null ? `${prefill.estimated ? '~' : ''}${Math.round(f * 100)}%` : readSecs !== null ? secs(readSecs) : null,
       fraction: f }
   }
   if (words.key === 'thinking' || words.key === 'answering') {
@@ -81,8 +82,21 @@ export function nowFigure(args: {
   return { ...base, key: words.key, tone: words.tone, label: words.label, figure: null, fraction: null }
 }
 
-/** The figure now, for every place that shows it. `readSecs`: the hero's own count, when it has one. */
-export function useNowFigure(readSecs: number | null = null): NowFigure {
+/** Whole seconds the engine has been reading the active request's prompt, counted once a second from when it took
+ *  it (lib/clock.ts, lib/progress.ts readingStart); null when no prompt is being read or the connection is lost. */
+export function useReadSeconds(): number | null {
+  const river = useStore(riverStore)
+  const state = useStore(metricsStore, (m) => (m.latest?.engine?.state ?? '').toLowerCase())
+  const { lost } = useLost()
+  const rid = activeRid(river)
+  const f = rid ? river.inflight[rid] : null
+  const reading = state === 'reading' || state === 'prefill'
+  return useSecondsSince(!lost && reading && f && !f.first_token_at ? readingStart(f, river) : null)
+}
+
+/** The figure now, for every place that shows it: the same seconds, percent and speed as the hero. */
+export function useNowFigure(): NowFigure {
+  const readSecs = useReadSeconds()
   const sample = useStore(metricsStore, (m) => m.latest)
   const sw = useStore(switchStore)
   const river = useStore(riverStore)

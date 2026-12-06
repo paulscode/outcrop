@@ -281,3 +281,10 @@ export function packLabel(p: { pack: string; shape?: string | null }): string {
   if (p.shape === 'dense' || p.pack.startsWith('dense-')) return `Qwen3.8-27B ${p.pack.replace(/^dense-/, '').toUpperCase().replace(/^Q8$/, 'Q8_0')}`
   return p.pack.toUpperCase()
 }
+
+/** A count of whole seconds that moves once a second: "7 s", then "1 min 05 s" (no decimal, unlike dur). */
+export function secs(n: number): string {
+  if (n < 60) return `${n} s`
+  const m = Math.floor(n / 60)
+  return `${m} min ${String(n % 60).padStart(2, '0')} s`
+}

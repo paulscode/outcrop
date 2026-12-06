@@ -75,11 +75,11 @@ export function LiveWords({
     hidden = true
     body = (
       <>
-        <p className="whitespace-pre-wrap break-words text-[12.5px] leading-snug text-muted opacity-75">
-          {tail(last.answer || last.thinking, KEEP)}
-        </p>
-        <p className="absolute right-2.5 top-1.5 rounded bg-panel px-1.5 text-[10.5px] text-faint">
+        <p className="mb-auto text-[10.5px] text-faint">
           {last.app ? `${last.app} · ` : ''}answered <span className="num">{dur(restAge ?? 0)}</span> ago
+        </p>
+        <p className="line-clamp-3 whitespace-pre-wrap break-words text-[12.5px] leading-snug text-muted opacity-75">
+          {tail(last.answer || last.thinking, 260)}
         </p>
       </>
     )

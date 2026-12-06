@@ -109,7 +109,10 @@ export function prefillFrom(
 export function useMeasuredPrefill(): number | null {
   const { data } = usePresets()
   const cur = data?.presets.find((p) => p.running)
-  return cur?.reading_tok_s ?? cur?.measured?.doc4k?.prompt ?? null
+  // the running preset's; while none is known to run (a switch, a fake engine's own preset), the profile's figure,
+  // which every preset of it shares
+  const any = data?.presets.find((p) => p.reading_from === 'profile' && p.reading_tok_s)
+  return cur?.reading_tok_s ?? cur?.measured?.doc4k?.prompt ?? any?.reading_tok_s ?? null
 }
 
 export function usePrefill(): Prefill {

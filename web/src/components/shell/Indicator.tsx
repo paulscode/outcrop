@@ -79,7 +79,9 @@ function Peek({ onClose }: { onClose: () => void }) {
         {f.label}
       </p>
       <div className="flex items-baseline gap-3">
-        <span className={cn('num text-[28px] font-light leading-none', f.lost ? 'text-faint' : 'text-fg')}>{f.figure ?? '—'}</span>
+        <span className={cn('num text-[28px] font-light leading-none', f.lost ? 'text-faint' : 'text-fg')}>
+          {f.figure ?? (f.key === 'idle' ? 'Ready' : '—')}
+        </span>
         {active ? <span className="truncate text-[13px] text-muted">for {active.app ?? 'an app'}</span> : null}
       </div>
       {/* the answer's last lines, when its words are shown live */}
