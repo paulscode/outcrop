@@ -26,16 +26,16 @@ export function Indicator() {
   useEffect(() => setOpen(false), [path])
   const busy = f.key === 'reading' || f.key === 'thinking' || f.key === 'answering' || f.key === 'switching'
   const color = f.lost ? 'var(--fg-faint)' : toneVar[f.tone]
-  const label = `${f.label}${f.figure ? `, ${f.figure}` : ''}${f.waiting ? `, ${f.waiting} waiting` : ''}`
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           className="inline-flex h-8 items-center gap-2 rounded-full border border-line-strong bg-panel-2 px-2.5 text-xs font-medium hover:bg-panel-3"
-          aria-label={`Now: ${label}. Open a short view of it`}
           data-testid="indicator"
         >
+          {/* its name is what it shows, with words for screen readers around it (axe: label-content-name-mismatch) */}
+          <span className="sr-only">Now: </span>
           {f.fraction !== null ? (
             <Ring fraction={f.fraction} size={16} stroke={2.5} color={color} />
           ) : (
@@ -43,7 +43,13 @@ export function Indicator() {
           )}
           <span className={cn('hidden sm:inline', f.lost ? 'text-faint' : toneText[f.tone])}>{f.key === 'idle' ? 'Idle' : f.label.split(' ')[0]}</span>
           {f.figure ? <span className="num text-muted">{f.figure}</span> : null}
-          {f.waiting ? <span className="num rounded-full bg-panel-3 px-1.5 text-[10.5px] text-fg">+{f.waiting}</span> : null}
+          {f.waiting ? (
+            <span className="num rounded-full bg-panel-3 px-1.5 text-[10.5px] text-fg">
+              +{f.waiting}
+              <span className="sr-only"> waiting</span>
+            </span>
+          ) : null}
+          <span className="sr-only">: {f.label}. Open a short view of it</span>
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(22rem,calc(100vw-1.5rem))] p-4">

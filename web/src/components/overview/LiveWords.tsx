@@ -37,8 +37,11 @@ export function LiveWords({
   const answering = !!words?.answer
   let summary = ''
   let body: React.ReactNode
+  // the streaming text is hidden from screen readers (a line of what it is doing stands in); the rest is read as it is
+  let hidden = false
   if (busy && words && (words.answer || words.thinking || tool)) {
     summary = answering ? 'Writing the answer' : tool ? tool : 'Thinking'
+    hidden = true
     body = (
       <p className="whitespace-pre-wrap break-words text-[12.5px] leading-snug">
         {answering ? (
@@ -55,7 +58,7 @@ export function LiveWords({
     summary = 'Reading the prompt'
     body = <span className="m-auto text-[11px] font-semibold uppercase tracking-[0.18em] text-read/80">Reading</span>
   } else if (busy) {
-    summary = `A request from ${active.app ?? 'an app'}`
+    summary = ''
     body = (
       <p className="m-auto max-w-sm text-center text-[12.5px] text-muted">
         A request from <span className="font-medium text-fg">{active.app ?? 'an app'}</span>.
@@ -69,6 +72,7 @@ export function LiveWords({
     )
   } else if (resting && last) {
     summary = 'The last answer'
+    hidden = true
     body = (
       <>
         <p className="whitespace-pre-wrap break-words text-[12.5px] leading-snug text-muted opacity-75">
@@ -85,7 +89,7 @@ export function LiveWords({
   }
   return (
     <div className={cn('relative mt-4 flex overflow-hidden rounded-lg border border-line bg-panel-2/60 px-3 py-2', HEIGHT)} data-words>
-      <div className="flex min-w-0 flex-1 flex-col justify-end overflow-hidden" aria-hidden>
+      <div className="flex min-w-0 flex-1 flex-col justify-end overflow-hidden" aria-hidden={hidden || undefined}>
         {body}
       </div>
       {busy && tool ? (
@@ -98,7 +102,7 @@ export function LiveWords({
           ) : null}
         </span>
       ) : null}
-      <span className="sr-only">{summary}{answering && active ? `, ${int(active.tokens)} tokens` : ''}</span>
+      {summary ? <span className="sr-only">{summary}{answering && active ? `, ${int(active.tokens)} tokens` : ''}</span> : null}
     </div>
   )
 }
