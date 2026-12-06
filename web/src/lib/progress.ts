@@ -3,6 +3,7 @@
 // prompt's size, the time spent and the preset's measured reading speed, clearly marked as one.
 
 import { useMemo } from 'react'
+import { useSteadyLeft } from './steady'
 import { isNum } from './format'
 import { engineStore, metricsStore } from './live'
 import { usePresets } from './queries'
@@ -93,7 +94,10 @@ export function usePrefill(): Prefill {
   const history = useStore(metricsStore, (s) => s.history)
   const live = useStore(engineStore, (e) => e?.live ?? null)
   const measured = useMeasuredPrefill()
-  return useMemo(() => prefillFrom(history, live, measured), [history, live, measured])
+  const p = useMemo(() => prefillFrom(history, live, measured), [history, live, measured])
+  // the time left counts down steadily for one prompt (lib/figures.ts): never back up by a second or two
+  const left = useSteadyLeft(p.reading && isNum(p.total) ? `prompt:${p.total}` : null, p.left)
+  return left === p.left ? p : { ...p, left }
 }
 
 /** When the engine began reading flight f's prompt, on the server's clock: when the gateway passed it on (its arrival

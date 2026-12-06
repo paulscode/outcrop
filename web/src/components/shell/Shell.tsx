@@ -3,6 +3,7 @@ import { LogOut, Menu as MenuIcon, Monitor, Moon, MoreHorizontal, Search, Settin
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { signOut } from '@/lib/actions'
 import { engineWords, toneBg } from '@/lib/engine'
+import { useNowFigure, useTabTitle } from '@/lib/figures'
 import { live, metricsStore, riverStore, switchStore, useConnStatus, wireCoreTopics } from '@/lib/live'
 import { useServerState } from '@/lib/queries'
 import { useStore } from '@/lib/store'
@@ -288,6 +289,12 @@ function useShortcuts() {
   }, [navigate])
 }
 
+/** The tab's title says what the server is doing, from any page (lib/figures.ts). */
+function TabTitle() {
+  useTabTitle(useNowFigure())
+  return null
+}
+
 export function AppShell() {
   const [menu, setMenu] = useState(false)
   const palette = useStore(paletteStore)
@@ -344,6 +351,7 @@ export function AppShell() {
       </div>
       <MobileTabs onMore={() => setMenu(true)} />
       <ConnectionNotice />
+      <TabTitle />
       {paletteLoaded ? (
         <Suspense fallback={null}>
           <CommandPalette />

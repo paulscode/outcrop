@@ -6,6 +6,7 @@ import { engineWords, toneText, toneVar, type Meaning } from '@/lib/engine'
 import { compact, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
 import { engineStore, metricsStore, riverStore, switchStore, useConnStatus } from '@/lib/live'
 import { useSecondsSince } from '@/lib/clock'
+import { useLost } from '@/lib/figures'
 import { readingStart, usePrefill } from '@/lib/progress'
 import { phaseRates } from '@/lib/rates'
 import { usePresets, useServerState } from '@/lib/queries'
@@ -120,7 +121,8 @@ export function Hero() {
   const active = rid ? river.inflight[rid] : null
   const waiting = inflightList(river).filter((f) => isGenerating(f) && f.rid !== rid)
   // seconds of reading, counted once a second from when the engine took the prompt (lib/clock.ts)
-  const readSecs = useSecondsSince(active && !active.first_token_at && words.key === 'reading' ? readingStart(active, river) : null)
+  const { lost, since: heardAt } = useLost()
+  const readSecs = useSecondsSince(!lost && active && !active.first_token_at && words.key === 'reading' ? readingStart(active, river) : null)
   const last = river.recent.find((r) => !r.denied && (r.output_tokens ?? 0) > 0)
 
   // tokens/s while thinking and while answering, the last 5 minutes, on one scale (reading is left out: see lib/rates.ts)
@@ -143,7 +145,7 @@ export function Hero() {
     )
   } else if (words.key === 'reading') {
     big = isNum(prefill.fraction) ? (
-      <Ticker value={prefill.fraction * 100} format={(v) => `${Math.round(v)}%`} className="text-read" />
+      <Ticker value={prefill.fraction * 100} format={(v) => `${Math.round(v)}%`} className="text-read" snap={25} />
     ) : (
       <span className="num text-read">{readSecs !== null ? dur(readSecs) : prefill.elapsed ? dur(prefill.elapsed) : '…'}</span>
     )
@@ -207,7 +209,15 @@ export function Hero() {
       />
       {/* announce what it is doing when that changes, not every number every second */}
       <LiveRegion message={`Now: ${words.label}${switching && sw ? ` to ${sw.to}` : ''}`} />
-      <div className="relative p-5 sm:p-6">
+      {/* the connection lost: the figures below are as they were, greyed, and said to be (lib/figures.ts useLost) */}
+      {lost ? (
+        <p className="relative mx-5 mt-4 rounded-md border border-line-strong bg-panel-2 px-3 py-1.5 text-xs text-muted sm:mx-6" role="status">
+          No word from the server since{' '}
+          <span className="num">{heardAt ? new Date(heardAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'a moment ago'}</span>: the
+          figures below are as they were then.
+        </p>
+      ) : null}
+      <div className={cn('relative p-5 transition-[filter,opacity] duration-500 sm:p-6', lost && 'opacity-60 grayscale')} data-lost={lost || undefined}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <StateGlyph tone={words.tone} active={busy} breathing={!busy && conn === 'open'} />
           <h2 id="now-title" className={cn('text-xs font-semibold uppercase tracking-[0.14em]', toneText[words.tone])}>

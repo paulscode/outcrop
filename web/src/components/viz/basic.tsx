@@ -206,17 +206,21 @@ export function Bar({
 }
 
 // --------------------------------------------------------------------------------------------- an easing counter
-/** A number that eases to each new value (counters ease; with reduced motion it jumps). No animation library. */
+/** A number that eases to each new value (counters ease; with reduced motion it jumps). No animation library.
+ *  `snap`: a new value this far from the one shown is shown at once, not eased to (a short request's figure would
+ *  otherwise lag behind it). */
 export function Ticker({
   value,
   format,
   className,
   duration = 0.6,
+  snap,
 }: {
   value: number | null | undefined
   format: (v: number) => string
   className?: string
   duration?: number
+  snap?: number
 }) {
   const reduced = useReducedMotion()
   const [shown, setShown] = useState<number | null>(isNum(value) ? value : null)
@@ -229,7 +233,7 @@ export function Ticker({
       return
     }
     const start = from.current
-    if (reduced || start === null || document.hidden || start === value) {
+    if (reduced || start === null || document.hidden || start === value || (snap !== undefined && Math.abs(value - start) > snap)) {
       from.current = value
       setShown(value)
       return
@@ -247,7 +251,7 @@ export function Ticker({
     return () => {
       if (raf.current) cancelAnimationFrame(raf.current)
     }
-  }, [value, reduced, duration])
+  }, [value, reduced, duration, snap])
   if (shown === null) return <span className={className}>—</span>
   return <span className={className}>{format(shown)}</span>
 }
