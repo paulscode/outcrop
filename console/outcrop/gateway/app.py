@@ -551,12 +551,16 @@ class Gateway:
         return policy.Decision(False, "denied", status, message, reason, token, retry_after, bad_credential=bool(bad))
 
     def _another_token(self, presented: list[str], t: tokens.Token, now: float) -> bool:
-        """Whether a request's credentials hold a valid token other than t (two secrets of one token are one token)."""
+        """Whether a request's credentials hold a valid token other than t, or two valid keys of t (its current key and
+        one rotated away): which of them a revocation would act on must not depend on the headers' order."""
+        keys = set()
         for cand in presented:
             lk = self.tokens.lookup(cand, now)
-            if lk.status == "ok" and lk.token.id != t.id:
-                return True
-        return False
+            if lk.status == "ok":
+                if lk.token.id != t.id:
+                    return True
+                keys.add(cand)
+        return len(keys) > 1
 
     def _anon_limit(self, ip: str, now: float) -> policy.Decision | None:
         lim = self.limits.check_anon(ip, now, self.net.open_rpm)

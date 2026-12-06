@@ -242,8 +242,9 @@ def test_only_where_the_token_may_be_used(stack):
 
 def test_two_valid_tokens_in_one_request_revoke_neither(stack):
     """Authorization and x-api-key with two different valid tokens: which one is calling is not clear, so neither is
-    revoked.  The same token twice: that token.  Two secrets of one rotated token: the first decides, as it would alone
-    (the current one revokes the token; an old one would end only itself).  A token beside a value that is no token: a
+    revoked.  The same token twice: that token.  Two secrets of one rotated token: a 400 too, since which one acts must
+    not depend on the headers' order (the current one revokes the token; an old one ends only itself).  A token beside
+    a value that is no token: a
     401, as on the status endpoint, so that a guess beside one's own token cannot tell whether it hit."""
     a, b, c = stack.token("a"), stack.token("b"), stack.token("c")
     r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {a}", "x-api-key": b})
@@ -256,8 +257,7 @@ def test_two_valid_tokens_in_one_request_revoke_neither(stack):
     _, c2 = tokens.rotate(stack.con, stack.pepper, "c", grace_s=60)
     stack.reload()
     r = httpx.delete(stack.url + PATH, headers={"Authorization": f"Bearer {c2}", "x-api-key": c})   # the current one first
-    assert r.json() == {"revoked": True, "name": "c"}
-    assert not works(stack, c) and not works(stack, c2)
+    assert r.status_code == 400 and works(stack, c) and works(stack, c2)
 
 
 def test_a_browser_page_on_an_allowed_origin_may_revoke_its_token(stack):
@@ -363,3 +363,16 @@ def test_refused_at_once_even_when_the_reload_fails(stack, monkeypatch):
     r = httpx.get(stack.url + "/v1/models", headers=auth(old))
     assert r.status_code == 401 and "rotated" in r.json()["error"]["message"]
     assert works(stack, new)
+
+
+def test_the_current_and_an_old_key_of_one_token_together_revoke_nothing(stack):
+    """Both keys of one rotated token in one request (the old one in a variable left over on the computer the token
+    moved from): which would be revoked must not depend on the headers' order, so neither is (a 400, as for two
+    tokens)."""
+    old = stack.token("laptop")
+    _, new = tokens.rotate(stack.con, stack.pepper, "laptop", grace_s=24 * 3600)
+    stack.reload()
+    for a, b in ((new, old), (old, new)):
+        r = revoke(stack, a, **{"x-api-key": b})
+        assert r.status_code == 400, r.text
+    assert works(stack, old) and works(stack, new) and tokens.find(stack.con, "laptop")["revoked_at"] is None
