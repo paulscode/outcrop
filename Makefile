@@ -46,11 +46,13 @@ PRETTIER_CONFIG := $(SDK_DIR)/prettier.config.json
 .DELETE_ON_ERROR:
 .PHONY: builder check format test-builds release-builds verify-040 install-test release-publish clean-builds icons
 
-node_modules: package-lock.json
+# Exactly what the lock file says, and the lock file is never written here: npm ci fails when package.json and the lock
+# disagree (run npm i yourself after changing package.json, and commit the lock).  A rule that ran npm i when
+# package.json looked newer rewrote the lock on a fresh checkout whose files happened to be written in that order, and
+# the s9pk then recorded a "-modified" tree that release-builds refuses.
+node_modules: package.json package-lock.json
 	npm ci
-
-package-lock.json: package.json
-	npm i
+	@touch node_modules
 
 # The startos/ tree bundled into the one JavaScript file start-cli evaluates, behind the SDK's own gate: type check, its
 # lint rules, and prettier.
