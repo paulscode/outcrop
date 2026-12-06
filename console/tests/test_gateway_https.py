@@ -232,7 +232,8 @@ def test_prepare_reads_ports_without_failing_on_strange_digits(tmp_path):
     r = subprocess.run([_sys.executable, "-", str(presets), "10.0.3.1", "your-server.local", "٤٤٣", str(ca),
                         "your-server.local=49443,[2001:DB8::1]=50443,bad=²,x=99999",
                         "Your-Server.local=49800,[2001:DB8::1]=443,bad=٤٤٣",
-                        "Your-Server.local, [2001:DB8:0::1],192.0.2.5,"], input=py, text=True, capture_output=True)
+                        "Your-Server.local, [2001:DB8:0::1],192.0.2.5,", "1"], input=py, text=True,
+                       capture_output=True)
     assert r.returncode == 0, r.stderr
     import json as _json
     g = _json.loads(presets.read_text())["gateway"]
@@ -240,3 +241,34 @@ def test_prepare_reads_ports_without_failing_on_strange_digits(tmp_path):
     assert g["https_ports"] == {"your-server.local": 49443, "2001:db8::1": 50443}
     assert g["console_ports"] == {"your-server.local": 49800, "2001:db8::1": 443}
     assert g["lan_names"] == ["192.0.2.5", "2001:db8::1", "your-server.local"]
+
+
+def test_prepare_run_by_an_action_keeps_the_network_the_start_wrote(tmp_path):
+    """Configure, the console password and Update hardware settings run docker/prepare.sh without StartOS's network
+    (only the start passes it): the CA file and the gateway's HTTPS ports, names and console ports stay as the start
+    wrote them, so the running gateway still serves the CA and pairing still hands it out."""
+    import json as _json
+    import re
+    import subprocess
+    import sys as _sys
+    src = (Path(__file__).resolve().parents[2] / "docker" / "prepare.sh").read_text()
+    assert "net=${OUTCROP_HOSTS+1}" in src and 'if [ -n "$net" ]; then' in src    # the CA file is touched only at start
+    py = re.search(r"<<'PY'\n(.*?)\nPY\n", src, re.S).group(1)
+    presets = tmp_path / "presets.json"
+    ca = tmp_path / "root.crt"
+    ca.write_text("x")
+    start = {"https_public_port": 49443, "https_ca": str(ca), "https_ports": {"your-server.local": 49443},
+             "console_ports": {"your-server.local": 49800}, "lan_names": ["your-server.local"],
+             "hosts": ["your-server.local"]}
+    presets.write_text(_json.dumps({"gateway": dict(start)}))
+    r = subprocess.run([_sys.executable, "-", str(presets), "10.0.3.1", "", "", str(tmp_path / "gone.crt"), "", "", "",
+                        "0"], input=py, text=True, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    g = _json.loads(presets.read_text())["gateway"]
+    assert {k: g[k] for k in start} == start and g["trusted_proxies"] == ["10.0.3.1"]
+    # a start with no HTTPS details does replace them
+    r = subprocess.run([_sys.executable, "-", str(presets), "10.0.3.1", "", "", str(tmp_path / "gone.crt"), "", "", "",
+                        "1"], input=py, text=True, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    g = _json.loads(presets.read_text())["gateway"]
+    assert g["https_ca"] == "" and g["https_ports"] == {} and g["https_public_port"] == 0

@@ -62,17 +62,24 @@ if [ -s "$OUTCROP_HOME/presets.json" ]; then
   # HTTPS for apps (startos/main.ts): StartOS's root CA, which signs the API's HTTPS interface, for the gateway to
   # serve at /v1/outcrop/ca.crt; and the port StartOS assigned to that interface, for /health.  No root: no file, and
   # the gateway says to trust StartOS's root CA instead
+  # Only the service's start (startos/main.ts) knows StartOS's network: it always sets OUTCROP_HOSTS, empty or not.
+  # The actions that run this script too (Configure, the console password, Update hardware settings) set none of it,
+  # and must leave the CA and the network's fields as the start wrote them: the running gateway serves that CA file.
+  net=${OUTCROP_HOSTS+1}
   root_ca="$OUTCROP_HOME/state/startos-root-ca.crt"
-  if printf '%s' "${OUTCROP_ROOT_CA:-}" | grep -q -- '-----BEGIN CERTIFICATE-----'; then
-    printf '%s\n' "$OUTCROP_ROOT_CA" > "$root_ca.tmp" && chmod 644 "$root_ca.tmp" && mv "$root_ca.tmp" "$root_ca"
-    chown "$U:$U" "$root_ca"
-  else
-    rm -f "$root_ca"
+  if [ -n "$net" ]; then
+    if case "${OUTCROP_ROOT_CA:-}" in *'-----BEGIN CERTIFICATE-----'*) true ;; *) false ;; esac; then
+      printf '%s\n' "$OUTCROP_ROOT_CA" > "$root_ca.tmp" && chmod 644 "$root_ca.tmp" && mv "$root_ca.tmp" "$root_ca"
+      chown "$U:$U" "$root_ca"
+    else
+      rm -f "$root_ca"
+    fi
   fi
   as python3 - "$OUTCROP_HOME/presets.json" "$proxy" "${OUTCROP_HOSTS:-}" "${OUTCROP_HTTPS_PORT:-}" "$root_ca" \
-    "${OUTCROP_HTTPS_PORTS:-}" "${OUTCROP_CONSOLE_PORTS:-}" "${OUTCROP_LAN_NAMES:-}" <<'PY'
+    "${OUTCROP_HTTPS_PORTS:-}" "${OUTCROP_CONSOLE_PORTS:-}" "${OUTCROP_LAN_NAMES:-}" "${net:-0}" <<'PY'
 import ipaddress, json, os, re, sys
 path, proxy, hosts = sys.argv[1], sys.argv[2], [h for h in sys.argv[3].split(",") if h]
+net = sys.argv[9] == "1"           # started with StartOS's network (main.ts); else keep what the start wrote
 https_port = int(sys.argv[4]) if re.fullmatch(r"[0-9]{1,5}", sys.argv[4]) else 0
 root_ca = sys.argv[5] if os.path.exists(sys.argv[5]) else ""
 
@@ -100,9 +107,14 @@ lan_names = sorted({key(n.strip()) for n in sys.argv[8].split(",") if n.strip()}
 c = json.load(open(path))
 g = c.setdefault("gateway", {})
 g.update({"enabled": True, "listen": "::", "port": 8080, "ollama_port": 11434, "https_port": 0, "proxied_port": 8443,
-          "trusted_proxies": [proxy] if proxy else [], "hosts": hosts, "https_public_port": https_port,
-          "https_ca": root_ca, "https_ports": ports, "console_ports": console_ports,
-          "lan_names": lan_names})
+          "trusted_proxies": [proxy] if proxy else []})
+if net:
+    g.update({"hosts": hosts, "https_public_port": https_port, "https_ca": root_ca, "https_ports": ports,
+              "console_ports": console_ports, "lan_names": lan_names})
+else:
+    for k, v in (("hosts", []), ("https_public_port", 0), ("https_ca", ""), ("https_ports", {}),
+                 ("console_ports", {}), ("lan_names", [])):
+        g.setdefault(k, v)
 c.setdefault("console", {}).update({"proxied_port": 8800, "http_port": 0})
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
