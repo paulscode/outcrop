@@ -577,7 +577,8 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
             st = unit_state(unit)
             if st in ("failed", "inactive") and time.time() - t_start > 3:
                 tail = "\n".join(m for _, m in journal_since(unit, t_start)[-15:])
-                raise SwitchError(f"{name} stopped while starting ({st}). Last lines:\n{tail}")
+                # the reason alone on the first line (the status shows that line), the engine's last lines below it
+                raise SwitchError(f"{name} stopped while starting ({st})\nLast lines:\n{tail}")
             for _t, msg in journal_since(unit, t_start - 0.5):
                 p = parse_phase(msg)
                 if not p:

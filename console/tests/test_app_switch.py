@@ -688,7 +688,10 @@ def test_a_failed_switch_starts_the_preset_that_ran_again(monkeypatch):
     assert u.running == ["speed"] and ("stop", "dense") in u.calls
     assert "restore" in [e["phase"] for e in events if e.get("type") == "phase"]
     rec = u.recorded[-1]
-    assert rec["ok"] is False and rec["restored"] is True and rec["error"].splitlines()[0].endswith("speed runs again")
+    assert rec["ok"] is False and rec["restored"] is True
+    # the first line, which the status shows, is the reason and nothing else (no "Last lines:" heading on it)
+    assert rec["error"].splitlines()[0] == "dense stopped while starting (failed); speed runs again"
+    assert status.short_error(rec["error"]) == "dense stopped while starting (failed); speed runs again"
     # neither starts: said so
     u2 = FakeUnits(LC, ["speed"], fails={"dense", "speed"})
     u2.install(monkeypatch)
