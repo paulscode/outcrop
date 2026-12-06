@@ -1841,9 +1841,21 @@ class Gateway:
         if info is None:
             return None
         ca = self._ca()
-        # behind StartOS each name can have its own HTTPS port (net.https_ports, from the package's interface): the one
-        # for the name the computer paired under, else the one /health lists
-        port = self.net.https_ports.get(config.host_key(host), info["port"])
+        k = config.host_key(host)
+        if self.startos or self.net.proxied_port:
+            # behind StartOS each name has its own HTTPS port (net.https_ports, from the package's interface): the one
+            # for the name the computer paired under.  A name StartOS did not list for it (its onion, a public domain)
+            # gets none rather than another name's port; with no list at all, the one /health lists
+            port = self.net.https_ports.get(k) if self.net.https_ports else info["port"]
+            if not port:
+                return None
+        else:
+            # the console's certificate names this server's own names and IPv4 addresses (console/tls.py Names.default),
+            # and its CA's name constraints the same: an IPv6 address, or one the connection arrived on that is not
+            # among them (a VPN's, a tunnel's), could never pass TLS
+            if ":" in host or k not in {config.host_key(n) for n in self.names}:
+                return None
+            port = info["port"]
         h = f"[{host}]" if ":" in host else host
         return {"url": f"https://{h}:{port}", "port": port, "ca": CA_PATH if ca else None,
                 "ca_sha256": ca.sha256 if ca else None}

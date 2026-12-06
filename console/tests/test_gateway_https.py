@@ -192,7 +192,10 @@ def test_startos_gives_the_port_of_the_name_the_computer_paired_under(startos, t
                          headers={"Host": host}).json()
         assert got["https"]["port"] == port and got["https"]["url"].endswith(f":{port}")
         assert got["https"]["ca_sha256"] == tls.fingerprint(cert)
-    # a name without its own entry: the port /health lists
+    # a name StartOS did not list for the HTTPS interface (its onion, a public domain): no HTTPS rather than another
+    # name's port
+    assert startos.gw._https_for("abcdefgh.onion") is None
+    # no list at all: the port /health lists
     startos.gw.net.https_ports = {}
     assert startos.gw._https_for("other.local")["port"] == 49443
     assert httpx.get(startos.url + "/health").json()["https"]["port"] == 49443
@@ -272,3 +275,17 @@ def test_prepare_run_by_an_action_keeps_the_network_the_start_wrote(tmp_path):
     assert r.returncode == 0, r.stderr
     g = _json.loads(presets.read_text())["gateway"]
     assert g["https_ca"] == "" and g["https_ports"] == {} and g["https_public_port"] == 0
+
+
+def test_without_startos_https_is_offered_only_on_names_the_certificate_covers(startos, monkeypatch):
+    """On Ubuntu the console's certificate (and its CA's name constraints) cover the server's own names and IPv4
+    addresses: a computer that paired under an IPv6 address, or an address the connection arrived on that is none of
+    them (a VPN's), gets no HTTPS address that could never pass TLS."""
+    gw = startos.gw
+    monkeypatch.setattr(gw, "startos", False)
+    monkeypatch.setattr(gw.net, "proxied_port", 0)
+    monkeypatch.setattr(gw, "https_info", lambda: {"port": 8443, "ca": CA})
+    monkeypatch.setattr(gw, "names", frozenset({"localhost", "127.0.0.1", "your-server.local", "2001:db8::20"}))
+    assert gw._https_for("your-server.local")["url"] == "https://your-server.local:8443"
+    assert gw._https_for("2001:db8::20") is None
+    assert gw._https_for("100.64.0.7") is None

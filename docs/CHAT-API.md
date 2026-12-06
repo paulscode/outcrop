@@ -707,7 +707,9 @@ a 403 (a browser cannot pair). No CORS preflight is answered for these paths.
   `listeners: ["openai"]`: the API port and its HTTPS twin, not the Ollama port. `expires_at` is the expiry chosen in
   the console: a duration (90 days) counted from this collection, a date as it is; an hour away at least, or null for a
   token that does not expire. `replaced` names the token this one replaced (revoked now), if the console chose that. `https` is null
-  when the server's API has no HTTPS port; its `ca` and `ca_sha256` are null when the server cannot give the CA
+  when the server's API has no HTTPS port, or none for the name the computer paired under (an IPv6 address or a VPN's
+  on Ubuntu, whose certificate covers neither; behind StartOS a name it publishes no HTTPS port for, such as its
+  onion address); its `ca` and `ca_sha256` are null when the server cannot give the CA
   (StartOS without its root: trust StartOS's root CA instead). See [HTTPS for apps](#https-for-apps) for how to use it.
 - **410** `{"status": "rejected", "error": {…, "code": "pairing_rejected"}}` or `{"status": "expired", …
   "pairing_expired"}`: rejected in the console, the window closed before approval, or the approved token was not
