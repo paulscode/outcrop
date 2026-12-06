@@ -373,6 +373,24 @@ def expand(x: str) -> str:
     return x.replace("{outcrop_home}", str(OUTCROP_HOME)).replace("{strata}", str(STRATA))
 
 
+def min_start_gib(p: dict) -> float:
+    """The least free RAM (GiB) preset `p` (as the settings change it) starts with: what the engine's own start refuses
+    below (engine_args: the experts' minimum and StartOS's reserve, beside the other conversations' attention caches).
+    Below FULL_ARENA_GIB a Flash-Next preset still runs, keeping the most used experts in RAM; a dense model needs its
+    prompt cache (--cache-ram) and its picture encoder."""
+    if p.get("engine") == LLAMA:
+        return 8 + 4
+    ctx = int(p.get("context") or 0)
+    try:
+        slots = int(p.get("parallel") or 1)
+    except (TypeError, ValueError):
+        slots = 1
+    extra = 0.0
+    if slots > 1 and ctx > 8192:
+        extra = (slots - 1) * ctx * KV_GIB_PER_MTOKEN.get(p.get("kv", "int8"), 2 * KV_GIB_PER_MTOKEN["int8"]) / (1 << 20)
+    return MIN_EXPERTS_GIB + STARTOS_RESERVE_GIB + extra
+
+
 def engine_args(p: dict, top: dict, strict: bool = True) -> tuple[list[str], dict, list[str]]:
     """The engine's command line, environment and notes for preset `p`.  `strict` (a start): a preset whose conversation
     slots leave too little RAM is refused; not strict (the console's editor, while the engine holds RAM of its own),

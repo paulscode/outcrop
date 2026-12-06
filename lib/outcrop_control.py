@@ -526,7 +526,7 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         raise SwitchError(str(e.args[0] if e.args else e)) from None
     pack = cfg["presets"][name]["pack"]
     # a dense model lives on the cards: only its picture encoder and llama.cpp's buffers in RAM (a few GiB)
-    need = 4 if pack in PF.DENSE_PACKS else SP.FULL_ARENA_GIB.get(pack, 60)
+    need = 12 if pack in PF.DENSE_PACKS else SP.FULL_ARENA_GIB.get(pack, 60)   # dense: + its 8 GiB prompt cache
     freed = 0.0
     for n, _ in running():
         pid = engine_pid(UNIT.format(n))
@@ -537,10 +537,12 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
     rec.update(warm=warm, estimate_s=est, ram_need_gib=need, ram_avail_gib=round(avail, 1))
     on({"type": "plan", "preset": name, "from": rec["from"], "warm": warm, "estimate_s": est, "ram_need_gib": need,
         "ram_avail_gib": round(avail, 1), "low_ram": avail < need})
-    if never_cancel and avail < need:
-        # an app's switch to a preset that would not fit: refused before anything is held (the console may still try)
-        raise SwitchRefused("low_ram", f"{name} needs about {need:.0f} GiB of RAM and about {avail:.0f} GiB are free: "
-                            "the switch was not made")
+    least = SP.min_start_gib(SP.with_settings(cfg["presets"][name], SP.settings(cfg)))
+    if never_cancel and avail < least:
+        # an app's switch to a preset that could not start: refused before anything is held (the console may still
+        # try).  Not `need`: below it a Flash-Next preset still runs, keeping the most used experts in RAM
+        raise SwitchRefused("low_ram", f"{name} needs at least {least:.0f} GiB of RAM to start and about {avail:.0f} "
+                            "GiB are free: the switch was not made")
 
     # 2. hold new requests at the gateway, 3. drain or cancel what runs
     _HOLD["id"] = None

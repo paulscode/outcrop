@@ -306,13 +306,18 @@ def test_the_console_takes_a_request(two):
     two.control("POST", "/release", {"hold_id": hid})
     kw["report"]("started", None)
     assert two.con.execute("SELECT state FROM switch_requests WHERE id=?", (rq,)).fetchone()[0] == "started"
-    kw["report"]("failed", "failed")                            # once recorded, a row is not written again
-    assert two.con.execute("SELECT state FROM switch_requests WHERE id=?", (rq,)).fetchone()[0] == "started"
     ev = two.con.execute("SELECT * FROM events WHERE kind='switch.app'").fetchone()
     assert ev["level"] == "info" and f"token {me}" in ev["summary"]
     assert SwitchRequests(h).tick() == []                       # taken once
     two.reload()
     assert status_of(two, t)["you"]["switch_request"]["state"] == "started"
+    # a switch that went ahead and did not finish says so (CHAT-API.md: failed), once; nothing is written after that
+    kw["report"]("failed", "failed")
+    assert two.con.execute("SELECT state FROM switch_requests WHERE id=?", (rq,)).fetchone()[0] == "failed"
+    kw["report"]("refused", "busy")
+    assert two.con.execute("SELECT state FROM switch_requests WHERE id=?", (rq,)).fetchone()[0] == "failed"
+    two.reload()
+    assert status_of(two, t)["you"]["switch_request"]["state"] == "failed"
 
 
 def test_the_console_refuses_what_changed_meanwhile(two):
@@ -715,6 +720,17 @@ def test_an_apps_switch_that_would_not_fit_is_refused(monkeypatch):
     assert e.value.reason == "low_ram" and ("POST", "/hold") not in u.calls and u.running == ["dense"]
 
 
+def test_an_apps_switch_on_a_32_gb_server_goes_ahead(monkeypatch):
+    """About 27 GiB free (a 32 GB server under StartOS): below speed's full arena (42 GiB) the preset still runs,
+    keeping the most used experts in RAM, so an app's switch is not refused for it."""
+    LC = SP_LC()
+    u = FakeUnits(LC, ["dense"])
+    u.install(monkeypatch)
+    monkeypatch.setattr(LC.SP, "mem_available_gib", lambda: 27.0)
+    LC._switch("speed", by="token:Ab12Cd34", never_cancel=True, recheck=lambda: None)
+    assert u.running == ["speed"]
+
+
 def test_a_failed_switch_starts_the_preset_that_ran_again(monkeypatch):
     LC = SP_LC()
     u = FakeUnits(LC, ["speed"], fails={"dense"})
@@ -848,3 +864,43 @@ def test_the_switch_runner_reports_an_apps_switch_without_an_alert(two):
              recheck=lambda: None, report=lambda st, why: got.append((st, why)))
     until(lambda: sr.cur.get("ended_at"), timeout=30)
     assert got == [("started", None)] and ctl._current == "balanced" and alerts == []
+
+
+def test_the_switch_runner_reports_a_failure_after_started_and_a_cancel_as_refused(two):
+    """An app's switch that went ahead and did not finish is reported failed after started (CHAT-API.md); one cancelled
+    in the console before anything stopped is refused (cancelled), not failed, and opens no alert."""
+    from outcrop.console.app import SwitchRunner
+    alerts = []
+    ctx = types.SimpleNamespace(gateway_sync=lambda m, p, b=None: two.control(m, p, b))
+    live = types.SimpleNamespace(publish=lambda *a, **k: None)
+    al = types.SimpleNamespace(open=lambda *a, **k: alerts.append(a), close=lambda *a, **k: None)
+    LC = __import__("outcrop.console.control", fromlist=["LC"]).LC
+
+    class Ctl:
+        mode = "fail"
+
+        def current(self):
+            return "speed"
+
+        def switch(self, name, on=None, should_cancel=None, **kw):
+            if self.mode == "fail":
+                on({"type": "committed"})
+                raise LC.SwitchError("balanced did not start; speed runs again")
+            until(should_cancel)                                # as LC.switch: it ends once the console cancels
+            raise LC.SwitchCancelled("cancelled before the running preset was stopped")
+
+    ctl = Ctl()
+    sr = SwitchRunner(ctx, live, ctl, al)
+    got = []
+    sr.start("balanced", when="now", cancel_inflight=False, by="token:x", source="app", never_cancel=True,
+             recheck=lambda: None, report=lambda st, why: got.append((st, why)))
+    until(lambda: sr.cur.get("ended_at"))
+    assert got == [("started", None), ("failed", "failed")] and len(alerts) == 1
+    got.clear()
+    alerts.clear()
+    ctl.mode = "cancel"
+    sr.start("balanced", when="now", cancel_inflight=False, by="token:x", source="app", never_cancel=True,
+             recheck=lambda: None, report=lambda st, why: got.append((st, why)))
+    sr.cur["cancel"].set()
+    until(lambda: sr.cur.get("ended_at"))
+    assert got == [("refused", "cancelled")] and alerts == [] and sr.cur["status"] == "cancelled"
