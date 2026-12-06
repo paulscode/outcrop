@@ -572,7 +572,9 @@ log; the token's last use is noted.
   `you.switch_request` (`taken`, then `started`; or `refused` with the reason when the console, checking the rules again
   when it takes the request and once more after new requests are held, found that something had changed in that
   second: the hold is let go at once), then `engine.last_switch`. A switch that fails after the preset that ran was
-  stopped starts that one again (`failed`; `engine.last_switch.error` says why). The switch itself takes about 30 s on the two-card servers;
+  stopped starts that one again (`failed`; `engine.last_switch.error` says why); an engine that cannot start is given
+  up after its second try (its own start and one automatic restart, which covers a passing failure), about 45 s on the
+  two-card servers rather than the service manager's five tries. The switch itself takes about 30 s on the two-card servers;
   every conversation then reads its whole prompt again on the new model.
 - Every refusal carries `outcrop.reason`, in the OpenAI error format:
 

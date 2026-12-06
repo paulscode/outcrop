@@ -575,12 +575,44 @@ def test_the_last_switch_says_why_it_failed(two):
 # ---------------------------------------------------------------------------- the switch itself (lib/outcrop_control)
 
 class FakeUnits:
-    """systemd and the engine for LC._switch: presets in `fails` never load."""
+    """systemd and the engine for LC._switch: presets in `fails` never load (their unit fails at once, as when the start
+    limit is hit); presets in `crashes` exit while starting as many times as given (None: always), each time waiting
+    RESTART_S in auto-restart before the service manager starts them again, as Restart=on-failure does."""
+    START_S, RESTART_S = 20.0, 20.0
 
-    def __init__(self, LC, running, fails=(), inflight_after_hold=()):
+    def __init__(self, LC, running, fails=(), inflight_after_hold=(), crashes=None):
         self.LC, self.running, self.fails = LC, list(running), set(fails)
         self.calls, self.now, self.recorded = [], 1000.0, []
         self.inflight_after_hold, self.held = list(inflight_after_hold), False
+        self.crashes = dict(crashes or {})
+        self.starting: dict = {}            # name -> (started at, crashes left)
+        self.nrestarts: dict = {}           # name -> automatic restarts so far (never reset, as the supervisor's)
+
+    def _crash_state(self, name):
+        """(ActiveState, SubState) of a crashing unit now, advancing it: it crashes START_S after each start, and is
+        started again RESTART_S later."""
+        at, left = self.starting[name]
+        while True:
+            if left is not None and left <= 0:                  # this try succeeds
+                if self.now - at >= self.START_S:
+                    del self.starting[name]
+                    self.running.append(name)
+                    return "active", "running"
+                return "activating", "start"
+            if self.now - at < self.START_S:
+                return "activating", "start"
+            if self.now - at < self.START_S + self.RESTART_S:
+                return "activating", "auto-restart"
+            at, left = at + self.START_S + self.RESTART_S, None if left is None else left - 1
+            self.nrestarts[name] = self.nrestarts.get(name, 0) + 1
+            self.starting[name] = (at, left)
+
+    def props(self, unit):
+        name = self._name(unit)
+        st = ("failed", "failed") if name in self.fails else (
+            self._crash_state(name) if name in self.starting else
+            ("active", "running") if name in self.running else ("inactive", "dead"))
+        return {"ActiveState": st[0], "SubState": st[1], "NRestarts": str(self.nrestarts.get(name, 0))}
 
     def install(self, monkeypatch):
         LC = self.LC
@@ -599,7 +631,8 @@ class FakeUnits:
         monkeypatch.setattr(LC, "current", lambda: self.running[0] if self.running else None)
         monkeypatch.setattr(LC, "systemctl", self.systemctl)
         monkeypatch.setattr(LC, "health", lambda: {"loaded": bool(self.running)})
-        monkeypatch.setattr(LC, "unit_state", lambda unit: "failed" if self._name(unit) in self.fails else "active")
+        monkeypatch.setattr(LC, "unit_props", self.props)
+        monkeypatch.setattr(LC, "unit_state", lambda unit: self.props(unit)["ActiveState"])
         monkeypatch.setattr(LC, "gateway", self.gateway)
         monkeypatch.setattr(LC, "_record_switch", lambda rec, source: self.recorded.append(dict(rec)))
 
@@ -613,9 +646,13 @@ class FakeUnits:
     def systemctl(self, verb, *args, check=True, timeout=None):
         unit = next((a for a in args if a.startswith("outcrop-engine@")), None)
         self.calls.append((verb, self._name(unit) if unit else None))
-        if verb == "stop" and unit and self._name(unit) in self.running:
-            self.running.remove(self._name(unit))
-        if verb == "start" and unit and self._name(unit) not in self.fails:
+        if verb == "stop" and unit:
+            self.starting.pop(self._name(unit), None)
+            if self._name(unit) in self.running:
+                self.running.remove(self._name(unit))
+        if verb == "start" and unit and self._name(unit) in self.crashes:
+            self.starting[self._name(unit)] = (self.now, self.crashes[self._name(unit)])
+        elif verb == "start" and unit and self._name(unit) not in self.fails:
             self.running.append(self._name(unit))
 
     def gateway(self, method, path, body=None):
@@ -698,6 +735,52 @@ def test_a_failed_switch_starts_the_preset_that_ran_again(monkeypatch):
     with pytest.raises(LC.SwitchError, match="did not start again either"):
         LC._switch("dense", by="admin")
     assert u2.recorded[-1]["restored"] is False
+
+
+def test_an_engine_that_keeps_failing_to_start_is_given_up_after_its_second_try(monkeypatch):
+    """Restart=on-failure would try five times (about 150 s of held requests on a real server): the switch gives up once
+    the start and the service manager's first restart have both failed, stops the unit, and starts speed again."""
+    LC = SP_LC()
+    u = FakeUnits(LC, ["speed"], crashes={"dense": None})
+    u.install(monkeypatch)
+    events = []
+    t0 = u.now
+    with pytest.raises(LC.SwitchError, match="speed runs again"):
+        LC._switch("dense", by="admin", on=events.append)
+    given_up = [e for e in events if e.get("type") == "phase" and e.get("phase") == "restore"]
+    assert given_up and u.nrestarts["dense"] == 1                 # one automatic restart, not StartLimitBurst's four
+    assert u.now - t0 < 2 * (u.START_S + u.RESTART_S) + 10
+    assert u.running == ["speed"] and "dense" not in u.starting and ("stop", "dense") in u.calls
+    rec = u.recorded[-1]
+    assert rec["ok"] is False and rec["restored"] is True
+    assert rec["error"].splitlines()[0] == "dense stopped while starting (it failed 2 times); speed runs again"
+
+
+def test_an_engine_that_fails_once_and_then_starts_is_kept(monkeypatch):
+    """A transient failure (a card not yet released, say): the service manager's restart starts it, and the switch
+    succeeds."""
+    LC = SP_LC()
+    u = FakeUnits(LC, ["speed"], crashes={"dense": 1})
+    u.install(monkeypatch)
+    rec = LC._switch("dense", by="admin")
+    assert rec["ok"] is True and u.running == ["dense"] and u.nrestarts["dense"] == 1
+
+
+def test_the_failed_start_count(monkeypatch):
+    LC = SP_LC()
+    seen = {}
+    monkeypatch.setattr(LC, "unit_props", lambda unit: seen)
+    for props, before, n in (({}, 0, 0), ({"NRestarts": "3", "SubState": "start"}, 3, 0),
+                             ({"NRestarts": "3", "SubState": "auto-restart"}, 3, 1),
+                             ({"NRestarts": "4", "SubState": "start"}, 3, 1),
+                             ({"NRestarts": "4", "SubState": "auto-restart"}, 3, 2),
+                             ({"NRestarts": "4", "ActiveState": "failed"}, 4, 1),
+                             ({"NRestarts": "x"}, 0, 0), ({"NRestarts": "2"}, 5, 0)):
+        seen.clear()
+        seen.update(props)
+        assert LC.failed_starts("u", before) == n, props
+    seen.update({"NRestarts": "7"})
+    assert LC.restarts("u") == 7
 
 
 def test_the_switch_runner_reports_an_apps_switch_without_an_alert(two):

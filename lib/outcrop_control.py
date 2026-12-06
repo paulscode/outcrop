@@ -58,6 +58,36 @@ def unit_state(unit: str) -> str:
     return units.is_active(unit)
 
 
+def unit_props(unit: str) -> dict[str, str]:
+    """A unit's ActiveState, SubState and NRestarts ({} when the service manager does not say)."""
+    return units.show([unit], ["ActiveState", "SubState", "NRestarts"]).get(unit, {})
+
+
+# An engine that fails to start this many times in a row (its own start and the service manager's first automatic
+# restart) is given up at once, rather than after StartLimitBurst's five (about 150 s of held requests on two M6000s):
+# the second try covers a transient failure, such as a card not yet released by the engine stopped just before.
+FAILED_STARTS = 2
+
+
+def restarts(unit: str) -> int:
+    """The unit's automatic restarts so far (0 when unknown)."""
+    try:
+        return max(0, int(unit_props(unit).get("NRestarts") or 0))
+    except ValueError:
+        return 0
+
+
+def failed_starts(unit: str, restarts_before: int) -> int:
+    """How many starts of `unit` failed since it had `restarts_before` automatic restarts: each restart was one, and one
+    more while it waits to restart (auto-restart) or has given up (failed).  0 when the service manager does not say."""
+    p = unit_props(unit)
+    try:
+        n = max(0, int(p.get("NRestarts") or 0) - restarts_before)
+    except ValueError:
+        return 0
+    return n + (1 if p.get("SubState") == "auto-restart" or p.get("ActiveState") == "failed" else 0)
+
+
 def running() -> list[tuple[str, str]]:
     """Presets whose unit is active or starting: [(name, state)]."""
     return [(u[len("outcrop-engine@"):-len(".service")], sub) for u, active, sub in units.list_engine()
@@ -565,6 +595,7 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         t_start = time.time()
         phase("start", f"Start {name}")
         systemctl("reset-failed", unit, check=False)        # manual starts count toward StartLimitBurst too
+        restarts_before = restarts(unit)
         systemctl("start", "--no-block", unit)
         seen = set()
         arena_target = None
@@ -575,10 +606,12 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
             if h and h.get("loaded"):
                 break
             st = unit_state(unit)
-            if st in ("failed", "inactive") and time.time() - t_start > 3:
+            fails = failed_starts(unit, restarts_before)
+            if (st in ("failed", "inactive") and time.time() - t_start > 3) or fails >= FAILED_STARTS:
                 tail = "\n".join(m for _, m in journal_since(unit, t_start)[-15:])
+                why = f"{st}" if fails < FAILED_STARTS else f"it failed {fails} times"
                 # the reason alone on the first line (the status shows that line), the engine's last lines below it
-                raise SwitchError(f"{name} stopped while starting ({st})\nLast lines:\n{tail}")
+                raise SwitchError(f"{name} stopped while starting ({why})\nLast lines:\n{tail}")
             for _t, msg in journal_since(unit, t_start - 0.5):
                 p = parse_phase(msg)
                 if not p:
@@ -643,13 +676,16 @@ def _restore(prev: str, failed: str, phase, renew, timeout: float) -> bool:
         systemctl("stop", UNIT.format(failed), check=False, timeout=300)
         unit = UNIT.format(prev)
         systemctl("reset-failed", unit, check=False)
+        restarts_before = restarts(unit)
         systemctl("start", "--no-block", unit)
         t = time.time()
         while time.time() - t < timeout:
             h = health()
             if h and h.get("loaded"):
                 return True
-            if unit_state(unit) in ("failed", "inactive") and time.time() - t > 3:
+            if ((unit_state(unit) in ("failed", "inactive") and time.time() - t > 3)
+                    or failed_starts(unit, restarts_before) >= FAILED_STARTS):
+                systemctl("stop", unit, check=False, timeout=300)      # no restart left pending behind us
                 return False
             renew()
             time.sleep(1.0)
