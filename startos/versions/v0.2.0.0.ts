@@ -1,7 +1,7 @@
 import { VersionInfo } from '@start9labs/start-sdk'
 
-export const v_0_1_0_5 = VersionInfo.of({
-  version: '0.1.0:5',
+export const v_0_2_0_0 = VersionInfo.of({
+  version: '0.2.0:0',
   releaseNotes: {
     en_US:
       'The model as a choice. The dense model has its own name, qwen3.8-27b, and the server says which model runs ' +
@@ -37,7 +37,9 @@ export const v_0_1_0_5 = VersionInfo.of({
       'The Access page lists refused requests by address (an IPv6 /64 as one). Updated: lxml-html-clean 0.4.7 ' +
       '(CVE-2026-141555) and filelock 4.3.3.\n\n' +
       'If you go back to 0.1.0:4: a token given the switch scope keeps working, but its scopes cannot be edited ' +
-      'there (that version does not know the scope); revoke it and make another instead.',
+      'there (that version does not know the scope); revoke it and make another instead. If Apps may switch the ' +
+      'model was ever set, 0.1.0:4’s preset editor refuses to save until app_switch is removed from the settings ' +
+      'in the presets file.',
   },
   migrations: {
     // Nothing to migrate.  The database gains a column and an index (requests.client_key, written with new rows; older
