@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox, RadioGroup, RadioItem } from '@/components/ui/controls'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, Input, Select } from '@/components/ui/input'
-import { Badge, CopyButton, Panel, PanelHeader } from '@/components/ui/misc'
+import { Badge, CopyButton, LiveRegion, Panel, PanelHeader } from '@/components/ui/misc'
 
 const EXPIRY = [
   { value: '30d', label: 'in 30 days' },
@@ -34,7 +34,13 @@ function errorText(e: unknown): string {
 }
 
 /** Approving one computer: the four characters from its screen, what it may do, from where, until when, its name. */
-function ApproveDialog({ req, active, onClose }: { req: PairRequest; active: Set<string>; onClose: () => void }) {
+/** A token approved here: its name and id (the id is absent from a gateway older than the console's pairing ids). */
+export interface Approved {
+  name: string
+  id?: string
+}
+
+function ApproveDialog({ req, active, onClose, onApproved }: { req: PairRequest; active: Set<string>; onClose: () => void; onApproved?: (a: Approved) => void }) {
   const options = networkOptions(req)
   const [code, setCode] = useState('')
   const [scopes, setScopes] = useState<string[]>(req.wants)
@@ -51,7 +57,7 @@ function ApproveDialog({ req, active, onClose }: { req: PairRequest; active: Set
     setBusy(true)
     setError(null)
     try {
-      await api.post(`/api/pairing/${encodeURIComponent(req.id)}/approve`, {
+      const r = await api.post<{ request?: PairRequest }>(`/api/pairing/${encodeURIComponent(req.id)}/approve`, {
         code: normCode(code),
         scopes,
         network,
@@ -60,6 +66,7 @@ function ApproveDialog({ req, active, onClose }: { req: PairRequest; active: Set
         replace: taken && replace,
       })
       toast.success(`${name.trim()} approved: the computer collects its token now`)
+      onApproved?.({ name: r.request?.approved?.name ?? name.trim(), id: r.request?.approved?.token_id })
       void queryClient.invalidateQueries({ queryKey: qk.pairing })
       void queryClient.invalidateQueries({ queryKey: qk.tokens })
       onClose()
@@ -179,15 +186,12 @@ function ApproveDialog({ req, active, onClose }: { req: PairRequest; active: Set
   )
 }
 
-/** Connect → Pair a device: open a window, see who asks, approve or reject.  `embedded`: the same controls without the
- * panel around them, inside a page that has said already what to do on the computer (Connect's pairing-first step);
- * `intro` is then what shows above the button while pairing is closed. */
-export function PairDevice({ embedded = false, intro }: { embedded?: boolean; intro?: React.ReactNode }) {
+/** Pairing's state and actions, shared by its window (open, the time left, close) and its requests (approve, reject),
+ * which Connect's pairing-first step shows as separate steps. */
+export function usePairingControls() {
   const { data: p, error } = usePairing()
   const { data: tokens } = useTokens()
-  const [multi, setMulti] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [approving, setApproving] = useState<PairRequest | null>(null)
   const now = useNow(!!p && (p.open || p.requests.length > 0))
   const active = useMemo(() => new Set((tokens ?? []).filter((t) => t.status === 'active').map((t) => t.name)), [tokens])
   useLiveTopic('pairing', (m: LiveMsg) => {
@@ -208,53 +212,71 @@ export function PairDevice({ embedded = false, intro }: { embedded?: boolean; in
   }
 
   const open = !!p?.open && (p.until ?? 0) > now
-  const waiting = p?.requests ?? []
-  const body = (
-    <div className={embedded ? 'grid gap-3' : 'grid gap-3 p-4'} id={embedded ? 'pair' : undefined} data-testid={embedded ? 'pair-panel' : undefined}>
-      {error ? (
+  return { p, error, busy, now, active, act, open, waiting: p?.requests ?? [] }
+}
+export type PairingControls = ReturnType<typeof usePairingControls>
+
+/** What a screen reader hears of the window: that it opened, a minute before it closes, and that it closed; never
+ * the ticking countdown.  The region stays mounted; only its text changes, at those three moments. */
+function windowWords(c: PairingControls, wasOpen: boolean): string {
+  if (!c.open) return wasOpen ? 'Pairing is closed' : ''
+  return (c.p?.until ?? 0) - c.now <= 60 ? 'Pairing closes in a minute' : 'Pairing is open'
+}
+
+/** Pairing's window: Open pairing for 10 minutes (and More than one computer) while closed; open, the time left and Close. */
+export function PairWindow({ c, intro }: { c: PairingControls; intro?: React.ReactNode }) {
+  const [multi, setMulti] = useState(false)
+  const [wasOpen, setWasOpen] = useState(false)
+  useEffect(() => {
+    if (c.open) setWasOpen(true)
+  }, [c.open])
+  return (
+    <div className="grid gap-3">
+      <LiveRegion message={windowWords(c, wasOpen)} />
+      {c.error ? (
         <p className="text-[13px] text-error" role="alert">
-          {errorText(error)}
+          {errorText(c.error)}
         </p>
-      ) : !open ? (
+      ) : !c.open ? (
         <div className="grid gap-3">
-          {embedded ? (
-            intro ? <p className="text-[13px] text-muted">{intro}</p> : null
-          ) : (
-            <p className="text-[13px] text-muted">
-              On the computer, run <code className="text-fg">fieldbook setup</code> (or any app that pairs with Outcrop). It asks this server for a token, you see it
-              here, and you approve it by typing four characters from its screen. The token then goes straight to that computer: nothing to copy.
-            </p>
-          )}
+          {intro ? <p className="text-[13px] text-muted">{intro}</p> : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="primary" loading={busy} onClick={() => act('/api/pairing/open', { minutes: 10, multi })} data-testid="pair-open">
+            <Button variant="primary" loading={c.busy} onClick={() => c.act('/api/pairing/open', { minutes: 10, multi })} data-testid="pair-open">
               Open pairing for 10 minutes
             </Button>
             <label className="flex items-center gap-2 text-[13px]">
-              <Checkbox checked={multi} onCheckedChange={(c) => setMulti(c === true)} aria-label="More than one computer" />
+              <Checkbox checked={multi} onCheckedChange={(v) => setMulti(v === true)} aria-label="More than one computer" />
               More than one computer
             </label>
           </div>
         </div>
       ) : (
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-[13px]" role="status" aria-live="polite">
-            <Badge tone="ok">open</Badge>
-            <span>
-              <span className="num" data-testid="pair-left">
-                {left(p?.until, now)}
-              </span>{' '}
-              left{p?.multi ? ', for several computers' : ', until one computer is approved'}
-            </span>
-            <Button variant="ghost" size="sm" className="ml-auto" loading={busy} onClick={() => act('/api/pairing/close')} data-testid="pair-close">
-              <X /> Close
-            </Button>
-          </div>
-          {waiting.length === 0 ? <p className="text-[13px] text-faint">Waiting for a computer to ask…</p> : null}
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <Badge tone="ok">open</Badge>
+          <span>
+            <span className="num" data-testid="pair-left">
+              {left(c.p?.until, c.now)}
+            </span>{' '}
+            left{c.p?.multi ? ', for several computers' : ', until one computer is approved'}
+          </span>
+          <Button variant="ghost" size="sm" className="ml-auto" loading={c.busy} onClick={() => c.act('/api/pairing/close')} data-testid="pair-close">
+            <X /> Close
+          </Button>
         </div>
       )}
-      {waiting.length ? (
+    </div>
+  )
+}
+
+/** The computers asking: half their code, Approve… (the four characters, in ApproveDialog) and Reject.  `idle`: what
+ * shows while nobody asks and pairing is closed. */
+export function PairRequests({ c, onApproved, idle }: { c: PairingControls; onApproved?: (a: Approved) => void; idle?: React.ReactNode }) {
+  const [approving, setApproving] = useState<PairRequest | null>(null)
+  return (
+    <>
+      {c.waiting.length ? (
         <ul className="grid gap-2" aria-label="Computers asking to pair">
-          {waiting.map((r) => (
+          {c.waiting.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-line bg-panel-2/50 p-3 text-[13px]" data-testid="pair-request">
               <span className="num rounded-md bg-sunken px-2 py-1 tracking-widest">{shownCode(r)}</span>
               <span className="min-w-0">
@@ -264,14 +286,14 @@ export function PairDevice({ embedded = false, intro }: { embedded?: boolean; in
               </span>
               {r.state === 'approved' && r.approved ? (
                 <span className="ml-auto text-xs text-muted" data-testid="pair-approved">
-                  approved as {r.approved.name}; waiting for the computer to collect it ({left(r.approved.collect_by, now)})
+                  approved as {r.approved.name}; waiting for the computer to collect it ({left(r.approved.collect_by, c.now)})
                 </span>
               ) : (
                 <span className="ml-auto flex gap-1.5">
                   <Button size="sm" variant="primary" onClick={() => setApproving(r)} data-testid="pair-approve-open">
                     Approve…
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => act(`/api/pairing/${encodeURIComponent(r.id)}/reject`)}>
+                  <Button size="sm" variant="ghost" onClick={() => c.act(`/api/pairing/${encodeURIComponent(r.id)}/reject`)}>
                     Reject
                   </Button>
                 </span>
@@ -279,15 +301,34 @@ export function PairDevice({ embedded = false, intro }: { embedded?: boolean; in
             </li>
           ))}
         </ul>
+      ) : c.open ? (
+        <p className="text-[13px] text-faint">Waiting for a computer to ask…</p>
+      ) : idle ? (
+        <p className="text-[13px] text-faint">{idle}</p>
       ) : null}
-      {approving ? <ApproveDialog req={approving} active={active} onClose={() => setApproving(null)} /> : null}
-    </div>
+      {approving ? <ApproveDialog req={approving} active={c.active} onClose={() => setApproving(null)} onApproved={onApproved} /> : null}
+    </>
   )
-  if (embedded) return body
+}
+
+/** Connect → Pair a device: open a window, see who asks, approve or reject. */
+export function PairDevice() {
+  const c = usePairingControls()
   return (
     <Panel id="pair" data-testid="pair-panel">
       <PanelHeader icon={<Laptop />} title="Pair a device" meta="a computer asks for a token; you approve it here" />
-      {body}
+      <div className="grid gap-3 p-4">
+        <PairWindow
+          c={c}
+          intro={
+            <>
+              On the computer, run <code className="text-fg">fieldbook setup</code> (or any app that pairs with Outcrop). It asks this server for a token, you see it
+              here, and you approve it by typing four characters from its screen. The token then goes straight to that computer: nothing to copy.
+            </>
+          }
+        />
+        <PairRequests c={c} />
+      </div>
     </Panel>
   )
 }

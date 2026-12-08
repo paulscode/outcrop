@@ -59,13 +59,14 @@ describe('Pair a device', () => {
     expect(out).toContain('approved as desk; waiting for the computer to collect it')
     expect(out.match(/data-testid="pair-approve-open"/g)).toHaveLength(1)
   })
-  it('embedded: the same controls without the panel, with the intro given', () => {
-    const out = renderToStaticMarkup(createElement(PairDevice, { embedded: true, intro: 'Open it first.' }))
-    expect(out).toContain('Open pairing for 10 minutes')
-    expect(out).toContain('Open it first.')
-    expect(out).toContain('data-testid="pair-panel"')
-    expect(out).not.toContain('Pair a device')
-    expect(out).not.toContain('fieldbook setup')
+  it('says the window to a screen reader once, not its countdown', () => {
+    state.pairing = { ...closed, open: true, until: now + 300, opened_at: now, by: 'dev' }
+    const out = html(PairDevice)
+    expect(out).toMatch(/role="status"[^>]*>Pairing is open</)
+    // one live region, that one: the ticking time left is not in one
+    expect(out.match(/aria-live/g)).toHaveLength(1)
+    state.pairing = { ...closed, open: true, until: now + 45, opened_at: now, by: 'dev' }
+    expect(html(PairDevice)).toMatch(/role="status"[^>]*>Pairing closes in a minute</)
   })
   it('says it is waiting when the window is open and nobody asked', () => {
     state.pairing = { ...closed, open: true, until: now + 600, opened_at: now, by: 'dev' }
