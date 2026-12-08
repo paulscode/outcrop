@@ -15,8 +15,10 @@ import { Badge, CopyButton, LiveRegion, Panel, PanelHeader } from '@/components/
 import { Qr } from '@/components/viz/Qr'
 import { WebForApps } from '@/components/connect/WebForApps'
 import { HttpsForApps, PairDevice } from '@/components/connect/PairDevice'
+import { PairFirst } from '@/components/connect/PairFirst'
 
-type Step = 'pick' | 'token' | 'settings'
+/** `pair`: an app that pairs (ConnectApp.pairs) leads with pairing; its token step is then the second way. */
+type Step = 'pick' | 'pair' | 'token' | 'settings'
 
 interface Conn {
   status: 'waiting' | 'arriving' | 'connected' | 'refused'
@@ -32,11 +34,17 @@ interface Conn {
 const DIALECT: Record<string, string> = { openai: 'OpenAI API', anthropic: 'Anthropic API', ollama: 'Ollama API' }
 
 function Stepper({ step }: { step: Step }) {
-  const steps: Array<[Step, string]> = [
-    ['pick', 'Pick the app'],
-    ['token', 'Make its token'],
-    ['settings', 'Settings and the first request'],
-  ]
+  const steps: Array<[Step, string]> =
+    step === 'pair'
+      ? [
+          ['pick', 'Pick the app'],
+          ['pair', 'Pair the computer'],
+        ]
+      : [
+          ['pick', 'Pick the app'],
+          ['token', 'Make its token'],
+          ['settings', 'Settings and the first request'],
+        ]
   const idx = steps.findIndex(([s]) => s === step)
   return (
     <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]" aria-label="Steps">
@@ -156,13 +164,15 @@ function uniqueName(base: string, taken: Set<string>): string {
 }
 
 export default function Connect() {
-  const search = useSearch({ strict: false }) as { app?: string }
+  const search = useSearch({ strict: false }) as { app?: string; how?: string }
   const navigate = useNavigate()
   const { data: st } = useServerState()
   const { data: tokens } = useTokens()
   const { data: presets } = usePresets()
   const app = appById(search.app) ?? null
-  const [step, setStep] = useState<Step>(app ? 'token' : 'pick')
+  // an app that pairs leads with pairing; ?how=token is its token made by hand
+  const first: Step = app?.pairs && search.how !== 'token' ? 'pair' : 'token'
+  const [step, setStep] = useState<Step>(app ? first : 'pick')
   const [name, setName] = useState('')
   const [hostKind, setHostKind] = useState<'address' | 'name'>('address')
   const [cidr, setCidr] = useState('')
@@ -173,9 +183,9 @@ export default function Connect() {
   const [conn, setConn] = useState<Conn>({ status: 'waiting' })
 
   useEffect(() => {
-    if (app && !made) setStep('token')
+    if (app && !made) setStep(first)
     if (!app) setStep('pick')
-  }, [app, made])
+  }, [app, made, first])
   const taken = useMemo(() => new Set((tokens ?? []).filter((t) => t.status === 'active').map((t) => t.name)), [tokens])
   useEffect(() => {
     if (app) setName(uniqueName(app.tokenName, taken))
@@ -285,6 +295,8 @@ export default function Connect() {
       ) : null}
 
       {step === 'pick' ? <WebForApps /> : null}
+
+      {step === 'pair' && app ? <PairFirst app={app} onByHand={() => navigate({ to: '/connect', search: { app: app.id, how: 'token' } })} /> : null}
 
       {step === 'token' && app ? (
         <Panel className="max-w-2xl">

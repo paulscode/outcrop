@@ -8,15 +8,17 @@ const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'phone', width: 375, height: 812 },
 ]
+// and Connect's pairing-first step (an app that pairs)
+const SHOTS = [...PAGES, '/connect?app=fieldbook']
 
 for (const vp of VIEWPORTS) {
   test.describe(`${vp.name}`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } })
-    for (const p of PAGES) {
+    for (const p of SHOTS) {
       test(`${p} looks right and passes axe`, async ({ page }) => {
         await page.goto(p)
         await settle(page, 1500)
-        const name = p === '/' ? 'overview' : p.slice(1)
+        const name = p === '/' ? 'overview' : p.slice(1).replace(/[?=]/g, '-')
         await page.screenshot({ path: `test-results/screenshots/${name}-${vp.name}.png`, fullPage: true })
         // no horizontal scrolling on a phone
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)

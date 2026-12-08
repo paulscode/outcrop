@@ -72,6 +72,77 @@ test('a computer pairs: approved in the console, its token collected and used', 
   await page.screenshot({ path: 'test-results/screenshots/connect-paired.png', fullPage: true })
 })
 
+test('the Fieldbook tile leads with pairing: open, a computer asks, approve, and it says Connected', async ({ page, request }) => {
+  await page.goto('/connect')
+  await page.getByTestId('app-fieldbook').click()
+  await expect(page).toHaveURL(/app=fieldbook/)
+  const first = page.getByTestId('pair-first')
+  await expect(first.getByRole('heading', { name: 'Connect Fieldbook by pairing' })).toBeVisible()
+  await expect(page.getByTestId('connect-create')).toHaveCount(0)
+  // the server's name as Fieldbook takes it, and where to type it
+  const st = await (await consoleApi(request, 'GET', '/api/state')).json()
+  const host = st.urls.hostname || st.urls.addresses[0]
+  const server = st.urls.openai_port === 8080 ? host : `${host}:${st.urls.openai_port}`
+  await expect(first.getByTestId('pair-server')).toHaveText(server)
+  await expect(first).toContainText(`fieldbook setup --server ${server}`)
+  await expect(first).toContainText("In VS Code's Fieldbook panel: type it and click Connect")
+  await page.screenshot({ path: 'test-results/screenshots/connect-fieldbook-pair.png', fullPage: true })
+
+  // the pairing controls are right there
+  const panel = first.getByTestId('pair-panel')
+  await panel.getByTestId('pair-open').click()
+  await expect(panel.getByTestId('pair-left')).toHaveText(/^(10:00|9:\d\d)$/)
+
+  // a stand-in for the computer asks, as fieldbook setup does
+  const name = `e2e-fb-${Date.now() % 100000}`
+  const ask = await request.post(`${GATEWAY}/v1/outcrop/pair`, {
+    data: { name, wants: ['inference'] },
+    headers: { 'User-Agent': 'fieldbook/0.1.0', 'X-Outcrop-App': 'fieldbook/0.1.0' },
+  })
+  expect(ask.status()).toBe(201)
+  const d = await ask.json()
+  const last = d.code.split('-')[1]
+  const row = panel.getByTestId('pair-request').filter({ hasText: name })
+  await expect(row).toContainText('· Fieldbook')
+  await page.screenshot({ path: 'test-results/screenshots/connect-fieldbook-asking.png', fullPage: true })
+  await row.getByTestId('pair-approve-open').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByTestId('pair-code').fill(last)
+  await dialog.getByTestId('pair-approve').click()
+  await expect(dialog).toBeHidden()
+  await expect(first.getByTestId('pair-awaiting')).toContainText(`Approved as ${name}`)
+
+  // it collects its token and makes its first request: Connected
+  await page.waitForTimeout(1100)
+  const got = await request.post(`${GATEWAY}/v1/outcrop/pair/collect`, { data: { id: d.id, secret: d.secret } })
+  expect(got.status()).toBe(200)
+  const g = await got.json()
+  const r = await request.post(`${GATEWAY}/v1/chat/completions`, {
+    headers: { Authorization: `Bearer ${g.token}`, 'User-Agent': 'node', 'X-Outcrop-App': 'fieldbook/0.1.0', 'Content-Type': 'application/json' },
+    data: { model: 'x', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
+    timeout: 120_000,
+  })
+  expect(r.status()).toBe(200)
+  await expect(first.getByTestId('pair-connected')).toContainText(`Connected: Fieldbook from`, { timeout: 60_000 })
+  await expect(first.getByTestId('pair-connected')).toContainText(`as ${name}`)
+  await page.screenshot({ path: 'test-results/screenshots/connect-fieldbook-connected.png', fullPage: true })
+})
+
+test('the Fieldbook tile: Make a token by hand instead makes its token as before', async ({ page }) => {
+  await page.goto('/connect?app=fieldbook')
+  await page.getByTestId('connect-by-hand').click()
+  await expect(page).toHaveURL(/how=token/)
+  await expect(page.getByTestId('pair-first')).toHaveCount(0)
+  const name = `fb-hand-${Date.now() % 100000}`
+  await page.getByLabel('Token name').fill(name)
+  await page.getByTestId('connect-create').click()
+  const token = (await page.getByTestId('connect-token').first().textContent())!.trim()
+  expect(token).toMatch(/^lls_/)
+  await expect(page.getByText('Fieldbook settings')).toBeVisible()
+  await expect(page.getByText('then choose Paste a token instead, and paste this token')).toBeVisible()
+  await expect(page.getByTestId('connect-status')).toContainText('Waiting for the first request from Fieldbook')
+})
+
 test('a web page cannot pair, and a rejected computer is told', async ({ page, request }) => {
   await page.goto('/connect')
   const panel = page.getByTestId('pair-panel')
