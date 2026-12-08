@@ -179,8 +179,10 @@ function ApproveDialog({ req, active, onClose }: { req: PairRequest; active: Set
   )
 }
 
-/** Connect → Pair a device: open a window, see who asks, approve or reject. */
-export function PairDevice() {
+/** Connect → Pair a device: open a window, see who asks, approve or reject.  `embedded`: the same controls without the
+ * panel around them, inside a page that has said already what to do on the computer (Connect's pairing-first step);
+ * `intro` is then what shows above the button while pairing is closed. */
+export function PairDevice({ embedded = false, intro }: { embedded?: boolean; intro?: React.ReactNode }) {
   const { data: p, error } = usePairing()
   const { data: tokens } = useTokens()
   const [multi, setMulti] = useState(false)
@@ -207,77 +209,85 @@ export function PairDevice() {
 
   const open = !!p?.open && (p.until ?? 0) > now
   const waiting = p?.requests ?? []
+  const body = (
+    <div className={embedded ? 'grid gap-3' : 'grid gap-3 p-4'} id={embedded ? 'pair' : undefined} data-testid={embedded ? 'pair-panel' : undefined}>
+      {error ? (
+        <p className="text-[13px] text-error" role="alert">
+          {errorText(error)}
+        </p>
+      ) : !open ? (
+        <div className="grid gap-3">
+          {embedded ? (
+            intro ? <p className="text-[13px] text-muted">{intro}</p> : null
+          ) : (
+            <p className="text-[13px] text-muted">
+              On the computer, run <code className="text-fg">fieldbook setup</code> (or any app that pairs with Outcrop). It asks this server for a token, you see it
+              here, and you approve it by typing four characters from its screen. The token then goes straight to that computer: nothing to copy.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary" loading={busy} onClick={() => act('/api/pairing/open', { minutes: 10, multi })} data-testid="pair-open">
+              Open pairing for 10 minutes
+            </Button>
+            <label className="flex items-center gap-2 text-[13px]">
+              <Checkbox checked={multi} onCheckedChange={(c) => setMulti(c === true)} aria-label="More than one computer" />
+              More than one computer
+            </label>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-[13px]" role="status" aria-live="polite">
+            <Badge tone="ok">open</Badge>
+            <span>
+              <span className="num" data-testid="pair-left">
+                {left(p?.until, now)}
+              </span>{' '}
+              left{p?.multi ? ', for several computers' : ', until one computer is approved'}
+            </span>
+            <Button variant="ghost" size="sm" className="ml-auto" loading={busy} onClick={() => act('/api/pairing/close')} data-testid="pair-close">
+              <X /> Close
+            </Button>
+          </div>
+          {waiting.length === 0 ? <p className="text-[13px] text-faint">Waiting for a computer to ask…</p> : null}
+        </div>
+      )}
+      {waiting.length ? (
+        <ul className="grid gap-2" aria-label="Computers asking to pair">
+          {waiting.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-line bg-panel-2/50 p-3 text-[13px]" data-testid="pair-request">
+              <span className="num rounded-md bg-sunken px-2 py-1 tracking-widest">{shownCode(r)}</span>
+              <span className="min-w-0">
+                <span className="font-medium">{r.name}</span> <span className="num text-faint">· {r.ip}</span>
+                {r.app && r.app !== 'unknown' ? <span className="text-faint"> · {r.app}</span> : null}
+                <span className="text-faint"> · wants {wantsText(r.wants)}</span>
+              </span>
+              {r.state === 'approved' && r.approved ? (
+                <span className="ml-auto text-xs text-muted" data-testid="pair-approved">
+                  approved as {r.approved.name}; waiting for the computer to collect it ({left(r.approved.collect_by, now)})
+                </span>
+              ) : (
+                <span className="ml-auto flex gap-1.5">
+                  <Button size="sm" variant="primary" onClick={() => setApproving(r)} data-testid="pair-approve-open">
+                    Approve…
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => act(`/api/pairing/${encodeURIComponent(r.id)}/reject`)}>
+                    Reject
+                  </Button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {approving ? <ApproveDialog req={approving} active={active} onClose={() => setApproving(null)} /> : null}
+    </div>
+  )
+  if (embedded) return body
   return (
     <Panel id="pair" data-testid="pair-panel">
       <PanelHeader icon={<Laptop />} title="Pair a device" meta="a computer asks for a token; you approve it here" />
-      <div className="grid gap-3 p-4">
-        {error ? (
-          <p className="text-[13px] text-error" role="alert">
-            {errorText(error)}
-          </p>
-        ) : !open ? (
-          <div className="grid gap-3">
-            <p className="text-[13px] text-muted">
-              On the computer, run <code className="text-fg">fieldbook setup</code> (or any app that pairs with Outcrop). It asks this server for a token, you see it here,
-              and you approve it by typing four characters from its screen. The token then goes straight to that computer: nothing to copy.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="primary" loading={busy} onClick={() => act('/api/pairing/open', { minutes: 10, multi })} data-testid="pair-open">
-                Open pairing for 10 minutes
-              </Button>
-              <label className="flex items-center gap-2 text-[13px]">
-                <Checkbox checked={multi} onCheckedChange={(c) => setMulti(c === true)} aria-label="More than one computer" />
-                More than one computer
-              </label>
-            </div>
-          </div>
-        ) : (
-          <div className="grid gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-[13px]" role="status" aria-live="polite">
-              <Badge tone="ok">open</Badge>
-              <span>
-                <span className="num" data-testid="pair-left">
-                  {left(p?.until, now)}
-                </span>{' '}
-                left{p?.multi ? ', for several computers' : ', until one computer is approved'}
-              </span>
-              <Button variant="ghost" size="sm" className="ml-auto" loading={busy} onClick={() => act('/api/pairing/close')} data-testid="pair-close">
-                <X /> Close
-              </Button>
-            </div>
-            {waiting.length === 0 ? <p className="text-[13px] text-faint">Waiting for a computer to ask…</p> : null}
-          </div>
-        )}
-        {waiting.length ? (
-          <ul className="grid gap-2" aria-label="Computers asking to pair">
-            {waiting.map((r) => (
-              <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-line bg-panel-2/50 p-3 text-[13px]" data-testid="pair-request">
-                <span className="num rounded-md bg-sunken px-2 py-1 tracking-widest">{shownCode(r)}</span>
-                <span className="min-w-0">
-                  <span className="font-medium">{r.name}</span> <span className="num text-faint">· {r.ip}</span>
-                  {r.app && r.app !== 'unknown' ? <span className="text-faint"> · {r.app}</span> : null}
-                  <span className="text-faint"> · wants {wantsText(r.wants)}</span>
-                </span>
-                {r.state === 'approved' && r.approved ? (
-                  <span className="ml-auto text-xs text-muted" data-testid="pair-approved">
-                    approved as {r.approved.name}; waiting for the computer to collect it ({left(r.approved.collect_by, now)})
-                  </span>
-                ) : (
-                  <span className="ml-auto flex gap-1.5">
-                    <Button size="sm" variant="primary" onClick={() => setApproving(r)} data-testid="pair-approve-open">
-                      Approve…
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => act(`/api/pairing/${encodeURIComponent(r.id)}/reject`)}>
-                      Reject
-                    </Button>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
-      {approving ? <ApproveDialog req={approving} active={active} onClose={() => setApproving(null)} /> : null}
+      {body}
     </Panel>
   )
 }

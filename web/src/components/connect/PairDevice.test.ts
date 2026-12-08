@@ -21,7 +21,7 @@ const { PairDevice, HttpsForApps } = await import('./PairDevice')
 const now = Date.now() / 1000
 const closed: PairingState = { open: false, until: null, opened_at: null, by: null, multi: false, max_s: 600, requests: [] }
 
-function html(el: () => unknown) {
+function html(el: (props: never) => unknown) {
   return renderToStaticMarkup(createElement(el as never))
 }
 
@@ -58,6 +58,14 @@ describe('Pair a device', () => {
     expect(out).toContain('· Fieldbook')
     expect(out).toContain('approved as desk; waiting for the computer to collect it')
     expect(out.match(/data-testid="pair-approve-open"/g)).toHaveLength(1)
+  })
+  it('embedded: the same controls without the panel, with the intro given', () => {
+    const out = renderToStaticMarkup(createElement(PairDevice, { embedded: true, intro: 'Open it first.' }))
+    expect(out).toContain('Open pairing for 10 minutes')
+    expect(out).toContain('Open it first.')
+    expect(out).toContain('data-testid="pair-panel"')
+    expect(out).not.toContain('Pair a device')
+    expect(out).not.toContain('fieldbook setup')
   })
   it('says it is waiting when the window is open and nobody asked', () => {
     state.pairing = { ...closed, open: true, until: now + 600, opened_at: now, by: 'dev' }
