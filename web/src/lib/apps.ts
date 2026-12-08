@@ -49,6 +49,9 @@ export interface ConnectApp {
   link?: { label: string; href: string }
   /** what the QR code holds */
   qr: (t: ConnectTarget) => string
+  /** the app pairs with the server (it asks for its token, and the console approves it): Connect leads with pairing, and
+   * making a token by hand is the second way */
+  pairs?: boolean
 }
 
 const openaiBase = (t: ConnectTarget) => `http://${t.host}:${t.openaiPort}/v1`
@@ -61,8 +64,8 @@ const openaiFields = (t: ConnectTarget): AppField[] => [
   { label: 'Model', value: t.model },
 ]
 
-/** The server as `fieldbook setup --server` takes it: the name alone when the API is on 8080, else name:port. */
-const fieldbookServer = (t: ConnectTarget) => (t.openaiPort === 8080 ? t.host : `${t.host}:${t.openaiPort}`)
+/** The server as `fieldbook setup --server` (and Fieldbook's panel) takes it: the name alone when the API is on 8080, else name:port. */
+export const fieldbookServer = (t: Pick<ConnectTarget, 'host' | 'openaiPort'>) => (t.openaiPort === 8080 ? t.host : `${t.host}:${t.openaiPort}`)
 
 /** dsh 0.2.2's rows that reach DeepSeek's services: its API and account, telemetry, session logs, web search.  Fieldbook
  * switches the same ones off (its shared/src/rows.ts), and plugin-manager too, which this recipe keeps: dsh's
@@ -202,8 +205,8 @@ claude`,
       { label: 'Token', value: t.token, secret: true },
     ],
     steps: [
-      'On the computer you code on, install Fieldbook (see its page) and run the setup command below; paste the token when it asks for one',
-      'Install the Fieldbook extension in VS Code; its panel finds what setup installed',
+      "In VS Code's Fieldbook panel: type the server's name and click Connect, then choose Paste a token instead, and paste this token",
+      'Or in a terminal on that computer: run the setup command below, answer no when it asks to pair, and paste this token',
     ],
     snippets: (t) => [
       {
@@ -215,6 +218,7 @@ claude`,
       },
     ],
     qr: (t) => `${fieldbookServer(t)}\n${t.token}`,
+    pairs: true,
   },
   {
     id: 'dsh',

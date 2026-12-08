@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { APPS, appById, DSH_DEEPSEEK_ROWS, DSH_OTHER_ROWS, matchesApp, smallestContext, type ConnectTarget } from './apps'
+import { APPS, appById, DSH_DEEPSEEK_ROWS, DSH_OTHER_ROWS, fieldbookServer, matchesApp, smallestContext, type ConnectTarget } from './apps'
 
 const target = (o: Partial<ConnectTarget> = {}): ConnectTarget => ({
   host: '192.0.2.20',
@@ -121,6 +121,21 @@ describe('Fieldbook', () => {
     expect(fb.about).toMatch(/^Fieldbook is /)
     expect(fb.link?.href).toBe('https://github.com/paulscode/fieldbook')
     expect(fb.steps).toHaveLength(2)
+  })
+
+  it('pairs: Connect leads with pairing for Fieldbook alone', () => {
+    expect(fb.pairs).toBe(true)
+    expect(APPS.filter((a) => a.pairs).map((a) => a.id)).toEqual(['fieldbook'])
+  })
+
+  it("its token by hand: the steps point at the panel's Paste a token instead, or setup's question", () => {
+    expect(fb.steps?.[0]).toMatch(/Fieldbook panel: .*click Connect, then choose Paste a token instead/)
+    expect(fb.steps?.[1]).toMatch(/answer no when it asks to pair, and paste this token/)
+  })
+
+  it('the server as the panel and setup take it, without a token', () => {
+    expect(fieldbookServer({ host: 'your-server.local', openaiPort: 8080 })).toBe('your-server.local')
+    expect(fieldbookServer({ host: '192.0.2.20', openaiPort: 18080 })).toBe('192.0.2.20:18080')
   })
 })
 
