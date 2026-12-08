@@ -64,8 +64,12 @@ const openaiFields = (t: ConnectTarget): AppField[] => [
   { label: 'Model', value: t.model },
 ]
 
-/** The server as `fieldbook setup --server` (and Fieldbook's panel) takes it: the name alone when the API is on 8080, else name:port. */
-export const fieldbookServer = (t: Pick<ConnectTarget, 'host' | 'openaiPort'>) => (t.openaiPort === 8080 ? t.host : `${t.host}:${t.openaiPort}`)
+/** The server as `fieldbook setup --server` (and Fieldbook's panel) takes it: the name alone when the API is on 8080, else
+ * name:port; an IPv6 address in brackets, as in a URL. */
+export const fieldbookServer = (t: Pick<ConnectTarget, 'host' | 'openaiPort'>) => {
+  const host = t.host.includes(':') && !t.host.startsWith('[') ? `[${t.host}]` : t.host
+  return t.openaiPort === 8080 ? host : `${host}:${t.openaiPort}`
+}
 
 /** dsh 0.2.2's rows that reach DeepSeek's services: its API and account, telemetry, session logs, web search.  Fieldbook
  * switches the same ones off (its shared/src/rows.ts), and plugin-manager too, which this recipe keeps: dsh's
@@ -205,8 +209,8 @@ claude`,
       { label: 'Token', value: t.token, secret: true },
     ],
     steps: [
-      "In VS Code's Fieldbook panel: type the server's name and click Connect, then choose Paste a token instead, and paste this token",
-      'Or in a terminal on that computer: run the setup command below, answer no when it asks to pair, and paste this token',
+      "In VS Code's Fieldbook panel: type the server's name and click Connect. With pairing closed it says Pairing is not open, and offers Paste a token instead: choose it, and paste this token",
+      'Or in a terminal on that computer: run the setup command below, answer no when it asks to pair, and paste this token; then install the Fieldbook extension in VS Code, whose panel finds what setup installed',
     ],
     snippets: (t) => [
       {

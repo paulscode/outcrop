@@ -129,13 +129,15 @@ describe('Fieldbook', () => {
   })
 
   it("its token by hand: the steps point at the panel's Paste a token instead, or setup's question", () => {
-    expect(fb.steps?.[0]).toMatch(/Fieldbook panel: .*click Connect, then choose Paste a token instead/)
-    expect(fb.steps?.[1]).toMatch(/answer no when it asks to pair, and paste this token/)
+    expect(fb.steps?.[0]).toMatch(/Fieldbook panel: .*click Connect\. With pairing closed it says Pairing is not open, and offers Paste a token instead/)
+    expect(fb.steps?.[1]).toMatch(/answer no when it asks to pair, and paste this token; then install the Fieldbook extension/)
   })
 
   it('the server as the panel and setup take it, without a token', () => {
     expect(fieldbookServer({ host: 'your-server.local', openaiPort: 8080 })).toBe('your-server.local')
     expect(fieldbookServer({ host: '192.0.2.20', openaiPort: 18080 })).toBe('192.0.2.20:18080')
+    expect(fieldbookServer({ host: '2001:db8::20', openaiPort: 8080 })).toBe('[2001:db8::20]')
+    expect(fieldbookServer({ host: '2001:db8::20', openaiPort: 18080 })).toBe('[2001:db8::20]:18080')
   })
 })
 
