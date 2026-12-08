@@ -17,7 +17,7 @@ vi.mock('@/lib/queries', () => ({
 }))
 vi.mock('@/lib/live', () => ({ useLiveTopic: () => {} }))
 
-const { PairFirst } = await import('./PairFirst')
+const { PairFirst, arrivedFrom } = await import('./PairFirst')
 const { appById } = await import('@/lib/apps')
 
 const closed: PairingState = { open: false, until: null, opened_at: null, by: null, multi: false, max_s: 600, requests: [] }
@@ -29,6 +29,19 @@ describe('Connect Fieldbook by pairing', () => {
     state.hostname = 'your-server.local'
     state.port = 8080
     state.pairing = closed
+  })
+  it('numbers the steps in the order they are done: open pairing, type the name on the computer, approve', () => {
+    const out = html()
+    const at = (t: string) => out.indexOf(t)
+    expect(at('Open pairing here')).toBeGreaterThan(0)
+    expect(at('Open pairing here')).toBeLessThan(at('data-testid="pair-open"'))
+    expect(at('data-testid="pair-open"')).toBeLessThan(at('type this server&#x27;s name'))
+    expect(at('type this server&#x27;s name')).toBeLessThan(at('Approve the computer here when it asks'))
+    expect(out).toContain('then type the code&#x27;s last four characters')
+    expect(out).toContain('Its request shows here once pairing is open and the computer asks.')
+    // the step's heading can take the focus, and one status region is there from the start
+    expect(out).toMatch(/<h2 id="pf-title" tabindex="-1"/)
+    expect(out).toContain('data-testid="pair-status"')
   })
   it("leads with pairing: the heading, the server's name to type, where to type it", () => {
     const out = html()
@@ -68,5 +81,29 @@ describe('Connect Fieldbook by pairing', () => {
     expect(out).toContain('WXYZ-····')
     expect(out).toContain('data-testid="pair-approve-open"')
     expect(out).toContain('Reject')
+    expect(out).not.toContain('Its request shows here once')
+    // Connected only for a token approved on this page: nothing approved here yet
+    expect(out).not.toContain('data-testid="pair-connected"')
+    expect(out).not.toContain('Approved as')
+  })
+})
+
+describe('Connected', () => {
+  const approved = [{ name: 'my-laptop', id: 'tok_new' }]
+  it("is a request of the token approved here, by its id, that worked", () => {
+    expect(arrivedFrom(approved, { type: 'request.end', token_id: 'tok_new', status: 200, client_ip: '192.0.2.73', app: 'Fieldbook' })).toEqual({
+      name: 'my-laptop',
+      ip: '192.0.2.73',
+      app: 'Fieldbook',
+    })
+  })
+  it('is not a request of another token, even one with the same name (the one Replace revokes)', () => {
+    expect(arrivedFrom(approved, { type: 'request.end', token_id: 'tok_old', status: 200 })).toBeNull()
+    expect(arrivedFrom(approved, { type: 'request.end', token_id: null, status: 200 })).toBeNull()
+    expect(arrivedFrom([{ name: 'my-laptop' }], { type: 'request.end', token_id: 'tok_new', status: 200 })).toBeNull()
+  })
+  it('is not a refused request, nor one still running', () => {
+    expect(arrivedFrom(approved, { type: 'request.end', token_id: 'tok_new', status: 401 })).toBeNull()
+    expect(arrivedFrom(approved, { type: 'request.start', token_id: 'tok_new' })).toBeNull()
   })
 })
