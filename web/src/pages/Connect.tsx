@@ -182,6 +182,12 @@ export default function Connect() {
   const [made, setMade] = useState<TokenCreated | null>(null)
   const [conn, setConn] = useState<Conn>({ status: 'waiting' })
 
+  // Another app, or the other way for this one (the browser's Back from the settings, too): what was made for the
+  // previous one is done with, so the page starts again from that app's first step.
+  useEffect(() => {
+    setMade(null)
+    setConn({ status: 'waiting' })
+  }, [app?.id, search.how])
   useEffect(() => {
     if (app && !made) setStep(first)
     if (!app) setStep('pick')
