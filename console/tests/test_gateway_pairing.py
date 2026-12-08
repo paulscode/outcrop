@@ -123,6 +123,9 @@ def test_ask_approve_collect_and_the_token_works(stack):
     ok = approve(stack, d["id"], last4(d).lower(), expires="30d")
     assert ok["ok"] and ok["request"]["state"] == "approved"
     row = stack.con.execute("SELECT * FROM tokens WHERE name='my-laptop'").fetchone()
+    # the token's id is shown with the approval (the Connect page matches its requests by it); its plaintext never
+    assert ok["request"]["approved"]["token_id"] == row["id"]
+    assert stack.control("GET", "/pair")["requests"][0]["approved"]["token_id"] == row["id"]
     assert row["kind"] == "pairing" and 110 < row["expires_at"] - time.time() <= 120
     c = collect(stack.url, d["id"], d["secret"])
     assert c.status_code == 200
@@ -130,6 +133,7 @@ def test_ask_approve_collect_and_the_token_works(stack):
     assert got["status"] == "approved" and got["name"] == "my-laptop" and got["scopes"] == ["inference"]
     assert got["networks"] == ["127.0.0.1/32"] and got["listeners"] == ["openai"] and got["https"] is None
     assert 29 * 86400 < got["expires_at"] - time.time() <= 30 * 86400 and got["replaced"] is None
+    assert got["token_id"] == row["id"]                 # the token the console saw approved is the one collected
     t = tokens.get(stack.con, got["token_id"])
     assert t["kind"] == "user" and t["expires_at"] == got["expires_at"]
     tok = got["token"]

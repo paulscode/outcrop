@@ -827,6 +827,8 @@ export interface PairRequest {
   /** the LAN network it came from, when that is a real LAN address; null: only its address is offered */
   subnet: string | null
   approved: {
+    /** the token's id (absent from a gateway older than this) */
+    token_id?: string
     name: string
     scopes: string[]
     networks: string[]

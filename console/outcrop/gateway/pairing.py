@@ -96,7 +96,8 @@ class Request:
         a = self.approval
         return {"id": self.id, "name": self.name, "ip": self.ip, "app": self.app, "wants": list(self.wants),
                 "code": self.code[:4], "created_at": self.created_at, "state": self.state, "subnet": self.subnet,
-                "approved": None if a is None else {"name": a.name, "scopes": a.scopes, "networks": a.cidrs,
+                # the token's id (an id, not a secret: Access lists it) lets the Connect page know that token's requests
+                "approved": None if a is None else {"token_id": a.token_id, "name": a.name, "scopes": a.scopes, "networks": a.cidrs,
                                                     "expires_s": a.expires_s, "expires_on": a.expires_on, "replace": a.replace_id is not None,
                                                     "by": a.by, "collect_by": a.collect_by}}
 
