@@ -597,8 +597,9 @@ llama.cpp unpatched (every case it passes, the patched build passes), at both ll
 
 | One M6000 | llama.cpp as it is | With both patches |
 | --- | --- | --- |
-| Qwen3.8-27B UD-Q6_K, the server's pin `244640b` | 7.9 / 7.6 / 7.5 / 7.1 | 9.4 / 9.1 / 9.1 / 8.8 |
+| Qwen3.8-27B UD-Q6_K, llama.cpp `244640b` (the earlier pin) | 7.9 / 7.6 / 7.5 / 7.1 | 9.4 / 9.1 / 9.1 / 8.8 |
 | the same + the 4-bit MTP layer (3 tokens) | 11.9 / 14.1 / 9.0 / 12.6 | 12.2 / 14.7 / 9.3 / 13.0 |
+| Qwen3.8-27B UD-Q6_K, llama.cpp `98c7da3` (the new pin), and with MTP | | 9.9 / 9.7 / 9.6 / 9.2; 12.4 / 14.7 / 9.5 / 12.5 |
 | Qwen4-35B-A3B UD-Q4_K_S (llama.cpp `98c7da3`), llama-bench tg128 | 31.5 | 39.3 |
 | the same, IQ4_XS | 30.3 | 38.8 |
 | Qwen4-35B-A3B UD-Q4_K_S + its MTP head (2 tokens) | 46.0 / 52.9 / 36.1 / 48.2 | 52.6 / 58.2 / 40.5 / 53.1 |
@@ -607,3 +608,8 @@ Without drafts a token is 1.2 to 1.3 times as fast; with drafts the gain is smal
 for the MoE one), since a draft's check multiplies several tokens at once and gained 3 to 5% from the tuning. The
 two-card tensor split was not measured (one card in the machine at the time); its per-card matrices are the same
 kernels with half the rows.
+
+**The dense preset's llama-server moved to `98c7da3`** (2026-12-09), the commit the patches were measured at for
+Qwen4, which it can load (`244640b` cannot). With Outcrop's own arguments for the preset (one card here), it answers
+as before: the same health, `/props`, `/v1/models` and `/metrics`, and the timings the adapter reads (prompt tokens
+read and reused, drafts offered and accepted).
