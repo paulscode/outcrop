@@ -26,7 +26,7 @@ RUN python3 -m venv /opt/strata/.venv && /opt/strata/.venv/bin/pip install --no-
 RUN mkdir -p /opt/outcrop-engine/bin && cp /build/bin/strata-0211 /build/bin/strata-vision /opt/outcrop-engine/bin/
 # llama.cpp's server for the dense model of the two-card profiles (setup/build-llama-server.sh, its own pinned commit):
 # Maxwell, its tensor split over NCCL (the devel image has it), MTP drafts
-COPY setup/build-llama-server.sh /outcrop/setup/
+COPY setup/build-llama-server.sh setup/patch_llama_mmvq_maxwell.py /outcrop/setup/
 RUN OUTCROP_HOME=/build-llama /outcrop/setup/build-llama-server.sh /build/llama.cpp-server \
     && cp /build-llama/bin/llama-server /opt/outcrop-engine/bin/ && rm -rf /build/llama.cpp-server \
     && mkdir -p /opt/nccl && cp -L /usr/lib/x86_64-linux-gnu/libnccl.so.2 /opt/nccl/libnccl.so.2
