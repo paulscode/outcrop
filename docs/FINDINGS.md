@@ -569,3 +569,41 @@ park 299.4 MB against 298.4, an 11K one 406.2 MB against 408.7, a 48-token one 2
 
 The base covers a few turns, not a fifty-turn session: a long agent session may keep fewer conversations than the
 figure says. The status's `kept_ready` falls then, from what the cache did, and caps the figure.
+
+## llama.cpp's mat-vec on Maxwell: a token about a quarter faster (2026-12-09)
+
+The dense preset's llama-server (and llama.cpp generally) multiplies a quantized matrix by one token's vector, or a few
+tokens' (MTP's checks of its drafts), in its `mmvq` kernels. Their launch settings (warps and rows per block) come from
+tables tuned for newer cards; Maxwell got the generic table. The M6000 also lacks the `dp4a` instruction those kernels
+are written around, which llama.cpp emulates byte by byte. Measured on one M6000 with llama.cpp's `test-backend-ops`
+(each kernel of a real token, timed one by one) and swept setting by setting:
+
+| | Generic table | Maxwell's own (`setup/patch_llama_mmvq_maxwell.py`) |
+| --- | --- | --- |
+| One token, a row of several passes | 4 warps, 1 row a block | 2 warps, 2 rows |
+| One token, a row of one pass (small K: an MoE expert's down projection, K = 512) | 4 warps, 4 rows: three warps idle | 1 warp, 4 rows |
+| 2 to 4 tokens (MTP's checks) | 4 warps, 2 rows | 2 warps, 4 rows |
+
+With `setup/patch_llama_dp4a.py` as well (`dp4a` as four byte-select `vmad`, which Strata's llama.cpp already had), a
+token's matrix kernels take 16.1 ms instead of 22.3 (Qwen4-35B-A3B UD-Q4_K_S: the experts' down projection 3.3 → 1.5
+ms, the 8-bit attention projections 10.9 → 9.2). `setup/build-llama-server.sh` applies both patches; they change
+nothing on other GPUs (the table is chosen by the architecture the code was compiled for).
+
+**Correctness:** `test-backend-ops test` for MUL_MAT and MUL_MAT_ID with 20 quant types gives the same results as
+llama.cpp unpatched (every case it passes, the patched build passes), at both llama.cpp commits.
+
+**Speed** (decode in tokens a second, chat / code / story / 4K document, `bench/quickbench.py`; every run passed
+`bench/qualgate.py`; prompts read at the same speed):
+
+| One M6000 | llama.cpp as it is | With both patches |
+| --- | --- | --- |
+| Qwen3.8-27B UD-Q6_K, the server's pin `244640b` | 7.9 / 7.6 / 7.5 / 7.1 | 9.4 / 9.1 / 9.1 / 8.8 |
+| the same + the 4-bit MTP layer (3 tokens) | 11.9 / 14.1 / 9.0 / 12.6 | 12.2 / 14.7 / 9.3 / 13.0 |
+| Qwen4-35B-A3B UD-Q4_K_S (llama.cpp `98c7da3`), llama-bench tg128 | 31.5 | 39.3 |
+| the same, IQ4_XS | 30.3 | 38.8 |
+| Qwen4-35B-A3B UD-Q4_K_S + its MTP head (2 tokens) | 46.0 / 52.9 / 36.1 / 48.2 | 52.6 / 58.2 / 40.5 / 53.1 |
+
+Without drafts a token is 1.2 to 1.3 times as fast; with drafts the gain is smaller (3% for the dense model, 10 to 14%
+for the MoE one), since a draft's check multiplies several tokens at once and gained 3 to 5% from the tuning. The
+two-card tensor split was not measured (one card in the machine at the time); its per-card matrices are the same
+kernels with half the rows.
