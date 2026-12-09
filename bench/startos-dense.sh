@@ -11,6 +11,7 @@
 #   bench:  runs llama-bench with the options given (-p / -n / -d / -sm ...), JSON out
 # MODEL is a file in DENSE_DIR (default /mnt/models/dense, on the models volume), and llama.cpp's binaries are in
 # $DENSE_DIR/bin (built for sm_52 elsewhere: they need nothing but the container's CUDA libraries).
+# BIN picks another binaries folder in DENSE_DIR (default bin: a build with a patch, say).
 # ENVS adds environment settings ("NCCL_P2P_DISABLE=1 GGML_CUDA_...=..."), space-separated.
 # Needs: ssh to the server as start9 with sudo (HOST=YOUR-SERVER.local, required).
 # Writes bench/results/startos-<host>-dense-<NAME>-<date>.json.
@@ -21,6 +22,7 @@ MODEL=${3:?model file}
 shift 3
 HOST=${HOST:?name the server: HOST=YOUR-SERVER.local}
 D=${DENSE_DIR:-/mnt/models/dense}
+BIN=${BIN:-bin}
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$HERE/results/startos-${HOST%%.*}-dense-$NAME-$(date -u +%Y%m%d-%H%M).json
 A="sudo -n start-cli package attach outcrop --name outcrop --user outcrop --"
@@ -30,7 +32,7 @@ on() { ssh -o BatchMode=yes "start9@$HOST" "$@"; }
 
 on "$A outcrop stop" | tail -1
 if [ "$MODE" = bench ]; then
-  on "$A sh -c 'cd $D && env $LIB timeout 3600 $D/bin/llama-bench -m $D/$MODEL $OPTS -o json 2>$D/bench-$NAME.err'" > "$OUT.tmp" \
+  on "$A sh -c 'cd $D && env $LIB timeout 3600 $D/$BIN/llama-bench -m $D/$MODEL $OPTS -o json 2>$D/bench-$NAME.err'" > "$OUT.tmp" \
     || { echo "llama-bench failed:"; on "$A tail -15 $D/bench-$NAME.err"; rm -f "$OUT.tmp"; exit 1; }
   python3 - "$OUT.tmp" "$OUT" "$NAME" <<'PY'
 import json, sys
@@ -47,7 +49,7 @@ PY
   exit 0
 fi
 
-on "$A sh -c 'cd $D && rm -f server.pid && (nohup env $LIB $D/bin/llama-server -m $D/$MODEL --host 127.0.0.1 --port 18090 $OPTS > $D/server-$NAME.log 2>&1 & echo \$! > $D/server.pid)'"
+on "$A sh -c 'cd $D && rm -f server.pid && (nohup env $LIB $D/$BIN/llama-server -m $D/$MODEL --host 127.0.0.1 --port 18090 $OPTS > $D/server-$NAME.log 2>&1 & echo \$! > $D/server.pid)'"
 stop_server() { on "$A sh -c 'kill \$(cat $D/server.pid) 2>/dev/null; sleep 3; kill -9 \$(cat $D/server.pid) 2>/dev/null; true'" || true; }
 trap stop_server EXIT
 t0=$(date +%s)
