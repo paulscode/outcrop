@@ -69,8 +69,8 @@ writing gains little (0 to 13%). There is no two-card profile for 192 GB and mor
 
 **The dense preset.** The two-card profiles also offer `dense`: Qwen3.8-27B, a dense model (all 27B parameters work on
 every token), at Q8_0, run by llama.cpp's server instead of Strata, with both cards on every layer (its tensor split,
-over NCCL with peer-to-peer off) and its MTP draft layer guessing 3 tokens a step. Measured on two M6000s: 23.9 / 28.2 /
-18.1 / 26.1 tok/s (chat / code / story / 4K document), the model's full 262K context, and little system RAM, since it
+over NCCL with peer-to-peer off) and its MTP draft layer guessing 3 tokens a step. Measured on two M6000s: 28.1 / 34.8 /
+22.0 / 28.6 tok/s (chat / code / story / 4K document; 23.9 / 28.2 / 18.1 / 26.1 before llama.cpp's Maxwell patches), the model's full 262K context, and little system RAM, since it
 all lives on the cards: up to 8 GiB for llama.cpp's prompt cache (`--cache-ram 8192`, its default), which keeps the
 prompts of conversations that left the slot and brings one back in about a second; but long prompts read at 62 to 121 tok/s, 3 to 5 times slower than the Flash-Next presets
 ([FINDINGS.md](FINDINGS.md)). Its pack (`dense-q8`, about 30 GiB with the draft layer) downloads with the others. The
@@ -84,12 +84,14 @@ match what was measured.
 
 **The qwen4 preset.** Every M6000 profile, one card and 32 GB upward, also offers `qwen4`: Qwen4-35B-A3B, a mixture of
 experts (35B parameters, about 3.8B working on each token), at unsloth's UD-IQ4_XS, through the same llama.cpp server
-and adapter as the dense preset. It runs on the first card alone, on two-card servers too (`"gpu": [0]`: its tensor
-split was not measured), with drafts of 2 from the MTP head in the model's own file. Measured on one M6000
+and adapter as the dense preset, with drafts of 2 from the MTP head in the model's own file. Measured on one M6000
 ([FINDINGS.md](FINDINGS.md)): 48.8 / 52.2 / 36.2 / 47.8 tok/s (chat / code / story / 4K document), faster than every
 Flash-Next preset on that card, and in a set of machine-checked tasks it reached a correct answer three to four times
 sooner; but 131,072 tokens of context (all that fits beside it on the card) and long prompts read more slowly (109 tok/s
-at 120K tokens, where Flash-Next reads about 170). Its 11.5 GB n-gram table (the engram) stays off the card, read from
+at 120K tokens, where Flash-Next reads about 170). On the one-card profiles it runs on the first card (`"gpu": [0]`); on
+the two-card ones on both, each with its half of the layers (`"split": "layer"`; the dense preset's tensor split is the
+default), which measured as fast as one card, read prompts faster than the tensor split, and fits its full 262,144
+tokens. Its 11.5 GB n-gram table (the engram) stays off the card, read from
 the disk through the page cache as it is needed, which cost nothing measurable from an NVMe; so it needs little RAM, up to
 8 GiB for llama.cpp's prompt cache as with the dense preset. Its pack (`qwen4-iq4`, about 33 GB) downloads with the
 others. Thinking is on by default at the template's reasoning effort (high); a request can set

@@ -105,12 +105,21 @@ the SDK 4.1.0's types and source only): that an address entry without a port mea
 
 ## The dense preset (two cards)
 
-A server with two M6000s (or M40s) also gets `dense`: Qwen3.8-27B through llama.cpp, both cards on every layer, 18 to 28
+A server with two M6000s (or M40s) also gets `dense`: Qwen3.8-27B through llama.cpp, both cards on every layer, 22 to 35
 tok/s with drafts and its full 262K context, needing almost no RAM; long prompts read 3 to 5 times slower than with the
 Flash-Next presets. Its files (about 32 GB) download with the other packs. **Configure** has **Dense model:
 conversations at once**: one at a time with drafts (the default), or four at once without them. While it runs, the
 Overview shows the two cards working together, each step of the drafts, and how deep the conversation is.
 A two-card server set up with an earlier version gets the preset with **Update hardware settings**.
+
+## The qwen4 preset (every M6000 server)
+
+Every M6000 server also gets `qwen4`: Qwen4-35B-A3B through the same llama.cpp server, 35 to 52 tok/s with drafts from
+its own MTP head, the quickest of the presets to a correct answer in our tests. On one card it has 131,072 tokens of
+context; on two, each card takes half its layers and it has its full 262,144 at the same speed. It reads long prompts
+more slowly than the Flash-Next presets (84 to 109 tok/s past 100K tokens) and needs little RAM: its 11.5 GB n-gram
+table is read from the disk as it goes. Its files (about 33 GB) download with the other packs. A server set up with an
+earlier version gets the preset with **Update hardware settings**.
 
 ## The model at start, and apps switching it
 

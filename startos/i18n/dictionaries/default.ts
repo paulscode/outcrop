@@ -65,7 +65,7 @@ const dict = {
   'Outcrop moved to a smaller hardware profile': 57,
   // the dense model (actions/config.ts)
   'Dense model: conversations at once': 58,
-  'Only for the dense preset of a two-card server (Qwen3.8-27B). One conversation at a time uses drafts, which about double its speed (18 to 28 tokens a second). Four at once answer about 33 tokens a second together, 9 each, each with up to 32,768 tokens of context: drafts slow down with several at once, so they are off.': 59,
+  'Only for the dense preset of a two-card server (Qwen3.8-27B). One conversation at a time uses drafts, which about double its speed (22 to 35 tokens a second). Four at once answer about 33 tokens a second together, 9 each, each with up to 32,768 tokens of context: drafts slow down with several at once, so they are off.': 59,
   'Keep one at a time unless several people or apps use the dense preset at once. Changing it restarts Outcrop (a few minutes).': 60,
   'One at a time, with drafts: the fastest answers (recommended)': 61,
   'Four at once, without drafts: more answers in total': 62,

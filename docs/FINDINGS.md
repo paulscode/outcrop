@@ -654,3 +654,21 @@ reused), as with the dense model, whose cache works the same at the new pin.
 **The reasoning effort** is the template's (high) by default. A server-wide default (`--chat-template-kwargs`) was
 tried and dropped: the template refuses `enable_thinking: false` beside any effort but `off`, so every request that
 turns thinking off would fail. A request sets it with `chat_template_kwargs: {"reasoning_effort": "low"}`.
+
+## Two M6000s with 128 GB: the dense preset on the new pin, and Qwen4 on both cards (2026-12-10)
+
+The test package (llama-server `98c7da3` with both Maxwell patches) on the same T5810 with two M6000s and 128 GB, through
+Outcrop (`outcrop switch`, quickbench and qualgate through the gateway with a token), every run passing `bench/qualgate.py`:
+
+| | chat / code / story / 4K doc (tok/s) | 4K prompt (tok/s) | VRAM per card (MiB) |
+| --- | --- | --- | --- |
+| `dense` (Qwen3.8-27B Q8_0, tensor split, MTP 3) | 28.1 / 34.8 / 22.0 / 28.6 (2026-11-25: 23.9 / 28.2 / 18.1 / 26.1) | 124 (129) | 23,956 and 23,956 |
+| `qwen4` on the first card (131,072 tokens) | 49.6 / 51.7 / 35.1 / 47.3 | 202 | 23,768 and 0 |
+| Qwen4 on both, `-sm layer`, 262,144 tokens | 45.7 / 51.0 / 34.4 / 49.0 | 213 | 13,761 and 15,349 |
+| Qwen4 on both, `-sm tensor` (NCCL), 262,144 tokens | 46.7 / 51.0 / 33.9 / 47.8 | 172 | 15,407 and 15,407 |
+
+The pin's move and the patches made the dense model 10 to 23% faster on two cards, its prompts as before. Qwen4 gains no
+speed from a second card (it is not bound by one card's memory), but the layer split keeps one card's speed, reads as
+fast, and fits its full context with room to spare: the two-card profiles run it so (`"split": "layer"`). On it, a
+needle at the middle of 48,014 tokens read at 155 tok/s, of 189,792 at 84, both found (writing after them 26.9 and 23.3
+tok/s with drafts).

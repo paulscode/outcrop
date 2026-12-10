@@ -60,7 +60,7 @@ export const inputSpec = InputSpec.of({
   denseSlots: Value.select({
     name: i18n('Dense model: conversations at once'),
     description: i18n(
-      'Only for the dense preset of a two-card server (Qwen3.8-27B). One conversation at a time uses drafts, which about double its speed (18 to 28 tokens a second). Four at once answer about 33 tokens a second together, 9 each, each with up to 32,768 tokens of context: drafts slow down with several at once, so they are off.',
+      'Only for the dense preset of a two-card server (Qwen3.8-27B). One conversation at a time uses drafts, which about double its speed (22 to 35 tokens a second). Four at once answer about 33 tokens a second together, 9 each, each with up to 32,768 tokens of context: drafts slow down with several at once, so they are off.',
     ),
     footnote: i18n(
       'Keep one at a time unless several people or apps use the dense preset at once. Changing it restarts Outcrop (a few minutes).',
