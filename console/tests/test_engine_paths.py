@@ -127,9 +127,9 @@ print(json.dumps(out))
 
 
 def test_the_qwen4_preset_renders_for_llama_server(tmp_path):
-    """The M6000 profiles' qwen4 preset: the same llama-server, on the first card alone on one and two-card servers
-    alike, MTP drafts of 2 from the model's own head (no draft file), the picture encoder on the CPU, Qwen4's sampling;
-    the dense model's setting for four conversations at once leaves it as it is."""
+    """The M6000 profiles' qwen4 preset: the same llama-server, on one card with 131,072 tokens, or on two by layer with
+    its 262,144; MTP drafts of 2 from the model's own head (no draft file), the picture encoder on the CPU, Qwen4's
+    sampling; the dense model's setting for four conversations at once leaves it as it is."""
     eng = tmp_path / "engines"
     eng.mkdir()
     (eng / "llama-server").write_text("")
@@ -161,8 +161,11 @@ print(json.dumps(out))
         assert one["model_file"].endswith("models/qwen4/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
         assert "--spec-type draft-mtp --spec-draft-n-max 2" in a and "-md" not in one["args"] and "-ngld" not in a
         assert one["draft_file"] is None and one["drafts"] == 2
-        assert "-sm none -mg 0" in a and "-sm tensor" not in a and one["env"]["CUDA_VISIBLE_DEVICES"] == "0"
-        assert "-np 1 -c 131072" in a
+        if prof == "m6000-32g":
+            assert "-sm none -mg 0" in a and one["env"]["CUDA_VISIBLE_DEVICES"] == "0" and "-np 1 -c 131072" in a
+        else:                                   # both cards, each its half of the layers, and the model's 262K
+            assert "-sm layer" in a and "-sm tensor" not in a and one["env"]["CUDA_VISIBLE_DEVICES"] == "0,1"
+            assert "-np 1 -c 262144" in a
         assert "--no-mmproj-offload" in a and "mmproj-Qwen4-35B-A3B-F16.gguf" in a
         assert "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0" in a and "--chat-template-kwargs" not in a
         assert one["model_name"] == "qwen4-35b-a3b" and "--alias qwen4-35b-a3b" in a

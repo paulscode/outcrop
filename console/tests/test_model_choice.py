@@ -295,7 +295,7 @@ def test_the_model_list_is_the_gateways_own(two):
     avail = {a["preset"]: a for a in m["outcrop"]["available"]}
     assert set(avail) == {"balanced", "quality", "qwen4", "dense"}
     assert avail["qwen4"] == {"id": "qwen4-35b-a3b", "alias": "qwen4-35b-a3b:qwen4", "preset": "qwen4", "running": False,
-                              "context": 131072, "at_once": 1, "can_run": True}
+                              "context": 262144, "at_once": 1, "can_run": True}
     assert avail["dense"] == {"id": DENSE, "alias": f"{DENSE}:dense", "preset": "dense", "running": False,
                               "context": 262144, "at_once": 1, "can_run": True}
     assert avail["balanced"]["id"] == SERVER

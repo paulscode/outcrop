@@ -203,7 +203,7 @@ SETTINGS = {
                    "4": "Four at once, without drafts: more answers in total"},
         "default": "1",
         "about": "Only for the dense preset of a two-card server (Qwen3.8-27B). One conversation at a time uses drafts, "
-                 "which about double its speed (18 to 28 tokens a second). Four at once answer about 33 tokens a second "
+                 "which about double its speed (22 to 35 tokens a second). Four at once answer about 33 tokens a second "
                  "together, 9 each, each with up to 32,768 tokens of context: drafts slow down with several at once, "
                  "so they are off.",
     },
@@ -545,6 +545,8 @@ def unsafe(cfg: dict, name: str) -> list[str]:
     if p.get("engine") == LLAMA:
         if p.get("pack") not in PF.DENSE_PACKS:
             why.append(f"pack {p.get('pack')!r} is not a dense model: one of {', '.join(sorted(PF.DENSE_PACKS))}")
+        if p.get("split", "tensor") not in ("tensor", "layer"):
+            why.append("split is \"tensor\" or \"layer\"")
         for k in ("drafts", "parallel", "context"):
             v = p.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
@@ -703,7 +705,9 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     console reads.  Measured on Quadro M6000s (docs/FINDINGS.md): on two cards the tensor split (both cards on every
     layer) over NCCL with peer-to-peer off (the cards' direct path was broken on the test machine); flash attention; MTP
     drafts, from a draft layer of their own (the dense model) or the model's own head (Qwen4).  A preset's "gpu" names
-    the cards it runs on (Qwen4: the first card alone, on one and two-card servers alike).
+    the cards it runs on, and "split" how a model shares them: "tensor" (the default: both cards on every layer, the
+    dense model) or "layer" (each card its half of the layers: Qwen4 on two cards, measured as fast as one card and
+    reading faster than the tensor split, with room for its 262K context).
     `p` is the preset as the settings change it (with_settings).  Writes nothing (the preset editor shows it)."""
     import profiles as PF
     pack = PF.DENSE_PACKS[p["pack"]]
@@ -725,7 +729,7 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     args = ["-m", str(model), "-ngl", "99", "-fa", "on", "-np", str(slots), "-c", str(ctx * slots),
             "--alias", mid, "--metrics", "--slots", "--no-webui", "--jinja"]
     if len(gpus) > 1:
-        args += ["-sm", "tensor"]
+        args += ["-sm", p.get("split") or "tensor"]       # Qwen4: by layer, as fast as one card, its full context
     elif gpus:
         args += ["-sm", "none", "-mg", "0"]
     if drafts:

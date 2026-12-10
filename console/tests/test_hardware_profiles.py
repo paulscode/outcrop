@@ -363,14 +363,18 @@ def test_the_dense_pack_is_kept_like_the_others(home, monkeypatch):
 
 
 def test_every_m6000_profile_offers_qwen4_on_one_card():
-    """Qwen4 (llama.cpp, one card, its engram in RAM or on disk) fits every M6000 profile, 32 GB with one card upward:
-    each has the qwen4 preset and keeps its pack; the GB10 does not (no llama-server built for it)."""
+    """Qwen4 (llama.cpp, its engram in RAM or on disk) fits every M6000 profile, 32 GB with one card upward: each has the
+    qwen4 preset and keeps its pack, on one card or on two by layer; the GB10 does not (no llama-server built for it)."""
     for name in P.names():
         prof = P.usable(name)
         if name.startswith("m6000"):
             q = prof["presets"]["qwen4"]
-            assert q["engine"] == "llama-server" and q["pack"] == "qwen4-iq4" and q["gpu"] == [0], name
-            assert q["drafts"] == 2 and q["context"] == 131072 and q["depth"]["decode_drafts"], name
+            assert q["engine"] == "llama-server" and q["pack"] == "qwen4-iq4" and q["drafts"] == 2, name
+            if name.startswith("m6000x2"):                  # both cards, by layer: its full 262K
+                assert "gpu" not in q and q["split"] == "layer" and q["context"] == 262144, name
+            else:
+                assert q["gpu"] == [0] and "split" not in q and q["context"] == 131072, name
+            assert q["depth"]["decode_drafts"] and q["depth"]["decode"], name
             assert "qwen4-iq4" in prof["profile"]["packs"], name
             assert list(prof["presets"])[-1] in ("qwen4", "dense"), name        # after the Flash-Next presets
         else:

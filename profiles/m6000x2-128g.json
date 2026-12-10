@@ -30,7 +30,8 @@
     "notes": [
       "Both cards run Strata's layer split (about half the layers each, with their own expert cache and attention cache) and --pipeline-windows 2, which starts the next step on the first card while the second checks the drafts. Direct copies between the cards are not needed (on the test machine they did not work); the cards hand over through RAM.",
       "The million-token presets keep 131,072 tokens of each layer's attention cache on the cards (one card: 32,768), since each card holds only its own layers': answers after a long prompt are faster.",
-      "The dense preset runs Qwen3.8-27B (Q8_0) through llama.cpp's server instead of Strata: both cards on every layer (its tensor split) and MTP drafts of 3 tokens. Measured: 23.9 / 28.2 / 18.1 / 26.1 tok/s (chat / code / story / 4K doc), long prompts at 62 to 121 tok/s, four conversations at once 33 tok/s together without drafts (the setting Dense model: conversations at once)."
+      "The dense preset runs Qwen3.8-27B (Q8_0) through llama.cpp's server instead of Strata: both cards on every layer (its tensor split) and MTP drafts of 3 tokens. Measured: 28.1 / 34.8 / 22.0 / 28.6 tok/s (chat / code / story / 4K doc; 23.9 / 28.2 / 18.1 / 26.1 before llama.cpp's Maxwell patches), long prompts at 62 to 121 tok/s, four conversations at once 33 tok/s together without drafts (the setting Dense model: conversations at once).",
+      "The qwen4 preset runs Qwen4-35B-A3B through the same llama.cpp server, on both cards by layer (each its half of the layers), which measured as fast as one card (45.7 / 51.0 / 34.4 / 49.0 tok/s against 49.6 / 51.7 / 35.1 / 47.3), read faster than the tensor split (213 tok/s at 4K against 172), and leaves room for its 262,144-token context (13.8 and 15.3 GB used); 84 tok/s reading at 190K tokens."
     ]
   },
   "common": {
@@ -52,7 +53,7 @@
       "kv_resident": 131072
     },
     "dense": {
-      "description": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: 18 to 28 tok/s and the model's full 262K context, using little system RAM besides up to 8 GiB that keeps recent conversations ready; reads long prompts 3 to 5 times slower than the Flash-Next presets",
+      "description": "Qwen3.8-27B, a dense model, at Q8_0 on both cards with drafts: 22 to 35 tok/s and the model's full 262K context, using little system RAM besides up to 8 GiB that keeps recent conversations ready; reads long prompts 3 to 5 times slower than the Flash-Next presets",
       "engine": "llama-server",
       "pack": "dense-q8",
       "context": 262144,
@@ -80,7 +81,7 @@
         "decode_drafts": [
           [
             0,
-            26.1
+            28.6
           ],
           [
             16361,
@@ -117,6 +118,52 @@
           "weights": 13.3,
           "cache_per_mtoken": 19.8,
           "drafts": 1.5
+        }
+      }
+    },
+    "qwen4": {
+      "description": "Qwen4-35B-A3B, a mixture of experts (35B parameters, about 3.8B a token) at IQ4_XS, about 4.7 bits/weight, on both cards (each its half of the layers) with drafts from its own MTP head: 34 to 51 tok/s, as fast as on one card, and the quickest to a correct answer in the tests; its 262,144 tokens of context, read more slowly than Flash-Next's at length (84 tok/s at 190K); little RAM besides up to 8 GiB that keeps recent conversations ready, its 11.5 GB n-gram table read from the disk as it goes",
+      "gpu": null,
+      "split": "layer",
+      "context": 262144,
+      "depth": {
+        "note": "measured on two Quadro M6000s, the layer split (docs/FINDINGS.md): tokens a second against the tokens already in the context; without drafts as measured on one card",
+        "decode_drafts": [
+          [
+            0,
+            48.0
+          ],
+          [
+            48014,
+            26.9
+          ],
+          [
+            189792,
+            23.3
+          ]
+        ],
+        "prompt": [
+          [
+            0,
+            250
+          ],
+          [
+            4065,
+            212
+          ],
+          [
+            48014,
+            155
+          ],
+          [
+            189792,
+            84
+          ]
+        ],
+        "vram_per_card": {
+          "weights": 8.9,
+          "cache_per_mtoken": 14.6,
+          "drafts": 0.4
         }
       }
     }
