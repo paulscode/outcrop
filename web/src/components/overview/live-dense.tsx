@@ -138,6 +138,7 @@ export function LiveTwinCards({ fallback }: { fallback: React.ReactNode }) {
   const model = dense ? `${preset?.name ?? 'dense'} · ${preset ? packLabel(preset) : ''}` : (preset?.name ?? 'layer split')
   // a llama.cpp model on one of the two cards (Qwen4): the other is free, and no step crosses the link
   const oneCard = dense && preset?.gpus === 1
+  const byLayer = dense && preset?.split === 'layer'
   return (
     <TwinCards
       cards={cards}
@@ -146,7 +147,7 @@ export function LiveTwinCards({ fallback }: { fallback: React.ReactNode }) {
       draftMax={draftMax || 3}
       model={model}
       oneCard={oneCard}
-      footer={oneCard ? 'the whole model on GPU A; GPU B is free' : dense ? 'every token goes through every layer on both cards' : 'half the layers on each card, handed over through RAM'}
+      footer={oneCard ? 'the whole model on GPU A; GPU B is free' : dense && !byLayer ? 'every token goes through every layer on both cards' : 'half the layers on each card, every token through both in turn'}
     />
   )
 }
@@ -165,13 +166,14 @@ export function LiveContextDepth() {
   // the cards the model runs on: both for the dense model's tensor split, the first alone for Qwen4
   const usedCards = Math.min(2, preset.gpus ?? 2)
   const split = usedCards > 1 && (cards?.length ?? 0) > 1
+  const byLayer = preset.split === 'layer'
   const strips = (cards ?? []).slice(0, usedCards).map((c, i) => {
     const total = (c.mem_total ?? 24576) / 1024
     const usedGib = (c.mem_used ?? 0) / 1024
     const layers: StripLayer[] = v
       ? [
-          { key: 'w', label: 'Weights', gib: v.weights, color: 'var(--layer-1)', note: split ? 'Half of every layer: both cards work on each token.' : 'Every layer: this card does all the work.' },
-          { key: 'kv', label: 'Attention cache', gib: (v.cache_per_mtoken * preset.context * slots) / 1_048_576, color: 'var(--layer-5)', note: `${split ? 'This card’s half of the cache' : 'The cache'} for ${slots > 1 ? `${slots} conversations of ` : ''}${int(preset.context)} tokens, set aside when the model loads.` },
+          { key: 'w', label: 'Weights', gib: v.weights, color: 'var(--layer-1)', note: split ? (byLayer ? 'Half the layers: the cards take turns on each token.' : 'Half of every layer: both cards work on each token.') : 'Every layer: this card does all the work.' },
+          { key: 'kv', label: 'Attention cache', gib: (v.cache_per_mtoken * preset.context * slots) / 1_048_576, color: 'var(--layer-5)', note: `${split ? (byLayer ? 'The cache of this card’s layers' : 'This card’s half of the cache') : 'The cache'} for ${slots > 1 ? `${slots} conversations of ` : ''}${int(preset.context)} tokens, set aside when the model loads.` },
           { key: 'mtp', label: 'Draft layer', gib: drafts ? v.drafts : 0, color: 'var(--layer-4)', note: 'The MTP layer that guesses the next tokens.' },
         ]
       : []

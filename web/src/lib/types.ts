@@ -461,6 +461,8 @@ export interface PresetCard {
   model_title?: string | null
   /** the cards a llama.cpp preset runs on, when it names them (Qwen4: one); null: every card */
   gpus?: number | null
+  /** how a llama.cpp model shares two cards: both on every layer (tensor), or half the layers each (layer: Qwen4) */
+  split?: 'tensor' | 'layer' | null
   /** a dense preset's measured speed against the context already used: [tokens, tokens a second] */
   depth?: {
     decode: Array<[number, number]>

@@ -333,6 +333,8 @@ def preset_cards(ctl: Controller, con) -> list[dict]:
                       # (a llama.cpp preset may name its own: Qwen4 runs on the first card alone)
                       "label": SP.model_label(p), "model_title": model_title(p),
                       "gpus": len(p["gpu"]) if isinstance(p.get("gpu"), list) and p.get("engine") == SP.LLAMA else None,
+                      # how a llama.cpp model shares two cards: tensor (both on every layer) or layer (half the layers each)
+                      "split": (p.get("split") or "tensor") if p.get("engine") == SP.LLAMA else None,
                       "reading_tok_s": rtok, "reading_from": rfrom,
                       **{k: v for k, v in info.items() if k != "expert_slots"}})
     return cards
