@@ -292,6 +292,14 @@ def reading_speed(con, name: str, p: dict, profile: dict, bench: dict) -> tuple[
     return None, None
 
 
+def model_title(p: dict) -> str | None:
+    """A llama.cpp preset's model by name and quantization (Qwen4-35B-A3B IQ4_XS); None for Flash-Next's (the console
+    names those by their pack)."""
+    import profiles as PF
+    d = PF.DENSE_PACKS.get(p.get("pack"))
+    return f"{d.get('title', d['model_id'])} {d.get('quantization', '')}".strip() if d else None
+
+
 def preset_cards(ctl: Controller, con) -> list[dict]:
     cfg = SP.effective(SP.load())
     cur, dflt = ctl.current(), ctl.default()
@@ -321,6 +329,10 @@ def preset_cards(ctl: Controller, con) -> list[dict]:
                       "measured_from": base, "engine": p.get("engine", "strata"),
                       "shape": "dense" if p.get("engine") == SP.LLAMA else "moe", "drafts": p.get("drafts"),
                       "slots": p.get("parallel"), "depth": p.get("depth"),
+                      # the model's names (Flash-Next, Dense, Qwen4; Qwen3.8-27B, Qwen4-35B-A3B) and the cards it runs on
+                      # (a llama.cpp preset may name its own: Qwen4 runs on the first card alone)
+                      "label": SP.model_label(p), "model_title": model_title(p),
+                      "gpus": len(p["gpu"]) if isinstance(p.get("gpu"), list) and p.get("engine") == SP.LLAMA else None,
                       "reading_tok_s": rtok, "reading_from": rfrom,
                       **{k: v for k, v in info.items() if k != "expert_slots"}})
     return cards

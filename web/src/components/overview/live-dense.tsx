@@ -1,4 +1,4 @@
-// The Overview's views for a dense model on two cards, fed live: the verify steps come with each 1 s sample (from
+// The Overview's views for a llama.cpp model (the dense model on two cards, Qwen4 on one), fed live: the verify steps come with each 1 s sample (from
 // lib/llama_adapter.py through the console), the cards from NVML, the depth curves from the running preset's measurements.
 // The components themselves (TwinCards, DraftLane, ContextDepth) are drawn from plain props; this file wires them up.
 
@@ -136,14 +136,17 @@ export function LiveTwinCards({ fallback }: { fallback: React.ReactNode }) {
   const preset = useRunningPreset()
   if (!cards) return <>{fallback}</>
   const model = dense ? `${preset?.name ?? 'dense'} · ${preset ? packLabel(preset) : ''}` : (preset?.name ?? 'layer split')
+  // a llama.cpp model on one of the two cards (Qwen4): the other is free, and no step crosses the link
+  const oneCard = dense && preset?.gpus === 1
   return (
     <TwinCards
       cards={cards}
-      steps={dense ? steps : null}
+      steps={dense && !oneCard ? steps : null}
       now={now}
       draftMax={draftMax || 3}
       model={model}
-      footer={dense ? 'every token goes through every layer on both cards' : 'half the layers on each card, handed over through RAM'}
+      oneCard={oneCard}
+      footer={oneCard ? 'the whole model on GPU A; GPU B is free' : dense ? 'every token goes through every layer on both cards' : 'half the layers on each card, handed over through RAM'}
     />
   )
 }
@@ -159,18 +162,21 @@ export function LiveContextDepth() {
   if (!preset || !depth) return <Panel className="h-full"><Empty title="No measurements for this preset" /></Panel>
   const v = depth.vram_per_card
   const slots = Math.max(1, preset.slots ?? 1)
-  const strips = (cards ?? []).slice(0, 2).map((c, i) => {
+  // the cards the model runs on: both for the dense model's tensor split, the first alone for Qwen4
+  const usedCards = Math.min(2, preset.gpus ?? 2)
+  const split = usedCards > 1 && (cards?.length ?? 0) > 1
+  const strips = (cards ?? []).slice(0, usedCards).map((c, i) => {
     const total = (c.mem_total ?? 24576) / 1024
     const usedGib = (c.mem_used ?? 0) / 1024
     const layers: StripLayer[] = v
       ? [
-          { key: 'w', label: 'Weights', gib: v.weights, color: 'var(--layer-1)', note: 'Half of every layer: both cards work on each token.' },
-          { key: 'kv', label: 'Attention cache', gib: (v.cache_per_mtoken * preset.context * slots) / 1_048_576, color: 'var(--layer-5)', note: `This card’s half of the cache for ${slots > 1 ? `${slots} conversations of ` : ''}${int(preset.context)} tokens, set aside when the model loads.` },
+          { key: 'w', label: 'Weights', gib: v.weights, color: 'var(--layer-1)', note: split ? 'Half of every layer: both cards work on each token.' : 'Every layer: this card does all the work.' },
+          { key: 'kv', label: 'Attention cache', gib: (v.cache_per_mtoken * preset.context * slots) / 1_048_576, color: 'var(--layer-5)', note: `${split ? 'This card’s half of the cache' : 'The cache'} for ${slots > 1 ? `${slots} conversations of ` : ''}${int(preset.context)} tokens, set aside when the model loads.` },
           { key: 'mtp', label: 'Draft layer', gib: drafts ? v.drafts : 0, color: 'var(--layer-4)', note: 'The MTP layer that guesses the next tokens.' },
         ]
       : []
     const named = layers.reduce((a, l) => a + l.gib, 0)
-    if (usedGib > named) layers.push({ key: 'buf', label: 'Buffers', gib: usedGib - named, color: 'var(--layer-7)', note: 'Working memory for the layers and the hand-over between the cards (measured: what the card uses beyond the rest).' })
+    if (usedGib > named) layers.push({ key: 'buf', label: 'Buffers', gib: usedGib - named, color: 'var(--layer-7)', note: split ? 'Working memory for the layers and the hand-over between the cards (measured: what the card uses beyond the rest).' : 'Working memory for the layers (measured: what the card uses beyond the rest).' })
     return { title: `GPU ${i ? 'B' : 'A'}`, total, layers }
   })
   return (
@@ -182,7 +188,7 @@ export function LiveContextDepth() {
       prompt={depth.prompt}
       drafts={drafts && !!depth.decode_drafts?.length}
       cards={strips}
-      ram={{ total: host?.ram_total ?? 1, used: host?.ram_used ?? 0, label: 'In use on this server', note: 'Everything the server runs: the dense model itself lives on the cards and needs little RAM.' }}
+      ram={{ total: host?.ram_total ?? 1, used: host?.ram_used ?? 0, label: 'In use on this server', note: 'Everything the server runs: the model itself lives on the cards and needs little RAM (Qwen4’s engram is read from the disk as it goes, through the page cache).' }}
     />
   )
 }

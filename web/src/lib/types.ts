@@ -456,6 +456,11 @@ export interface PresetCard {
   shape?: 'dense' | 'moe'
   drafts?: number | null
   slots?: number | null
+  /** the model's short name (Flash-Next, Dense, Qwen4) and, for a llama.cpp model, its name and quantization */
+  label?: string
+  model_title?: string | null
+  /** the cards a llama.cpp preset runs on, when it names them (Qwen4: one); null: every card */
+  gpus?: number | null
   /** a dense preset's measured speed against the context already used: [tokens, tokens a second] */
   depth?: {
     decode: Array<[number, number]>

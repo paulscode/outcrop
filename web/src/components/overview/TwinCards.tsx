@@ -126,6 +126,7 @@ export function TwinCards({
   draftMax,
   model,
   footer = 'every token goes through every layer on both cards',
+  oneCard = false,
 }: {
   cards: [CardNow, CardNow]
   /** the verify steps to pulse on the link (a dense model's); null: no steps to show (a layer split) */
@@ -134,12 +135,14 @@ export function TwinCards({
   draftMax: number
   model: string
   footer?: string
+  /** the model runs on the first card alone (Qwen4 on a two-card server) */
+  oneCard?: boolean
 }) {
   const [a, b] = cards
   const total = (isNum(a.power) ? a.power : 0) + (isNum(b.power) ? b.power : 0)
   return (
     <Panel className="h-full">
-      <PanelHeader icon={<Cpu />} title="GPUs" meta={`two cards, one model · ${model}`} />
+      <PanelHeader icon={<Cpu />} title="GPUs" meta={`${oneCard ? 'two cards, the model on one' : 'two cards, one model'} · ${model}`} />
       <div className="flex items-stretch gap-2 p-4">
         <OneCard c={a} label="GPU A" align="left" />
         <Link steps={steps} now={now} draftMax={draftMax} />
