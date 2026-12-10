@@ -19,8 +19,8 @@ for p in "$@"; do
       [ -f "$D/mtp-q2_0.gguf" ] || { $PY tools/mtp_fetch.py fetch --out "$D" && $PY tools/mtp_pack.py --src "$D" --experts q2_0 --out "$D/mtp-q2_0.gguf"; }
       [ -d "$D/rt" ] || $PY tools/mtp_rt.py --gguf "$D/mtp-q2_0.gguf" --out "$D/rt"
       echo "PREP_DONE mtp" ;;
-    dense-*)
-      echo "PREP_DONE $p (a dense model: nothing to prepare)" ;;
+    dense-*|qwen4-*)
+      echo "PREP_DONE $p (a llama.cpp model: nothing to prepare)" ;;
     *)
       Q=$(echo "$p" | tr a-z A-Z)
       G=$OUTCROP_HOME/models/$Q/Qwen3.8-Flash-Next-GSQ-RCO-$Q-00001-of-00002.gguf

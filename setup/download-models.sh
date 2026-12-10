@@ -1,8 +1,10 @@
 #!/bin/bash
 # download-models.sh [pack ...]  - fetch Qwen3.8-Flash-Next GSQ-RCO packs from ISTA-DASLab at a pinned revision, then check SHA-256.
 #
-#   Packs: q2_0 iq3_xxs iq3_s iq2_xs vision, and dense-q8 (Qwen3.8-27B at Q8_0 and its MTP draft layer, for the
-#   two-card profiles' dense preset: from DENSE_HF_REPO, into models/dense).  Default: q2_0 iq3_xxs iq3_s vision.
+#   Packs: q2_0 iq3_xxs iq3_s iq2_xs vision, dense-q8 (Qwen3.8-27B at Q8_0 and its MTP draft layer, for the two-card
+#   profiles' dense preset: from DENSE_HF_REPO, into models/dense) and qwen4-iq4 (Qwen4-35B-A3B at UD-IQ4_XS, its engram
+#   shard and picture encoder, for the M6000 profiles' qwen4 preset: from QWEN4_HF_REPO, into models/qwen4).
+#   Default: q2_0 iq3_xxs iq3_s vision.
 #   The 28.8 GB n-gram shard (file 2 of 2) is identical in every pack, so it is fetched once into models/ngram and linked.
 set -u
 OUTCROP_HOME=${OUTCROP_HOME:-$HOME/.outcrop}
@@ -39,9 +41,10 @@ PACKS=${*:-q2_0 iq3_xxs iq3_s vision}
 FAILED=""
 # the n-gram shard only when a Flash-Next pack is wanted (the dense model and the picture encoder do without it)
 for p in $PACKS; do
-  case $p in vision|dense-*) ;; *) fetch "$M/ngram" "$NGRAM" "$BASE/Q2_0/$NGRAM" "${SHA[ngram]}" || exit 1; break ;; esac
+  case $p in vision|dense-*|qwen4-*) ;; *) fetch "$M/ngram" "$NGRAM" "$BASE/Q2_0/$NGRAM" "${SHA[ngram]}" || exit 1; break ;; esac
 done
 DENSE_BASE=https://huggingface.co/$DENSE_HF_REPO/resolve/$DENSE_HF_REV
+QWEN4_BASE=https://huggingface.co/$QWEN4_HF_REPO/resolve/$QWEN4_HF_REV
 for p in $PACKS; do
   case $p in
     dense-q8) mkdir -p "$M/dense"
@@ -50,6 +53,15 @@ for p in $PACKS; do
          || { FAILED="$FAILED $p"; continue; }
        # its picture encoder (run on the CPU: the cards are full with the model and its drafts)
        fetch "$M/dense" mmproj-Qwen3.8-27B-Q8_0.gguf "$DENSE_BASE/mmproj-Qwen3.8-27B-Q8_0.gguf" "$SHA256_DENSE_MMPROJ_Q8_0" \
+         || FAILED="$FAILED $p" ;;
+    qwen4-iq4) mkdir -p "$M/qwen4"
+       Q4S=Qwen4-35B-A3B-UD-IQ4_XS
+       fetch "$M/qwen4" "$Q4S-00001-of-00002.gguf" "$QWEN4_BASE/UD-IQ4_XS/$Q4S-00001-of-00002.gguf" "$SHA256_QWEN4_IQ4_XS_1" \
+         || { FAILED="$FAILED $p"; continue; }
+       # the engram (llama.cpp finds it by its split name, beside shard 1)
+       fetch "$M/qwen4" "$Q4S-00002-of-00002.gguf" "$QWEN4_BASE/UD-IQ4_XS/$Q4S-00002-of-00002.gguf" "$SHA256_QWEN4_IQ4_XS_2" \
+         || { FAILED="$FAILED $p"; continue; }
+       fetch "$M/qwen4" mmproj-Qwen4-35B-A3B-F16.gguf "$QWEN4_BASE/mmproj-F16.gguf" "$SHA256_QWEN4_MMPROJ_F16" \
          || FAILED="$FAILED $p" ;;
     vision) fetch "$M/vision" mmproj-Qwen3.8-Flash-Next-BF16.gguf "$BASE/mmproj-Qwen3.8-Flash-Next-BF16.gguf" "${SHA[vision]}" || FAILED="$FAILED vision" ;;
     *) Q=$(echo "$p" | tr a-z A-Z); mkdir -p "$M/$Q"

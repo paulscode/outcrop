@@ -12,10 +12,10 @@ q8 = P.compose(c["profile"]["name"]).get("common", {}).get("q8_dense", True)
 for gone in P.remove_unwanted(c):
     print(f"== removed the {gone} pack (Models to keep: only the boot preset'"'"'s)", file=__import__("sys").stderr)
 print(int(bool(q8)), " ".join(P.wanted_packs(c)))')
-# Flash-Next's shared files (its picture encoder, Strata's MTP draft layer) only when a Flash-Next pack is kept: the dense
-# model (dense-*) needs neither
+# Flash-Next's shared files (its picture encoder, Strata's MTP draft layer) only when a Flash-Next pack is kept: the
+# llama.cpp models (dense-*, qwen4-*) need neither
 SHARED=""
-for p in $PACKS; do case $p in dense-*) ;; *) SHARED=1 ;; esac; done
+for p in $PACKS; do case $p in dense-*|qwen4-*) ;; *) SHARED=1 ;; esac; done
 echo "== the packs kept: $PACKS${SHARED:+, the n-gram table and the picture encoder}"
 # shellcheck disable=SC2086
 "$P/setup/download-models.sh" $PACKS ${SHARED:+vision}

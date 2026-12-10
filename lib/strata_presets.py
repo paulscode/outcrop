@@ -212,7 +212,8 @@ SETTINGS = {
         "values": {"all": "Every pack the hardware profile offers (recommended)",
                    "boot": "Only the boot preset's: less disk, one preset at a time"},
         "default": "all",
-        "about": "Each preset runs a model pack of 80 to 110 GB. Keeping every pack the hardware profile offers lets you "
+        "about": "Each preset runs a model pack: 80 to 110 GB for Flash-Next's, about 33 GB for Qwen4's. Keeping "
+                 "every pack the hardware profile offers lets you "
                  "switch between its presets in a minute or two. Keeping only the boot preset's pack fits a smaller disk "
                  "(about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads "
                  "its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is "
@@ -251,7 +252,8 @@ def with_settings(p: dict, s: dict[str, str]) -> dict:
     if p.get("engine") == LLAMA:
         if s.get("context", "profile") != "profile":
             p["context"] = int(s["context"])
-        if s.get("dense_slots") == "4":
+        import profiles as PF
+        if s.get("dense_slots") == "4" and (PF.DENSE_PACKS.get(p.get("pack")) or {}).get("slots_setting"):
             p["parallel"], p["drafts"] = 4, 0
             p["context"] = min(int(p["context"]), 32768)        # a slot's own context
         return p
@@ -696,16 +698,19 @@ def cache_ram_mib(args: list[str]) -> int | None:
 
 
 def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
-    """A dense model's config for lib/llama_adapter.py: llama.cpp's server on a private port behind the adapter, which
-    serves the API on Strata's address with Strata's internal key, and the telemetry the console reads.  Measured on two
-    Quadro M6000s (docs/FINDINGS.md): the tensor split (both cards on every layer) over NCCL with peer-to-peer off (the
-    cards' direct path was broken on the test machine), flash attention, the MTP draft layer with 3 tokens a step.
+    """A llama.cpp model's config for lib/llama_adapter.py (the dense model, Qwen4): llama.cpp's server on a private port
+    behind the adapter, which serves the API on Strata's address with Strata's internal key, and the telemetry the
+    console reads.  Measured on Quadro M6000s (docs/FINDINGS.md): on two cards the tensor split (both cards on every
+    layer) over NCCL with peer-to-peer off (the cards' direct path was broken on the test machine); flash attention; MTP
+    drafts, from a draft layer of their own (the dense model) or the model's own head (Qwen4).  A preset's "gpu" names
+    the cards it runs on (Qwen4: the first card alone, on one and two-card servers alike).
     `p` is the preset as the settings change it (with_settings).  Writes nothing (the preset editor shows it)."""
     import profiles as PF
     pack = PF.DENSE_PACKS[p["pack"]]
     d = OUTCROP_HOME / "models" / pack["dir"]
-    model, draft = d / pack["files"][0], d / pack["files"][1]
-    mmproj = d / pack["files"][2] if len(pack["files"]) > 2 else None
+    model = d / pack["model"]
+    draft = d / pack["draft"] if pack.get("draft") else None     # None: the MTP head in the model's own file
+    mmproj = d / pack["mmproj"] if pack.get("mmproj") else None
     host, port = bind(cfg)
     gpus = p.get("gpu") or card_numbers(cfg.get("common", {}))
     slots = int(p.get("parallel") or 1)
@@ -724,13 +729,15 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     elif gpus:
         args += ["-sm", "none", "-mg", "0"]
     if drafts:
-        args += ["--spec-type", "draft-mtp", "-md", str(draft), "--spec-draft-n-max", str(drafts), "-ngld", "99"]
+        args += ["--spec-type", "draft-mtp", "--spec-draft-n-max", str(drafts)]
+        args += ["-md", str(draft), "-ngld", "99"] if draft else []
     if mmproj is not None and p.get("vision", "cpu") != "off":
         # pictures, read on the CPU (as Flash-Next's encoder is): the cards are full with the model and its drafts
         args += ["--mmproj", str(mmproj), "--no-mmproj-offload"]
     else:
         args += ["--no-mmproj"]
     args += ["--cache-ram", str(LLAMA_CACHE_RAM_MIB)]
+    args += [str(a) for a in pack.get("args", [])]           # the model's own (its sampling): a preset's come after
     for a in p.get("args", []):
         args += a.split() if isinstance(a, str) else [str(a)]
     cache_ram = cache_ram_mib(args)
@@ -738,14 +745,14 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
                                       if k not in p.get("drop_env", [])}}
     if gpus:
         env.update({"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(str(g) for g in gpus)})
-    notes.append(f"dense model {pack['files'][0]} on {len(gpus) or 1} card(s), {slots} conversation(s) of "
+    notes.append(f"{pack.get('title', 'dense model')} ({pack['model']}) on {len(gpus) or 1} card(s), {slots} conversation(s) of "
                  f"{ctx:,} tokens, {'drafts of ' + str(drafts) if drafts else 'no drafts'}")
     run = {
         "kind": "llama", "exe": str(exe), "args": args, "env": env, "lib_dirs": [CUDA_LIB, str(ENGINE_DIR)],
         "host": host, "port": port, "upstream_port": port + 10, "api_key": api_key(cfg),
         "model_name": mid, "aliases": aliases, "preset": name,
         "log": str(OUTCROP_HOME / "logs" / f"engine-{name}.log"),
-        "model_file": str(model), "draft_file": str(draft) if drafts else None,
+        "model_file": str(model), "draft_file": str(draft) if drafts and draft else None,
         "gpu": list(gpus), "slots": slots, "context": ctx, "drafts": drafts,
         "images": "--mmproj" in args, "quantization": pack.get("quantization"),
         "cache_ram_mib": cache_ram, "engine_ready_s": 1800,

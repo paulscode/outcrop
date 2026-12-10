@@ -28,15 +28,38 @@ PRESETS_FILE = Path(os.environ.get("OUTCROP_PRESETS") or OUTCROP_HOME / "presets
 # Disk space, in GB, measured on the reference system: each pack's download, its Q8-dense copy and its prepared pack
 # files, and what every install needs (the shared n-gram table, the MTP draft layer, the picture encoder, sources,
 # the engine and the CUDA installer).
-PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 31}
+PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 31, "qwen4-iq4": 33}
 # without the Q8-dense copy, which only the Maxwell profiles make: the download and the pack files (measured on a StartOS
 # server, 2026-11-22: the copy is as big as shard 1 again; IQ3_S's shard 1 from its 84 GB download less the shared table)
-PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 31}
-# Dense models (llama.cpp, the two-card profiles' `dense` preset): plain files in models/<dir>, nothing to prepare, and none
-# of Flash-Next's shared files (setup/download-models.sh).  model_id: the model ID it answers to (the Flash-Next packs
-# answer to presets.json's server.model_id); label: its short name in the status (docs/CHAT-API.md)
-DENSE_PACKS = {"dense-q8": {"dir": "dense", "quantization": "Q8_0", "model_id": "qwen3.8-27b", "label": "Dense",
-                            "files": ["Qwen3.8-27B-Q8_0.gguf", "mtp-Qwen3.8-27B-Q8_0.gguf", "mmproj-Qwen3.8-27B-Q8_0.gguf"]}}
+PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 31, "qwen4-iq4": 33}
+# The models llama.cpp's server runs (engine llama-server, behind lib/llama_adapter.py; "dense" packs, after the first of
+# them): plain files in models/<dir>, nothing to prepare, and none of Flash-Next's shared files
+# (setup/download-models.sh).  model_id: the model ID it answers to (the Flash-Next packs answer to presets.json's
+# server.model_id); label: its short name in the status (docs/CHAT-API.md); title: its name in the console; files: all
+# of its files (downloaded and checked); model, draft and mmproj: which of them llama-server loads as what (draft None:
+# the MTP head is in the model's own file); args: llama-server options the model always wants (its sampling);
+# slots_setting: the setting "Dense model: conversations at once" applies to it (measured for Qwen3.8-27B only).
+#   dense-q8: Qwen3.8-27B at Q8_0 from ggml-org, with its MTP draft layer (the two-card profiles' `dense` preset)
+#   qwen4-iq4: Qwen4-35B-A3B at unsloth's UD-IQ4_XS (shard 2 is its 11.5 GB engram, which stays in RAM or on disk,
+#         never on the card), its MTP head in shard 1; on one card (internal_docs/qwen4-lab.md, docs/FINDINGS.md).
+#         IQ4_XS writes as fast as UD-Q4_K_S with the Maxwell patches (38.8 against 39.3 tok/s) and is 2.2 GB smaller,
+#         which goes to the context.  Its reasoning effort is the template's (high) unless a request sets
+#         chat_template_kwargs.reasoning_effort (low answered 24 of 24 checked tasks in 22 s each, high 23 in 36): a
+#         server-wide default would break enable_thinking=false, which the template refuses beside any effort but off
+DENSE_PACKS = {
+    "dense-q8": {"dir": "dense", "quantization": "Q8_0", "model_id": "qwen3.8-27b", "label": "Dense",
+                 "title": "Qwen3.8-27B", "slots_setting": True,
+                 "files": ["Qwen3.8-27B-Q8_0.gguf", "mtp-Qwen3.8-27B-Q8_0.gguf", "mmproj-Qwen3.8-27B-Q8_0.gguf"],
+                 "model": "Qwen3.8-27B-Q8_0.gguf", "draft": "mtp-Qwen3.8-27B-Q8_0.gguf",
+                 "mmproj": "mmproj-Qwen3.8-27B-Q8_0.gguf"},
+    "qwen4-iq4": {"dir": "qwen4", "quantization": "IQ4_XS", "model_id": "qwen4-35b-a3b", "label": "Qwen4",
+                  "title": "Qwen4-35B-A3B",
+                  "files": ["Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+                            "mmproj-Qwen4-35B-A3B-F16.gguf"],
+                  "model": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "draft": None,
+                  "mmproj": "mmproj-Qwen4-35B-A3B-F16.gguf",
+                  "args": ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0"]},
+}
 FLASH_NEXT_LABEL = "Flash-Next"
 # What one conversation kept ready takes of the engine's cache budget, a few turns in, by model pack: about base_mib +
 # kib_per_token x tokens / 1024 MiB (the status's conversations.cache.per_conversation, docs/CHAT-API.md; how they were
@@ -49,10 +72,15 @@ FLASH_NEXT_LABEL = "Flash-Next"
 #   dense-q8: llama.cpp's prompt cache on two M6000s, conversations built in turns as agents do: 923 MiB at 4K tokens,
 #         1,879 at 11K, 6,235 at 42K, 11,918 at 101K (beyond an 8 GiB cache: not kept at all); 600 + 140 is over every
 #         one of them, so the status errs towards fewer conversations kept, never more.
+#   qwen4-iq4: llama-server's anonymous RSS on one M6000, conversations built in turns of 4,500 words, each pushed out
+#         of the slot by the next (98c7da3 no longer logs the cache's sizes): 466 MiB at 4.9K tokens, 744 at 9.7K, 1,417
+#         at 34K, 2,392 at 68K, counting what grew while each was built as well as when it left; 500 + 30 is over all four
+#         (its DeltaNet layers keep a fixed state, and only one layer in four an attention cache)
 CONVERSATION_COST = {"q2_0": {"base_mib": 450, "kib_per_token": 20},
                      "iq3_xxs": {"base_mib": 450, "kib_per_token": 20},
                      "iq3_s": {"base_mib": 450, "kib_per_token": 20},
-                     "dense-q8": {"base_mib": 600, "kib_per_token": 140}}
+                     "dense-q8": {"base_mib": 600, "kib_per_token": 140},
+                     "qwen4-iq4": {"base_mib": 500, "kib_per_token": 30}}
 BASE_GB = 42
 
 
