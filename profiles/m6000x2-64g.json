@@ -21,7 +21,8 @@
       "q2_0",
       "iq3_xxs",
       "iq3_s",
-      "dense-q8"
+      "dense-q8",
+      "qwen4-iq4"
     ],
     "default_preset": "balanced",
     "tested": "2026-11-25 under StartOS (T5810, E5-2699 v3, NVMe): speed 46.2 / 58.8 / 33.1 / 46.7 tok/s (one card: 42.3 / 46.5 / 33.2 / 38.1), balanced 40.3 / 48.2 / 29.4 / 43.1 (39.6 / 40.6 / 29.5 / 34.8), quality 39.9 / 47.7 / 29.3 / 39.8 (35.8 / 38.8 / 29.2 / 34.5) (chat / code / story / 4K doc); quality reads 48K prompts at 310 tok/s (one card: 184); answer checks passed",

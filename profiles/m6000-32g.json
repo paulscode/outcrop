@@ -18,7 +18,8 @@
     },
     "packs": [
       "q2_0",
-      "iq3_xxs"
+      "iq3_xxs",
+      "qwen4-iq4"
     ],
     "default_preset": "speed",
     "tested": "2026-11-23 on a VM with 16 EPYC 7742 threads, 31 GiB of RAM and the M6000 at PCIe Gen3 x8, with engine patches 0007-0009 and these settings: speed 40.4 / 46.9 / 32.0 / 39.1 tok/s (chat / code / story / 4K doc), prompts 194 tok/s; balanced 35.7 / 38.2 / 29.7 / 35.1 tok/s, prompts 180 tok/s; GSM8K answers as fast as without the settings (speed) and 7-8% faster (balanced), with 64% and 77% less read from the disk; both in low-RAM mode, answer checks passed",
@@ -49,6 +50,82 @@
       "description": "IQ3_XXS pack, 3.0 bits/weight: task average 92.6; with 32 GB it slows down as other programs use RAM",
       "pack": "iq3_xxs",
       "context": 131072
+    },
+    "qwen4": {
+      "description": "Qwen4-35B-A3B, a mixture of experts (35B parameters, about 3.8B a token) at IQ4_XS, about 4.7 bits/weight, on the first card with drafts from its own MTP head: 36 to 52 tok/s, faster than the Flash-Next presets, and the quickest to a correct answer in the tests; 131,072 tokens of context, read more slowly than Flash-Next's at length (109 tok/s at 120K); little RAM besides up to 8 GiB that keeps recent conversations ready, its 11.5 GB n-gram table read from the disk as it goes",
+      "engine": "llama-server",
+      "pack": "qwen4-iq4",
+      "context": 131072,
+      "drafts": 2,
+      "gpu": [
+        0
+      ],
+      "depth": {
+        "note": "measured on one Quadro M6000 (docs/FINDINGS.md): tokens a second against the tokens already in the context",
+        "decode": [
+          [
+            0,
+            38.0
+          ],
+          [
+            16019,
+            32.9
+          ],
+          [
+            48014,
+            27.4
+          ],
+          [
+            119893,
+            19.8
+          ]
+        ],
+        "decode_drafts": [
+          [
+            0,
+            47.8
+          ],
+          [
+            16019,
+            38.3
+          ],
+          [
+            48014,
+            33.0
+          ],
+          [
+            119893,
+            23.4
+          ]
+        ],
+        "prompt": [
+          [
+            0,
+            250
+          ],
+          [
+            4065,
+            210
+          ],
+          [
+            16019,
+            188
+          ],
+          [
+            48014,
+            156
+          ],
+          [
+            119893,
+            109
+          ]
+        ],
+        "vram_per_card": {
+          "weights": 17.7,
+          "cache_per_mtoken": 29.2,
+          "drafts": 0.76
+        }
+      }
     }
   }
 }

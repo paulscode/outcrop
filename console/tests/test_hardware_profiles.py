@@ -64,10 +64,15 @@ def test_the_profile_that_fits_against_the_one_installed(home, monkeypatch):
     assert P.hardware(None, machine(47))["change"] == "none"          # 48 GB of sticks: still the 32 GB profile
     up = P.hardware(None, machine(63))
     assert (up["change"], up["fits"]) == ("more", "m6000-64g")
-    assert up["new_packs"] == ["q2_0", "iq3_xxs", "iq3_s"] and up["download_gb"] > 0     # nothing on disk here
+    assert up["new_packs"] == ["q2_0", "iq3_xxs", "iq3_s", "qwen4-iq4"] and up["download_gb"] > 0     # nothing on disk here
     assert "63 GiB" in up["message"] and "until you apply it" in up["message"]
     make_pack(home, "q2_0")
     make_pack(home, "iq3_xxs")
+    d = home / "models" / "qwen4"                                     # Qwen4's pack: its files, checked
+    d.mkdir(parents=True)
+    for f in P.DENSE_PACKS["qwen4-iq4"]["files"]:
+        (d / f).write_text("x")
+        (d / f"{f}.ok").write_text("ok")
     up = P.hardware(None, machine(63))
     assert up["new_packs"] == ["iq3_s"] and up["download_gb"] == P.PACK_GB["iq3_s"]
     # a GB10 under an M6000 profile: another GPU, offered, never moved by itself
@@ -81,7 +86,7 @@ def test_less_ram_moves_to_the_profile_that_fits(home, monkeypatch):
     h = P.follow(machine(31))
     assert h["change"] == "less" and h["moved"]["to"] == "m6000-32g"
     c = P.current()
-    assert c["profile"]["name"] == "m6000-32g" and set(c["presets"]) == {"speed", "balanced"}
+    assert c["profile"]["name"] == "m6000-32g" and set(c["presets"]) == {"speed", "balanced", "qwen4"}
     assert c["settings"] == {"exact_answers": "on"}                    # the user's choices are kept
     # the boot preset is gone from the smaller profile: its default instead
     assert (home / "state" / "default_preset").read_text().strip() == "speed"
@@ -109,8 +114,8 @@ def test_more_ram_is_only_offered(home, monkeypatch):
 
 def test_a_small_disk_keeps_only_the_boot_presets_pack(home, monkeypatch):
     install(home, "m6000-32g", 31, monkeypatch=monkeypatch)
-    monkeypatch.setattr(P, "disk_free_gb", lambda: 230)               # a 256 GB drive: more than one pack, less than two
-    assert P.wanted_packs(P.current()) == ["q2_0", "iq3_xxs"]
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 230)               # a 256 GB drive: more than one pack, not all three
+    assert P.wanted_packs(P.current()) == ["q2_0", "iq3_xxs", "qwen4-iq4"]
     msg = P.first_packs(P.current())
     assert msg and "only the boot preset's pack (q2_0" in msg
     c = P.current()
@@ -355,3 +360,19 @@ def test_the_dense_pack_is_kept_like_the_others(home, monkeypatch):
     assert P.wanted_packs(P.current()) == ["dense-q8"]
     assert P.remove_unwanted(P.current()) == ["q2_0"] and P.pack_ready("dense-q8")
     assert "speed needs the q2_0 pack" in P.not_downloaded(P.current(), "speed")
+
+
+def test_every_m6000_profile_offers_qwen4_on_one_card():
+    """Qwen4 (llama.cpp, one card, its engram in RAM or on disk) fits every M6000 profile, 32 GB with one card upward:
+    each has the qwen4 preset and keeps its pack; the GB10 does not (no llama-server built for it)."""
+    for name in P.names():
+        prof = P.usable(name)
+        if name.startswith("m6000"):
+            q = prof["presets"]["qwen4"]
+            assert q["engine"] == "llama-server" and q["pack"] == "qwen4-iq4" and q["gpu"] == [0], name
+            assert q["drafts"] == 2 and q["context"] == 131072 and q["depth"]["decode_drafts"], name
+            assert "qwen4-iq4" in prof["profile"]["packs"], name
+            assert list(prof["presets"])[-1] in ("qwen4", "dense"), name        # after the Flash-Next presets
+        else:
+            assert "qwen4" not in prof.get("presets", {}) and "qwen4-iq4" not in prof["profile"]["packs"], name
+    assert P.PACK_GB["qwen4-iq4"] == P.PACK_GB_NO_Q8["qwen4-iq4"] == 33

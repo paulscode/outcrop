@@ -20,7 +20,8 @@
     "packs": [
       "q2_0",
       "iq3_xxs",
-      "dense-q8"
+      "dense-q8",
+      "qwen4-iq4"
     ],
     "default_preset": "speed",
     "tested": "2026-11-25 under StartOS (T5810, E5-2699 v3, NVMe): speed 46.2 / 60.0 / 35.9 / 45.9 tok/s (one card: 41.2 / 45.9 / 32.7 / 40.2), balanced 40.4 / 49.3 / 31.4 / 41.4 (one card: 32.1 / 33.9 / 27.8 / 33.5, reading the disk) (chat / code / story / 4K doc); 48K prompts 311 tok/s (one card: 181); answer checks passed",

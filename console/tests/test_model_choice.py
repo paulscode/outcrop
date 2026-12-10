@@ -154,7 +154,7 @@ def test_whether_a_preset_can_run(tmp_path, monkeypatch):
     missing = {"dense"}
     monkeypatch.setattr(PF, "not_downloaded", lambda cfg, name: "nope" if name in missing else None)
     assert pr.can_run(1.0)["dense"] is True                              # kept for CAN_RUN_S
-    assert pr.can_run(100.0) == {"speed": True, "balanced": True, "quality": True, "dense": "not downloaded"}
+    assert pr.can_run(100.0) == {"speed": True, "balanced": True, "quality": True, "qwen4": True, "dense": "not downloaded"}
     cfg = json.loads(path.read_text())
     cfg["settings"] = {"packs": "boot"}
     path.write_text(json.dumps(cfg) + " ")                               # another size: read again
@@ -293,7 +293,9 @@ def test_the_model_list_is_the_gateways_own(two):
     assert all(d["outcrop"] == {"running": True, "preset": "speed"} for d in m["data"])
     assert m["data"][0]["meta"] == {"n_ctx": 262144}                    # the engine's own entry, as before
     avail = {a["preset"]: a for a in m["outcrop"]["available"]}
-    assert set(avail) == {"balanced", "quality", "dense"}
+    assert set(avail) == {"balanced", "quality", "qwen4", "dense"}
+    assert avail["qwen4"] == {"id": "qwen4-35b-a3b", "alias": "qwen4-35b-a3b:qwen4", "preset": "qwen4", "running": False,
+                              "context": 131072, "at_once": 1, "can_run": True}
     assert avail["dense"] == {"id": DENSE, "alias": f"{DENSE}:dense", "preset": "dense", "running": False,
                               "context": 262144, "at_once": 1, "can_run": True}
     assert avail["balanced"]["id"] == SERVER
@@ -307,13 +309,13 @@ def test_the_model_list_is_the_gateways_own(two):
     m = httpx.get(two.url + "/v1/models", headers=auth(t)).json()
     assert [d["id"] for d in m["data"]] == [SERVER, DENSE, f"{DENSE}:dense", f"{SERVER}:dense"]
     assert m["data"][0]["alias_of"] == DENSE                             # the server's name: the model that runs
-    assert {a["preset"] for a in m["outcrop"]["available"]} == {"speed", "balanced", "quality"}
+    assert {a["preset"] for a in m["outcrop"]["available"]} == {"speed", "balanced", "quality", "qwen4"}
     # the engine down: only the server's own name, which a request may still use (it waits for the engine)
     httpx.post(two.fake.url + "/_fake/config", json={"loaded": False})
     until(lambda: not two.gw.hold.loaded)
     m = httpx.get(two.url + "/v1/models", headers=auth(t)).json()
     assert [d["id"] for d in m["data"]] == [SERVER] and m["data"][0]["outcrop"] == {"running": False, "preset": None}
-    assert len(m["outcrop"]["available"]) == 4
+    assert len(m["outcrop"]["available"]) == 5
     assert httpx.get(two.url + "/v1/models").status_code == 401                # a token, as before
 
 

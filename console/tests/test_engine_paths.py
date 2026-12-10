@@ -126,6 +126,52 @@ print(json.dumps(out))
     assert all(out["bad"])
 
 
+def test_the_qwen4_preset_renders_for_llama_server(tmp_path):
+    """The M6000 profiles' qwen4 preset: the same llama-server, on the first card alone on one and two-card servers
+    alike, MTP drafts of 2 from the model's own head (no draft file), the picture encoder on the CPU, Qwen4's sampling;
+    the dense model's setting for four conversations at once leaves it as it is."""
+    eng = tmp_path / "engines"
+    eng.mkdir()
+    (eng / "llama-server").write_text("")
+    script = f"""
+import json, sys
+sys.path.insert(0, {str(ROOT / 'lib')!r})
+import profiles, strata_presets as SP
+out = {{}}
+for prof in ("m6000-32g", "m6000x2-64g"):
+    cfg = profiles.compose(prof)
+    cfg.pop("profile", None)
+    if prof.startswith("m6000x2"):
+        cfg.setdefault("common", {{}})["gpu"] = [0, 1]
+    out[prof] = json.load(open(SP.render("qwen4", cfg)[0]))
+    cfg["settings"] = {{"dense_slots": "4", "context": "262144"}}
+    out[prof + "-set"] = json.load(open(SP.render("qwen4", cfg)[0]))
+print(json.dumps(out))
+"""
+    e = {k: v for k, v in os.environ.items() if k not in KEYS}
+    e.update(OUTCROP_HOME=str(tmp_path / "home"), OUTCROP_STRATA="/opt/strata", OUTCROP_ENGINE_DIR=str(eng),
+             OUTCROP_CUDA_LIB="/opt/cuda/lib")
+    r = subprocess.run([sys.executable, "-c", script], env=e, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    for prof in ("m6000-32g", "m6000x2-64g"):
+        one = out[prof]
+        a = " ".join(one["args"])
+        assert one["kind"] == "llama" and one["exe"].endswith("llama-server")
+        assert one["model_file"].endswith("models/qwen4/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
+        assert "--spec-type draft-mtp --spec-draft-n-max 2" in a and "-md" not in one["args"] and "-ngld" not in a
+        assert one["draft_file"] is None and one["drafts"] == 2
+        assert "-sm none -mg 0" in a and "-sm tensor" not in a and one["env"]["CUDA_VISIBLE_DEVICES"] == "0"
+        assert "-np 1 -c 131072" in a
+        assert "--no-mmproj-offload" in a and "mmproj-Qwen4-35B-A3B-F16.gguf" in a
+        assert "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0" in a and "--chat-template-kwargs" not in a
+        assert one["model_name"] == "qwen4-35b-a3b" and "--alias qwen4-35b-a3b" in a
+        assert one["aliases"][0] == "qwen4-35b-a3b:qwen4" and one["cache_ram_mib"] == 8192
+        # four at once is the dense model's (measured there only); the context setting applies to both
+        st = out[prof + "-set"]
+        assert st["slots"] == 1 and st["drafts"] == 2 and "-np 1 -c 262144" in " ".join(st["args"])
+
+
 def test_the_dense_preset_renders_for_llama_server(tmp_path):
     """The two-card profiles' dense preset: llama.cpp's server behind lib/llama_adapter.py, both cards (the tensor split,
     NCCL without peer-to-peer), MTP drafts of 3, one conversation; the setting for four at once turns drafts off."""

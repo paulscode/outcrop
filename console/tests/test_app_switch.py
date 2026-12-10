@@ -422,7 +422,7 @@ def test_status_and_models_of_an_older_token_are_unchanged(two):
     assert h["model"] == SERVER
     st = status_of(two, t)
     assert st["engine"]["model"] == SERVER
-    assert [p["model"] for p in st["presets"]] == [f"{SERVER}:{n}" for n in ("speed", "balanced", "quality", "dense")]
+    assert [p["model"] for p in st["presets"]] == [f"{SERVER}:{n}" for n in ("speed", "balanced", "quality", "qwen4", "dense")]
     assert st["engine"]["switch"] is None and st["you"]["may_switch"] == "scope"
     assert json.loads(json.dumps(st))["you"]["switch_request"] is None
     assert post(two, t, SERVER).status_code == 200 and post(two, t, None, body=chat()).status_code == 200

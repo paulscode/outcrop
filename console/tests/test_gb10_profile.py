@@ -40,7 +40,7 @@ def test_no_q8_copy_in_the_disk_estimate():
     gb10 = P.compose("gb10-128g")
     assert gb10["common"]["q8_dense"] is False
     assert P.disk_gb(gb10) == P.BASE_GB + P.PACK_GB_NO_Q8["iq3_s"]
-    assert P.disk_gb(P.compose("m6000-128g")) == P.BASE_GB + sum(P.PACK_GB[p] for p in ("q2_0", "iq3_xxs", "iq3_s"))
+    assert P.disk_gb(P.compose("m6000-128g")) == P.BASE_GB + sum(P.PACK_GB[p] for p in ("q2_0", "iq3_xxs", "iq3_s", "qwen4-iq4"))
 
 
 RENDER = """

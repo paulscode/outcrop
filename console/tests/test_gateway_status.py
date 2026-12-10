@@ -83,7 +83,8 @@ def test_the_answer_has_every_field(stack):
                                              "outside_budget": 1},
                                    "recent": {"yours": 0, "others": 0, "window_s": 300}}
     assert st["queue"] == {"running": 0, "waiting": 0}
-    assert [p["name"] for p in st["presets"]] == ["speed", "balanced", "quality", "speed-1m", "balanced-1m", "quality-1m"]
+    assert [p["name"] for p in st["presets"]] == ["speed", "balanced", "quality", "speed-1m", "balanced-1m", "quality-1m",
+                                                  "qwen4"]
     q = st["presets"][2]
     assert q.pop("summary").startswith("IQ3_S pack")
     assert q == {"name": "quality", "model": "qwen3.8-flash-next:quality", "model_id": "qwen3.8-flash-next",
