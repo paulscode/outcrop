@@ -76,7 +76,7 @@ export const inputSpec = InputSpec.of({
   packs: Value.select({
     name: i18n('Models to keep'),
     description: i18n(
-      'Each preset runs a model pack of 80 to 110 GB. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.',
+      'Each preset runs a model pack: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.',
     ),
     footnote: i18n(
       'Keep every pack unless the disk is small. A change takes effect when Outcrop starts next: it restarts now.',
@@ -97,7 +97,7 @@ export const inputSpec = InputSpec.of({
     return {
       name: i18n('Model at start'),
       description: i18n(
-        'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality), or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.',
+        'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality); qwen4, Qwen4-35B-A3B, which writes faster and reaches a correct answer sooner but reads long prompts more slowly; or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.',
       ),
       footnote: i18n(
         'It takes effect when Outcrop starts next; nothing restarts now. With Models to keep set to the boot preset’s only, the next start downloads its pack.',

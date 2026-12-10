@@ -82,6 +82,20 @@ Ubuntu, `./setup.sh` builds llama.cpp's server against the CUDA toolkit installe
 runfile's) gives a server whose tensor split was not tested: install NCCL (`libnccl2`, `libnccl-dev`) before setup to
 match what was measured.
 
+**The qwen4 preset.** Every M6000 profile, one card and 32 GB upward, also offers `qwen4`: Qwen4-35B-A3B, a mixture of
+experts (35B parameters, about 3.8B working on each token), at unsloth's UD-IQ4_XS, through the same llama.cpp server
+and adapter as the dense preset. It runs on the first card alone, on two-card servers too (`"gpu": [0]`: its tensor
+split was not measured), with drafts of 2 from the MTP head in the model's own file. Measured on one M6000
+([FINDINGS.md](FINDINGS.md)): 48.8 / 52.2 / 36.2 / 47.8 tok/s (chat / code / story / 4K document), faster than every
+Flash-Next preset on that card, and in a set of machine-checked tasks it reached a correct answer three to four times
+sooner; but 131,072 tokens of context (all that fits beside it on the card) and long prompts read more slowly (109 tok/s
+at 120K tokens, where Flash-Next reads about 170). Its 11.5 GB n-gram table (the engram) stays off the card, read from
+the disk through the page cache as it is needed, which cost nothing measurable from an NVMe; so it needs little RAM, up to
+8 GiB for llama.cpp's prompt cache as with the dense preset. Its pack (`qwen4-iq4`, about 33 GB) downloads with the
+others. Thinking is on by default at the template's reasoning effort (high); a request can set
+`chat_template_kwargs: {"reasoning_effort": "low"}` (or xhigh, or off), and `enable_thinking: false` turns it off. Low
+answered every one of the checked tasks, in about two thirds of high's time.
+
 ## When the hardware changes
 
 presets.json keeps the profile it was made from until one is applied again, so adding RAM changes nothing by itself.

@@ -35,7 +35,7 @@ const dict = {
   '262,144 tokens (about 200,000 words)': 29,
   'The console password, whether answers are computed in full, how long a conversation can be, which models to keep, the model at start, and whether apps may switch it': 30,
   'Models to keep': 47,
-  'Each preset runs a model pack of 80 to 110 GB. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.': 48,
+  'Each preset runs a model pack: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.': 48,
   'Keep every pack unless the disk is small. A change takes effect when Outcrop starts next: it restarts now.': 49,
   'Every pack the hardware profile offers (recommended)': 50,
   'Only the boot preset’s: less disk, one preset at a time': 51,
@@ -71,7 +71,7 @@ const dict = {
   'Four at once, without drafts: more answers in total': 62,
   // the model at start and apps switching it (actions/config.ts)
   'Model at start': 63,
-  'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality), or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.': 64,
+  'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality); qwen4, Qwen4-35B-A3B, which writes faster and reaches a correct answer sooner but reads long prompts more slowly; or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.': 64,
   'It takes effect when Outcrop starts next; nothing restarts now. With Models to keep set to the boot preset’s only, the next start downloads its pack.': 65,
   'Chosen at the first start': 66,
   'Apps may switch the model': 67,

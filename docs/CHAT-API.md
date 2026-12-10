@@ -465,13 +465,14 @@ curl -s http://YOUR-SERVER.local:8080/v1/outcrop/status -H "Authorization: Beare
 ## Which model answers, for apps
 
 The server runs one model at a time, for everyone: a Flash-Next preset (`speed`, `balanced`, `quality` and their
-million-token versions), or on the two-card servers the dense preset, Qwen3.8-27B. Each model has its own ID, and each
-preset an alias:
+million-token versions), on the M6000 servers the `qwen4` preset (Qwen4-35B-A3B), or on the two-card servers the dense
+preset, Qwen3.8-27B. Each model has its own ID, and each preset an alias:
 
 | Model | ID | Aliases |
 | --- | --- | --- |
 | Flash-Next | `qwen3.8-flash-next` | `qwen3.8-flash-next:speed`, `…:balanced`, `…:quality`, … |
 | Qwen3.8-27B (dense) | `qwen3.8-27b` | `qwen3.8-27b:dense`, and `qwen3.8-flash-next:dense` (what it answered to before it had its ID) |
+| Qwen4-35B-A3B | `qwen4-35b-a3b` | `qwen4-35b-a3b:qwen4`, and `qwen3.8-flash-next:qwen4` |
 
 What a request's `model` means (chat, messages and count_tokens, Responses, Ollama's chat and generate):
 
@@ -489,13 +490,14 @@ on as before. `qwen3.8-flash-next` is both the server's name and Flash-Next's ID
 nothing else names one of its aliases. `/health`'s `model` and the status's `engine.model` are always the server's own
 name; the running model's ID is beside them, as `running_model`.
 
-**What is refused now that was answered before** (servers with the dense preset only; a server with one model refuses
-nothing):
+**What is refused now that was answered before** (servers with more than one model: the M6000 servers, with Qwen4,
+and the two-card ones, with the dense model too; a server with one model refuses nothing):
 
 | While | Refused names |
 | --- | --- |
-| A Flash-Next preset runs | `qwen3.8-27b`, `qwen3.8-27b:dense`, `qwen3.8-flash-next:dense` (with `:latest` or not) |
-| The dense preset runs | every Flash-Next alias: `qwen3.8-flash-next:speed`, `…:balanced`, `…:quality`, `…:speed-1m` … |
+| A Flash-Next preset runs | `qwen3.8-27b`, `qwen3.8-27b:dense`, `qwen3.8-flash-next:dense`; `qwen4-35b-a3b`, `qwen4-35b-a3b:qwen4`, `qwen3.8-flash-next:qwen4` (with `:latest` or not) |
+| The dense preset runs | every Flash-Next alias: `qwen3.8-flash-next:speed`, `…:balanced`, `…:quality`, `…:speed-1m` …; Qwen4's ID and aliases |
+| The qwen4 preset runs | every Flash-Next alias; the dense model's ID and aliases |
 
 So an app that saved `qwen3.8-27b` (or a Flash-Next alias) from the model list while the other model ran gets a 409
 after a switch: give it `qwen3.8-flash-next`, which is never refused.

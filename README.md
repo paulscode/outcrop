@@ -18,10 +18,10 @@ web console shows what it is doing, lets you chat with it, and manages it all.
 | GPU | Quadro M6000 24 GB. The Tesla M40 24 GB is the same chip, but not tested yet |
 | RAM | 32 GB or more. 64 GB adds the best-quality preset; 128 GB adds million-token contexts |
 | CPU | Any x86-64 with AVX2 (Intel Haswell or AMD Zen and newer) |
-| Disk | about 210 to 320 GB free, on an SSD (it depends on the profile) |
+| Disk | about 245 to 355 GB free, on an SSD (it depends on the profile) |
 | System | Ubuntu 24.04, or a system built on it (Zorin OS 18, Linux Mint 22) |
 | Driver | NVIDIA driver 580 (575 works too; drivers after 580 dropped Maxwell cards) |
-| Network | Internet for the setup (about 110 to 170 GB of downloads), and a home network for your apps |
+| Network | Internet for the setup (about 145 to 205 GB of downloads), and a home network for your apps |
 
 ## Install
 
@@ -102,6 +102,9 @@ A preset is a model pack and its settings. Which ones you get depends on your ha
 - **Context** is 262,144 tokens on the base presets. The `-1m` presets stretch it to 1,048,576 with YaRN scaling, which
   changes answers a little at every length; use them only when you need more than 262K.
 - **Pictures** work on every preset, read by a CPU encoder so the GPU keeps its memory for the model.
+- **Qwen4** (`qwen4`, every profile): Qwen4-35B-A3B through llama.cpp on one card, 36 to 52 tok/s with drafts, the
+  fastest writing and the quickest to a correct answer here, with 131,072 tokens of context and long prompts read more
+  slowly than Flash-Next's ([docs/PROFILES.md](docs/PROFILES.md)).
 - **Two cards** run every preset on both, and add `dense`: Qwen3.8-27B through llama.cpp, 18 to 28 tok/s with drafts and
   its full 262K context, using almost no RAM ([docs/PROFILES.md](docs/PROFILES.md)).
 

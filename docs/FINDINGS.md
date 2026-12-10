@@ -613,3 +613,44 @@ kernels with half the rows.
 Qwen4, which it can load (`244640b` cannot). With Outcrop's own arguments for the preset (one card here), it answers
 as before: the same health, `/props`, `/v1/models` and `/metrics`, and the timings the adapter reads (prompt tokens
 read and reused, drafts offered and accepted).
+
+## Qwen4-35B-A3B as a preset on one M6000 (2026-12-10)
+
+Qwen4-35B-A3B (35B parameters in 256 experts, 8 and a shared one a token, about 3.8B working on each; Gated DeltaNet and
+attention layers 3 to 1; an 11.5 GB per-layer n-gram table, the engram, which never goes to the card) at unsloth's
+UD-IQ4_XS, through the dense preset's llama-server (`98c7da3` with both Maxwell patches), with the preset's own
+arguments: one card, flash attention, drafts of 2 from the MTP head in the model's file, the picture encoder on the CPU,
+an 8 GiB prompt cache, sampling 1.0 / 0.95 / 20 / 0. Thinking off unless said; StartOS, the T5810 with 32 GB and NVMe.
+
+**What fits:** 131,072 tokens with the f16 attention cache (23.6 of 24 GB; 262,144 does not start). By part: weights
+about 17.7 GiB, the attention cache 29.2 GiB a million tokens (one layer in four has one), the MTP head 0.76 GiB, buffers
+the rest. The engram is read from the disk through the page cache as tokens need it: in RAM or not made no measurable
+difference from the NVMe, and from a cold page cache the first answers were 3% slower.
+
+**Speed** (`bench/quickbench.py`, chat / code / story / 4K document; `bench/qualgate.py` passed): 48.8 / 52.2 / 36.2 / 47.8
+tok/s, against Flash-Next `speed`'s 41.2 / 45.9 / 32.7 / 40.2 on the same card. Against depth (`bench/longctx.py`, the
+needle found every time):
+
+| Tokens in the context | 16,019 | 48,014 | 119,893 |
+| --- | --- | --- | --- |
+| Reading (tok/s) | 188 | 156 | 109 |
+| Writing with drafts / without | 38.3 / 32.9 | 33.0 / 27.4 | 23.4 / 19.8 |
+
+Flash-Next reads long prompts faster (about 180 at 48K and 168 at 190K on one card).
+
+**Answers:** 24 machine-checked tasks (`bench/taskeval.py`: code run against tests, arithmetic, logic, instructions, tool
+calls; each model at its default sampling, thinking on): Qwen4 at reasoning effort low 24 of 24 in 8.9 minutes (22 s a
+correct answer), at high 23 in 13.8 minutes (36 s), Flash-Next `speed` 23 in 32.4 minutes (85 s); Qwen4 thinks in
+fewer tokens. In a replayed agent session (`bench/agentturns.py`: an 18K-token start, then turns of 1.4 to 4.9K) Flash-Next
+answered later turns sooner (median 21.7 s to the first token against 29.2): its reading stays faster as the
+conversation grows. Those two were measured before the Maxwell patches, which change writing, not reading.
+
+**A kept conversation** (llama.cpp's prompt cache in RAM): `98c7da3` no longer logs the entries' sizes, so llama-server's
+anonymous RSS was read as conversations built in turns were pushed out of the slot: 466 MiB at 4.9K tokens, 744 at
+9.7K, 1,417 at 34K, 2,392 at 68K, which `lib/profiles.py` covers with 500 MiB + 30 KiB a token (the dense model takes
+140 KiB a token). A conversation that comes back is read again only from where it left off (5,511 of 5,527 tokens
+reused), as with the dense model, whose cache works the same at the new pin.
+
+**The reasoning effort** is the template's (high) by default. A server-wide default (`--chat-template-kwargs`) was
+tried and dropped: the template refuses `enable_thinking: false` beside any effort but `off`, so every request that
+turns thinking off would fail. A request sets it with `chat_template_kwargs: {"reasoning_effort": "low"}`.
