@@ -9,6 +9,8 @@ export const consolePort = 8800 //    the web console behind StartOS's HTTPS pro
 
 // the task startos/hardware.ts creates when a bigger hardware profile fits; the Update hardware settings action clears it
 export const HARDWARE_TASK = 'hardware-profile'
+// the task to take presets an update of Outcrop added to this machine's profile (startos/hardware.ts)
+export const NEW_PRESETS_TASK = 'new-presets'
 
 export const mounts = (sdk: typeof import('./sdk').sdk) =>
   sdk.Mounts.of()

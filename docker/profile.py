@@ -14,7 +14,8 @@ console's Settings page), and keeps a copy of the old file next to it.
           presets.json from the profile that fits, and only the boot preset's pack when the disk is too small for every
           pack (prepare.sh makes the same choice when it makes presets.json; its message waits in the state folder for
           this to pass on); after that, the move to a smaller profile when the RAM went down (lib/profiles.py follow()).  Prints
-          {"first": bool, "packs_message": "...", "hardware": {...}} for main.ts's task and notifications.  Never fails
+          {"first": bool, "packs_message": "...", "hardware": {...}, "offered": {...}} for main.ts's tasks and
+          notifications (offered: the presets an update of Outcrop added to this machine's profile, lib/profiles.py)  Never fails
           the start: an error is printed as {"error": "..."}
 Exits 1 with the reason on stderr, one line, when check or apply cannot be done (no presets.json, an unknown profile)."""
 import json
@@ -27,7 +28,7 @@ import profiles as PF  # noqa: E402
 cmd = sys.argv[1] if len(sys.argv) > 1 else "check"
 
 if cmd == "follow":
-    out = {"first": False, "packs_message": None, "hardware": None}
+    out = {"first": False, "packs_message": None, "hardware": None, "offered": None}
     try:
         f = PF.facts()
         if PF.current() is None:
@@ -38,6 +39,7 @@ if cmd == "follow":
                 PF.first_packs(PF.current() or {})
         else:
             out["hardware"] = PF.follow(f)
+            out["offered"] = PF.offered(PF.current() or {})
         # the choice of one pack at the first start: made here, or by prepare.sh when another step ran it first (the
         # install's password step does)
         out["packs_message"] = PF.take_packs_notice()

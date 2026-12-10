@@ -2,7 +2,7 @@ import { T } from '@start9labs/start-sdk'
 import { profile } from './actions/profile'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
-import { HARDWARE_TASK } from './utils'
+import { HARDWARE_TASK, NEW_PRESETS_TASK } from './utils'
 
 /** What docker/profile.py follow answers (lib/profiles.py hardware() and follow()). */
 type Follow = {
@@ -17,13 +17,17 @@ type Follow = {
     message: string
     moved?: { from: string; to: string }
   } | null
+  /** the presets an update of Outcrop added to this machine's profile, not in presets.json yet */
+  offered?: { presets: string[]; message: string | null } | null
 }
 
 /**
  * Before Outcrop starts, every time: presets.json from the hardware profile that fits (the first time), and when the RAM
  * went down, the move to the smaller profile, whose presets fit (no download).  More RAM or another GPU is only offered:
  * a task on the service's page, to run "Update hardware settings" (it can download a pack).  A move, or a first start
- * on a disk too small for every pack, is told in a notification.  Never stops the start: what fails is logged.
+ * on a disk too small for every pack, is told in a notification.  Presets an update of Outcrop added to the profile
+ * (Qwen4's) are offered the same way, in a task of their own, until "Update hardware settings" takes them.  Never stops
+ * the start: what fails is logged.
  */
 export async function followHardware(
   effects: T.Effects,
@@ -77,5 +81,15 @@ export async function followHardware(
     })
   } else {
     await sdk.action.clearTask(effects, HARDWARE_TASK)
+  }
+  // the hardware task's own run takes them too, so one task at a time
+  const o = r.offered
+  if (o?.message && h.change !== 'more' && h.change !== 'other') {
+    await sdk.action.createOwnTask(effects, profile, 'important', {
+      replayId: NEW_PRESETS_TASK,
+      reason: o.message,
+    })
+  } else {
+    await sdk.action.clearTask(effects, NEW_PRESETS_TASK)
   }
 }

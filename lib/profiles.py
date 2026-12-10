@@ -531,6 +531,37 @@ def change_to(name: str) -> dict:
             "presets_gone": gone}
 
 
+def offered(cfg: dict | None = None) -> dict:
+    """The presets the profile presets.json was made from offers now and presets.json lacks: an update of Outcrop added
+    them (Qwen4's), and "Update hardware settings" takes them.  {"presets": [...], "packs": the packs they need that are
+    not downloaded, "download_gb": about how much, "message": what the task says, or None}.  Nothing for a preset the
+    profile no longer has, nor when presets.json names no profile."""
+    cfg = cfg if cfg is not None else (current() or {})
+    out: dict = {"presets": [], "packs": [], "download_gb": 0, "message": None}
+    name = (cfg.get("profile") or {}).get("name")
+    if not name:
+        return out
+    try:
+        prof = compose(name)
+    except (KeyError, ValueError):
+        return out
+    have = cfg.get("presets") or {}
+    new = [n for n in prof.get("presets") or {} if n not in have]
+    if not new:
+        return out
+    packs = [p for p in dict.fromkeys(prof["presets"][n].get("pack") for n in new) if p and not pack_ready(p)]
+    sizes = PACK_GB if prof.get("common", {}).get("q8_dense", True) else PACK_GB_NO_Q8
+    gb = sum(sizes.get(p, 100) for p in packs)
+    names = ", ".join(f"{n} ({DENSE_PACKS[prof['presets'][n]['pack']].get('title')})"
+                      if prof["presets"][n].get("pack") in DENSE_PACKS else n for n in new)
+    out.update(presets=new, packs=packs, download_gb=gb,
+               message=(f"This version of Outcrop adds {'a preset' if len(new) == 1 else 'presets'} for this server: "
+                        f"{names}. Run Update hardware settings to add {'it' if len(new) == 1 else 'them'}"
+                        + (f"; the next start downloads about {gb} GB." if gb else ".")
+                        + " Your settings and the boot preset are kept."))
+    return out
+
+
 def follow(f: dict | None = None) -> dict:
     """At every start, before a preset runs: hardware(), and when the RAM went down, the move to the profile that fits
     (it needs no new downloads, and a profile made for more RAM can promise more than fits, such as the conversation

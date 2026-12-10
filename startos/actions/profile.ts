@@ -1,7 +1,7 @@
 import { T } from '@start9labs/start-sdk'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import { HARDWARE_TASK, mounts } from '../utils'
+import { HARDWARE_TASK, NEW_PRESETS_TASK, mounts } from '../utils'
 
 // presets.json is made from this machine's hardware profile at the first start and then kept, so neither an update that
 // improves the profile nor more RAM changes it by itself.  This applies the profile that fits this machine now, as this
@@ -54,6 +54,7 @@ export const profile = sdk.Action.withoutInput(
       hardware: { new_packs: string[]; download_gb: number }
     }
     await sdk.action.clearTask(effects, HARDWARE_TASK)
+    await sdk.action.clearTask(effects, NEW_PRESETS_TASK)
     let restarted = false
     if (out.changes) {
       const st = await effects.getStatus({})

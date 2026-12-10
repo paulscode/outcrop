@@ -380,3 +380,26 @@ def test_every_m6000_profile_offers_qwen4_on_one_card():
         else:
             assert "qwen4" not in prof.get("presets", {}) and "qwen4-iq4" not in prof["profile"]["packs"], name
     assert P.PACK_GB["qwen4-iq4"] == P.PACK_GB_NO_Q8["qwen4-iq4"] == 33
+
+
+def test_presets_an_update_added_are_offered_until_taken(home, monkeypatch):
+    """A server set up before its profile had qwen4: the start's check names it and its download, for the StartOS task
+    to "Update hardware settings"; with its pack already on disk, no download; once applied, nothing is offered."""
+    install(home, "m6000-32g", 31, monkeypatch=monkeypatch)
+    c = P.current()
+    assert P.offered(c)["presets"] == []
+    del c["presets"]["qwen4"]                                         # as presets.json was before this version
+    P.PRESETS_FILE.write_text(json.dumps(c))
+    o = P.offered(P.current())
+    assert o["presets"] == ["qwen4"] and o["packs"] == ["qwen4-iq4"] and o["download_gb"] == 33
+    assert "qwen4 (Qwen4-35B-A3B)" in o["message"] and "about 33 GB" in o["message"]
+    d = home / "models" / "qwen4"
+    d.mkdir(parents=True)
+    for f in P.DENSE_PACKS["qwen4-iq4"]["files"]:
+        (d / f).write_text("x")
+        (d / f"{f}.ok").write_text("ok")
+    o = P.offered(P.current())
+    assert o["packs"] == [] and "downloads" not in o["message"]
+    P.apply("m6000-32g")
+    assert P.offered(P.current())["message"] is None
+    assert P.offered({})["presets"] == [] and P.offered({"profile": {"name": "no-such"}})["message"] is None
