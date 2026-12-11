@@ -15,8 +15,8 @@ Either of two kinds of machine:
 | Driver | [startos-nvidia-legacy](https://github.com/paulscode/startos-nvidia-legacy): StartOS's own NVIDIA edition supports only newer cards | comes with StartOS |
 | CPU | x86-64 with AVX2 (Intel Haswell, AMD Zen and newer) | the GB10's own |
 | RAM | 32 GB or more (see "Memory" below) | the 128 GB it has |
-| Disk | about 230 GB (32 GB of RAM) to 340 GB (64 GB and more) free for the service; about 120 GB keeping one model pack ("Models to keep" below) | about 100 GB free |
-| Presets | speed, balanced and quality, by RAM | quality (IQ3_S) only, with a 262K context |
+| Disk | about 230 GB (32 GB of RAM) to 340 GB (64 GB and more) free for the service; about 120 GB keeping one model pack ("Models to keep" below) | about 350 GB free; about 100 GB keeping one model pack |
+| Presets | speed, balanced and quality, by RAM | quality (IQ3_S) with a 262K context, and deepseek (DeepSeek-V4.1-Flash) |
 
 StartOS offers Outcrop only to servers with such a GPU, CPU and RAM, and each architecture gets its own package. A
 sideloaded package installs anywhere, but its engine starts only on hardware a [profile](PROFILES.md) fits; the
@@ -27,8 +27,9 @@ sideloaded package installs anywhere, but its engine starts only on hardware a [
 1. Install Outcrop. It chooses a random console password; the **Console password** action shows it (masked, with a
    copy button), and **Configure** changes it.
 2. Start the service. The first start downloads the model files for your hardware profile, checks them, and prepares
-   them: about 110 GB with 32 GB of RAM or 85 GB on a GB10, from about 20 minutes to several hours depending on your
-   internet. The
+   them: about 110 GB with 32 GB of RAM or 85 GB on a GB10 for the boot preset, from about 20 minutes to several hours
+   depending on your internet. The other presets' packs download after the boot preset has started (on a GB10,
+   DeepSeek's 242 GB). The
    **Models** health check shows the file it is on. An interrupted download resumes where it stopped. When the disk is
    too small for every model pack of the profile, Outcrop keeps only the boot preset's, and a notification says so.
 3. While it downloads, open the **Web console**, sign in with that password, and make a token for each app
@@ -120,6 +121,16 @@ context; on two, each card takes half its layers and it has its full 262,144 at 
 more slowly than the Flash-Next presets (84 to 109 tok/s past 100K tokens) and needs little RAM: its 11.5 GB n-gram
 table is read from the disk as it goes. Its files (about 33 GB) download with the other packs. A server set up with an
 earlier version gets the preset with **Update hardware settings**.
+
+## The deepseek preset (the GB10)
+
+A GB10 also gets `deepseek`: DeepSeek-V4.1-Flash, a far larger model (763B parameters) at 2 bits/weight, through
+Strata's own DeepSeek engine. It writes 16 to 34 tok/s once warm (more slowly for the first answers after it starts) and
+reads short prompts at about 390 tok/s (long ones far more slowly: about 100 tok/s past 40,000 tokens), with 131,072
+tokens of context and pictures. It takes the whole memory, reading what
+does not fit from the disk, and its files are a 242 GB download, which runs after the boot preset has started; a switch
+to it before then says it is not downloaded yet. A GB10 set up with an earlier version gets the preset with **Update
+hardware settings**.
 
 ## The model at start, and apps switching it
 

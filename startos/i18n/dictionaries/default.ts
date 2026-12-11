@@ -35,7 +35,7 @@ const dict = {
   '262,144 tokens (about 200,000 words)': 29,
   'The console password, whether answers are computed in full, how long a conversation can be, which models to keep, the model at start, and whether apps may switch it': 30,
   'Models to keep': 47,
-  'Each preset runs a model pack: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.': 48,
+  'Each preset runs a model pack: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s, about 242 GB for DeepSeek’s. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.': 48,
   'Keep every pack unless the disk is small. A change takes effect when Outcrop starts next: it restarts now.': 49,
   'Every pack the hardware profile offers (recommended)': 50,
   'Only the boot preset’s: less disk, one preset at a time': 51,

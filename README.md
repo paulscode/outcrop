@@ -105,6 +105,10 @@ A preset is a model pack and its settings. Which ones you get depends on your ha
 - **Qwen4** (`qwen4`, every profile): Qwen4-35B-A3B through llama.cpp, 35 to 52 tok/s with drafts, the fastest writing
   and the quickest to a correct answer here, with 131,072 tokens of context on one card and 262,144 on two; long prompts
   read more slowly than Flash-Next's ([docs/PROFILES.md](docs/PROFILES.md)).
+- **DeepSeek** (`deepseek`, the GB10): DeepSeek-V4.1-Flash, a 763B mixture of experts at 2 bits/weight, through
+  Strata's own DeepSeek engine, 16 to 34 tok/s once warm and short prompts at about 390 tok/s (long ones far more slowly),
+  with 131,072 tokens of context;
+  it takes the whole memory and a 242 GB download ([docs/PROFILES.md](docs/PROFILES.md)).
 - **Two cards** run every preset on both, and add `dense`: Qwen3.8-27B through llama.cpp, 22 to 35 tok/s with drafts and
   its full 262K context, using almost no RAM ([docs/PROFILES.md](docs/PROFILES.md)).
 

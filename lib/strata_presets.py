@@ -393,7 +393,7 @@ def min_start_gib(p: dict) -> float:
         return 8 + 4
     if p.get("engine") == DSV41:
         # the engine sizes itself from what is free at its start (all of it, less its own 6 GiB headroom): its trunk,
-        # caches and the experts' least share, measured on the GB10 (internal_docs/dsv41-plan.md)
+        # caches and the experts' least share, measured on the GB10 (docs/FINDINGS.md)
         return DSV41_MIN_GIB
     ctx = int(p.get("context") or 0)
     try:
@@ -710,7 +710,7 @@ def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
 def dsv41_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     """DeepSeek-V4.1's config for Strata's own server (serve/server.py), which starts strata-dsv41 when the arch is
     deepseek41: its pack (setup/prep-packs.sh), the context, pictures with the engine's own tower, DSpark drafts.
-    Measured on the GB10 (internal_docs/dsv41-plan.md, 2026-12-10): Strata's setup's settings for a unified-memory
+    Measured on the GB10 (docs/FINDINGS.md, 2026-12-10): Strata's setup's settings for a unified-memory
     machine (the drafts' confidence floor 0.65, a 16K-token prompt chunk) less its DS4_ASYNC_T=4, which was measured on
     the Strix Halo and is ~5% slower here; five experts a word (the engine's own choice, "faster": six is ~8% slower).
     `p` is the preset as the settings change it (with_settings).  Writes nothing (the preset editor shows it)."""

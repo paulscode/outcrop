@@ -76,7 +76,7 @@ export const inputSpec = InputSpec.of({
   packs: Value.select({
     name: i18n('Models to keep'),
     description: i18n(
-      'Each preset runs a model pack: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.',
+      'Each preset runs a model pack: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s, about 242 GB for DeepSeek’s. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.',
     ),
     footnote: i18n(
       'Keep every pack unless the disk is small. A change takes effect when Outcrop starts next: it restarts now.',

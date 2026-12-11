@@ -21,13 +21,14 @@
       "dsv41-iq2"
     ],
     "default_preset": "quality",
-    "tested": "2026-11-22 on an ASUS Ascent GX10 under StartOS 0.4.2.1: quality 61.2 / 66.2 / 46.7 / 59.8 tok/s (chat / code / story / 4K doc), 4K prompt 1,497 tok/s; at 262K context the same, a 92K-token prompt at 2,040 tok/s and a 237K-token one at 1,888 (decode 48 and 55 tok/s after them); the service peaked at 64 GiB of StartOS's 108.6 GiB line, with no throttling; switches about 70 s",
+    "tested": "2026-11-22 on an ASUS Ascent GX10 under StartOS 0.4.2.1: quality 61.2 / 66.2 / 46.7 / 59.8 tok/s (chat / code / story / 4K doc), 4K prompt 1,497 tok/s; at 262K context the same, a 92K-token prompt at 2,040 tok/s and a 237K-token one at 1,888 (decode 48 and 55 tok/s after them); the service peaked at 64 GiB of StartOS's 108.6 GiB line, with no throttling; switches about 70 s; deepseek 2026-12-10 on the same machine: 16 to 34 tok/s warm (7 prompts, thinking off), a 4K prompt at 390 tok/s, 23K at 160, 46K to 87K at 95 to 110 (the needle found at every length), answer checks 6 of 6, starts in about 80 s",
     "reading_tok_s": 1500,
     "notes": [
       "IQ3_S only: Q2_0 and IQ3_XXS's CPU kernels are x86-only, so there is no speed or balanced preset on ARM.",
       "The 28.8 GB n-gram table is read from the SSD. With this much memory the page cache keeps it anyway: measured the same as --ple-io ram, which StartOS cannot lock in RAM (the container's 8 MiB RLIMIT_MEMLOCK).",
       "The whole 262K context costs nothing measurable: the KV cache is sized at start (61 GiB at 128K, 63 at 262K) and prompts stay as fast.",
-      "The picture encoder runs on the GPU: a 1080p photo in 2.5 s, against 73 s on the CPU (10 threads). It is loaded with the engine and stays (1.1 GiB): started on demand, it could not start again once the page cache had filled the memory CUDA counts as free (CUDA out of memory, then 80 s on the CPU)."
+      "The picture encoder runs on the GPU: a 1080p photo in 2.5 s, against 73 s on the CPU (10 threads). It is loaded with the engine and stays (1.1 GiB): started on demand, it could not start again once the page cache had filled the memory CUDA counts as free (CUDA out of memory, then 80 s on the CPU).",
+      "deepseek (DeepSeek-V4.1-Flash, Strata's strata-dsv41) sizes itself from the memory free at its start and takes nearly all of it; its GPU-side memory is not charged to StartOS's services line. Measured settings (docs/FINDINGS.md): Strata's unified-memory arguments without DS4_ASYNC_T=4 (5% slower here), five experts a word (six 8% slower), a 16K prompt chunk (32K reads a 46K prompt 56% faster but a 23K one 13% slower and decodes 4% slower)."
     ]
   },
   "server": {
@@ -81,7 +82,7 @@
       ]
     },
     "deepseek": {
-      "description": "DeepSeek-V4.1-Flash, a much larger mixture of experts (763B parameters, about 15B a word) at 2 bits/weight, through Strata's DeepSeek engine with DSpark drafts: 16 to 34 tok/s once warm, the first answers after a start slower (11 to 24); prompts read at about 390 tok/s; 131,072 tokens of context; it takes the whole memory (106 GB of its 132 GB of experts, the rest and its 110 GB Engram table read from the disk) and a 242 GB download",
+      "description": "DeepSeek-V4.1-Flash, a much larger mixture of experts (763B parameters, about 15B a word) at 2 bits/weight, through Strata's DeepSeek engine with DSpark drafts: 16 to 34 tok/s once warm, the first answers after a start slower (11 to 24); short prompts read at about 390 tok/s, long ones far more slowly than quality's (160 tok/s at 23K tokens, 95 to 110 at 46K to 87K); 131,072 tokens of context; it takes the whole memory (106 GB of its 132 GB of experts, the rest and its 110 GB Engram table read from the disk) and a 242 GB download",
       "engine": "strata-dsv41",
       "pack": "dsv41-iq2",
       "context": 131072

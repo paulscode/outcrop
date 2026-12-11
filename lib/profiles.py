@@ -66,7 +66,7 @@ DENSE_PACKS = {
 # The keys as DENSE_PACKS's.
 #   dsv41-iq2: DeepSeek-V4.1-Flash (763B, ~15B active a word) at ISTA-DASLab's GSQ-RCO IQ2_XXS (2.00 bpw, 132 GB of
 #         experts), its 110.6 GB Engram table read from the disk, the DSpark drafter and the picture tower; on the GB10
-#         (internal_docs/dsv41-plan.md)
+#         (docs/FINDINGS.md)
 DS_PACKS = {
     "dsv41-iq2": {"dir": "dsv41", "quantization": "IQ2_XXS", "model_id": "deepseek-v4.1-flash", "label": "DeepSeek",
                   "title": "DeepSeek-V4.1-Flash",

@@ -23,7 +23,7 @@ outcrop profile apply m6000-64g # do it (the old presets.json is kept as a .bak 
 | `m6000-64g` | 48 to 95 GB | Q2_0, IQ3_XXS, IQ3_S | `balanced` | yes, with RAM held to 64 GB (2026-11-18) |
 | `m6000-128g` | 96 to 191 GB | Q2_0, IQ3_XXS, IQ3_S, and the 1M-token presets | `quality` | yes, under StartOS (2026-11-24) |
 | `m6000-256g` | 192 GB and more | as 128g, with a bigger conversation cache | `quality` | the reference system ([FINDINGS.md](FINDINGS.md)) |
-| `gb10-128g` | 110 to 139 GB, unified | IQ3_S | `quality` (262K context) | yes, on an ASUS Ascent GX10 under StartOS (2026-11-22) |
+| `gb10-128g` | 110 to 139 GB, unified | IQ3_S, and DeepSeek-V4.1-Flash | `quality` (262K context) | yes, on an ASUS Ascent GX10 under StartOS (2026-11-22; `deepseek` 2026-12-10) |
 | `m6000x2-32g` | two cards, 24 to 47 GB | as `m6000-32g` | `speed` | yes, under StartOS (2026-11-25) |
 | `m6000x2-64g` | two cards, 48 to 95 GB | as `m6000-64g` | `balanced` | yes, under StartOS (2026-11-25) |
 | `m6000x2-128g` | two cards, 96 to 191 GB | as `m6000-128g` | `quality` | yes, under StartOS (2026-11-25) |
@@ -35,6 +35,19 @@ been tested on that card.
 The GB10 (DGX Spark, ASUS Ascent GX10) is a different kind of machine: an Arm CPU and the GPU share one 128 GB memory.
 Its profile runs Strata's own Spark settings, with the experts read in place from the model file (`ram_mode: mmap`) and
 no second copy for the CPU. Only IQ3_S is offered, because the other packs' CPU kernels are x86-only.
+
+**The deepseek preset.** The GB10 also offers `deepseek`: DeepSeek-V4.1-Flash, a much larger mixture of experts (763B
+parameters, about 15B working on each word) at ISTA-DASLab's 2.00 bits/weight, through Strata's own DeepSeek engine
+(`strata-dsv41`, run by the same Strata server). Its experts (132 GB) are more than the memory: the engine keeps the
+most used 106 GB in the GPU's share and reads the rest from the files in place, and its 110.6 GB Engram table (a lookup
+the model makes on two of its layers) stays on the disk. DSpark drafts, five experts a word (six is about 8% slower),
+pictures with its own encoder, 131,072 tokens of context. Measured on an ASUS Ascent GX10 ([FINDINGS.md](FINDINGS.md)):
+16 to 34 tok/s once warm (the first answers after a start 11 to 24), short prompts read at about 390 tok/s, at or above
+the top of what llama.cpp with tandem.cpp's patches measured on the same machine (16 to 23 tok/s, 63 tok/s for a
+prompt); long prompts read far more slowly than the quality preset's (160 tok/s at 23K tokens, 95 to 110 at 46K to 87K;
+[FINDINGS.md](FINDINGS.md)).
+It takes the whole memory, so it runs alone like every preset, and starts in about 80 seconds. Its pack (`dsv41-iq2`)
+is a 242 GB download; like every pack other than the boot preset's, it downloads after the boot preset has started.
 
 What changes with RAM, and why:
 

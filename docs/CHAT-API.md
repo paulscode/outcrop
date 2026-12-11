@@ -465,14 +465,15 @@ curl -s http://YOUR-SERVER.local:8080/v1/outcrop/status -H "Authorization: Beare
 ## Which model answers, for apps
 
 The server runs one model at a time, for everyone: a Flash-Next preset (`speed`, `balanced`, `quality` and their
-million-token versions), on the M6000 servers the `qwen4` preset (Qwen4-35B-A3B), or on the two-card servers the dense
-preset, Qwen3.8-27B. Each model has its own ID, and each preset an alias:
+million-token versions), on the M6000 servers the `qwen4` preset (Qwen4-35B-A3B), on the two-card servers the dense
+preset, Qwen3.8-27B, or on the GB10 the `deepseek` preset (DeepSeek-V4.1-Flash). Each model has its own ID, and each preset an alias:
 
 | Model | ID | Aliases |
 | --- | --- | --- |
 | Flash-Next | `qwen3.8-flash-next` | `qwen3.8-flash-next:speed`, `…:balanced`, `…:quality`, … |
 | Qwen3.8-27B (dense) | `qwen3.8-27b` | `qwen3.8-27b:dense`, and `qwen3.8-flash-next:dense` (what it answered to before it had its ID) |
 | Qwen4-35B-A3B | `qwen4-35b-a3b` | `qwen4-35b-a3b:qwen4`, and `qwen3.8-flash-next:qwen4` |
+| DeepSeek-V4.1-Flash | `deepseek-v4.1-flash` | `deepseek-v4.1-flash:deepseek`, and `qwen3.8-flash-next:deepseek` |
 
 What a request's `model` means (chat, messages and count_tokens, Responses, Ollama's chat and generate):
 
@@ -491,13 +492,15 @@ nothing else names one of its aliases. `/health`'s `model` and the status's `eng
 name; the running model's ID is beside them, as `running_model`.
 
 **What is refused now that was answered before** (servers with more than one model: the M6000 servers, with Qwen4,
-and the two-card ones, with the dense model too; a server with one model refuses nothing):
+the two-card ones, with the dense model too, and the GB10, with DeepSeek; a server with one model refuses nothing):
 
 | While | Refused names |
 | --- | --- |
 | A Flash-Next preset runs | `qwen3.8-27b`, `qwen3.8-27b:dense`, `qwen3.8-flash-next:dense`; `qwen4-35b-a3b`, `qwen4-35b-a3b:qwen4`, `qwen3.8-flash-next:qwen4` (with `:latest` or not) |
 | The dense preset runs | every Flash-Next alias: `qwen3.8-flash-next:speed`, `…:balanced`, `…:quality`, `…:speed-1m` …; Qwen4's ID and aliases |
 | The qwen4 preset runs | every Flash-Next alias; the dense model's ID and aliases |
+| The deepseek preset runs (the GB10) | every Flash-Next alias |
+| A Flash-Next preset runs on the GB10 | `deepseek-v4.1-flash`, `deepseek-v4.1-flash:deepseek`, `qwen3.8-flash-next:deepseek` |
 
 So an app that saved `qwen3.8-27b` (or a Flash-Next alias) from the model list while the other model ran gets a 409
 after a switch: give it `qwen3.8-flash-next`, which is never refused.
@@ -834,6 +837,11 @@ documented by Strata, which does not document these. Other engines (the dense pr
  "chat_template_kwargs": {"enable_thinking": true}, "thinking_budget_tokens": 2048,
  "messages": [{"role": "user", "content": "…"}]}
 ```
+
+**DeepSeek-V4.1-Flash** (the GB10's `deepseek` preset) thinks by default too: `"reasoning_effort": "none"` or
+`"chat_template_kwargs": {"enable_thinking": false}` turn it off, and `low`, `medium`, `high` and `max` set how hard (on
+short checked questions low and high reasoned about as long, and every mode answered correctly). Tool calls come back
+as real calls, and pictures are read by the engine's own encoder.
 
 ## The dev stack
 

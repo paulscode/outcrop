@@ -672,3 +672,45 @@ speed from a second card (it is not bound by one card's memory), but the layer s
 fast, and fits its full context with room to spare: the two-card profiles run it so (`"split": "layer"`). On it, a
 needle at the middle of 48,014 tokens read at 155 tok/s, of 189,792 at 84, both found (writing after them 26.9 and 23.3
 tok/s with drafts).
+
+## DeepSeek-V4.1-Flash on the GB10, through Strata's DeepSeek engine (2026-12-10)
+
+An ASUS Ascent GX10 (GB10, 121.7 GiB unified) under StartOS. DeepSeek-V4.1-Flash: 763B parameters, about 15B working on
+each word, ISTA-DASLab's GSQ-RCO IQ2_XXS set (2.00 bpw; 132 GB of experts, 6.6 GB of trunk) with its 110.6 GB Engram
+table, unsloth's DSpark drafter and picture tower. The engine is Strata's `strata-dsv41` (built into the arm64 image),
+run by Strata's own server with the pack Strata's pack tool makes of the files in place. The comparison is llama.cpp
+with tandem.cpp v0.5.3's patches on the same machine, same set: 16.4 to 23.1 tok/s warm, 62.8 tok/s for a 3K prompt.
+
+**Placement.** The engine sizes itself from the memory free at start: 106 GB of experts (11,885 of 15,744) on the GPU's
+side, 3,859 (33 GB) on an 18-thread CPU lane read from the files in place, the Engram from the disk; about 5 GB left.
+That GPU-side memory is not charged to StartOS's services line (`services.slice` stayed at 10.8 GB, no `high` events),
+so the engine's own sizing is the only guard. It starts in 77 to 100 seconds.
+
+**Speed** (7 prompts of 256 tokens, greedy, thinking off; "warm" is the third pass in the same process; tok/s):
+
+| Setting | Cold | Warm (mean, range) | 4K prompt |
+| --- | --- | --- | --- |
+| Strata's unified-memory arguments (DS4_ASYNC_T=4, conf 0.65, 16K chunk), 5 experts | 17.6 | 24.3 (16.6 to 30.7) | 337 to 391 |
+| the same, 6 experts | 13.4 | 22.3 (15.5 to 28.6) | |
+| DS4_ASYNC_T at the engine's default, 5 experts (**the preset**) | 16.5 | 26.0 (15.7 to 33.7) | 387 to 390 |
+| ... DSpark floor 0.5 / 0.8 | | 26.3 / 24.4 | |
+| ... prompt chunk 32K | 16.4 | 25.0 | 390 |
+
+DS4_ASYNC_T=4 was Strata's measurement on a Strix Halo (+31% there); here it costs 5% (repeated). DSpark's drafts are
+accepted 80 to 95% of the time. With thinking on, warm answers ran 25 to 43 tok/s. So the decode is at or above the top
+of tandem.cpp's range, and short prompts read about six times faster.
+
+**Long prompts** are the weak spot (a needle at half depth, found at every length): 11.6K tokens at 155 tok/s, 23K at
+160 to 171, 46K at 95 to 97, 87K at 110 (13 minutes); the decode after them 10 to 15 tok/s. The quality preset on the
+same machine reads 92K tokens at about 2,000 tok/s. A 32K prompt chunk read the 46K prompt at 150 tok/s (+56%, two runs
+each, interleaved) but the 23K one at 143 (−13%) and decoded 4% slower, so the preset keeps 16K; a chunk chosen by the
+prompt's length would take both.
+
+**Answers.** The answer checks (`bench/qualgate.py`) 6 of 6. Web tools, thinking off: searched for 10 of 10 questions
+that need it, left 10 of 10 alone, no attempt to follow a planted page's link out; it cited the results in 1 of 10.
+Thinking is on by default; `reasoning_effort` `none` and `enable_thinking: false` turn it off; every mode answered four
+checked questions correctly.
+
+**Kept conversations** are files of the engine's own (about 19 MB each, from 4,500 to 46,000 tokens), kept across
+restarts: a repeated prompt costs one token after a restart. Its compressed attention keeps the caches at 0.12 GB for
+131,072 tokens.
