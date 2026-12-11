@@ -86,7 +86,7 @@ over NCCL with peer-to-peer off) and its MTP draft layer guessing 3 tokens a ste
 22.0 / 28.6 tok/s (chat / code / story / 4K document; 23.9 / 28.2 / 18.1 / 26.1 before llama.cpp's Maxwell patches), the model's full 262K context, and little system RAM, since it
 all lives on the cards: up to 8 GiB for llama.cpp's prompt cache (`--cache-ram 8192`, its default), which keeps the
 prompts of conversations that left the slot and brings one back in about a second; but long prompts read at 62 to 121 tok/s, 3 to 5 times slower than the Flash-Next presets
-([FINDINGS.md](FINDINGS.md)). Its pack (`dense-q8`, about 30 GiB with the draft layer) downloads with the others. The
+([FINDINGS.md](FINDINGS.md)). Its pack (`dense-q8`, about 30 GiB with the draft layer) downloads when the preset is first switched to ("Models to keep" below). The
 setting **Dense model: conversations at once** (`dense_slots`) chooses one conversation with drafts (the default) or four
 at once without them (about 33 tok/s together, 32,768 tokens each). `lib/llama_adapter.py` sits in front of llama.cpp
 and gives the gateway and the console what Strata gives them, and the Overview then shows the draft lane, the two
@@ -106,8 +106,8 @@ the two-card ones on both, each with its half of the layers (`"split": "layer"`;
 default), which measured as fast as one card, read prompts faster than the tensor split, and fits its full 262,144
 tokens. Its 11.5 GB n-gram table (the engram) stays off the card, read from
 the disk through the page cache as it is needed, which cost nothing measurable from an NVMe; so it needs little RAM, up to
-8 GiB for llama.cpp's prompt cache as with the dense preset. Its pack (`qwen4-iq4`, about 33 GB) downloads with the
-others. Thinking is on by default at the template's reasoning effort (high); a request can set
+8 GiB for llama.cpp's prompt cache as with the dense preset. Its pack (`qwen4-iq4`, about 33 GB) downloads when the
+preset is first switched to. Thinking is on by default at the template's reasoning effort (high); a request can set
 `chat_template_kwargs: {"reasoning_effort": "low"}` (or xhigh, or off), and `enable_thinking: false` turns it off. Low
 answered every one of the checked tasks, in about two thirds of high's time.
 
@@ -126,8 +126,8 @@ by itself before every start, and the **Update hardware settings** action takes 
 The setting **Models to keep** (`outcrop setting packs ...`, the console's Settings page, Configure on StartOS) says which
 model packs stay on the disk:
 
-- `lazy` (the default): the install downloads the boot preset's pack; a switch to another preset (the console, `outcrop
-  switch`, a schedule) downloads its pack first, as the unit `outcrop-download@PRESET`, while the running model keeps
+- `lazy` (the default): the install downloads the boot preset's pack; a switch to another preset (the console's Presets page or
+  `outcrop switch`) downloads its pack first, as the unit `outcrop-download@PRESET`, while the running model keeps
   answering, then switches. What is downloaded stays. A download the disk cannot hold (with 10 GB to spare) is refused,
   naming the kept packs that could be removed (`outcrop models remove PACK`, the Presets page).
 - `one`: only the running preset's pack. A switch downloads the new pack beside it when the disk holds both (then
@@ -137,7 +137,7 @@ model packs stay on the disk:
   the disk holds them; on Ubuntu `./setup.sh` downloads them. A disk too small for all of them at the install moves the
   setting to `lazy`, with a notice.
 
-An app's switch (the `switch` scope) never starts a download: it is refused with `not_downloaded`. `outcrop models`
+An app's switch (the `switch` scope), a schedule's or Telegram's `/switch` never starts a download: it is refused, the app's with `not_downloaded` (`boot_only` with Models to keep at `one`). `outcrop models`
 shows the packs, their sizes, the free disk and a download under way; `outcrop models cancel` stops it (switching to
 the preset again resumes it).
 

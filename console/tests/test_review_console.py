@@ -130,3 +130,19 @@ def test_strata_page_requests_get_the_gateways_checks(c):  # noqa: F811
         {"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "/home/dev/secret.png"}}]}]}
     r = c.post(url + "v1/chat/completions", json=bad)
     assert r.status_code == 400 and "image" in r.text
+
+
+def test_the_editor_shows_deepseek_s_own_command_line_and_checks_a_split():
+    import json as _json
+    import profiles as PF
+    cfg = PF.compose("gb10-128g")
+    cfg.pop("profile", None)
+    r = validate_presets(_json.dumps(cfg))
+    assert r["ok"], r["errors"]
+    a = " ".join(r["rendered"]["deepseek"]["args"])
+    assert "--pack" in a and "--dspark auto" in a and "--native" not in a           # not Flash-Next's
+    two = PF.compose("m6000x2-64g")
+    two.pop("profile", None)
+    two["presets"]["qwen4"]["split"] = "row"
+    r = validate_presets(_json.dumps(two))
+    assert not r["ok"] and any("split is" in e for e in r["errors"])

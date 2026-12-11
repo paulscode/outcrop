@@ -643,12 +643,20 @@ def validate_presets(text: str) -> dict:
                           "a whole number, 1 or more")
         if SP.gpu_problem(p.get("gpu")):
             errors.append(f"{name}: {SP.gpu_problem(p.get('gpu'))}")
+        if dense and p.get("split", "tensor") not in ("tensor", "layer"):          # (as strata_presets.unsafe)
+            errors.append(f"{name}: split is \"tensor\" (both cards on every layer) or \"layer\" (half the layers each)")
+        if "max_context" in p and (not isinstance(p["max_context"], int) or isinstance(p["max_context"], bool)
+                                   or p["max_context"] < 4096):
+            errors.append(f"{name}: max_context (the most the Longest conversation setting gives it) is a whole number")
         try:
             # not strict: the RAM a preset's conversation slots need is counted at its start, not against what the running
             # engine holds while the file is edited
             if dense:
                 run, notes = SP.llama_run(name, SP.with_settings(p, SP.settings(cfg)), cfg)
                 rendered[name] = {"args": run["args"], "env": run["env"], "notes": notes}
+            elif deepseek:
+                run, notes = SP.dsv41_run(name, SP.with_settings(p, SP.settings(cfg)), cfg)
+                rendered[name] = {"args": run["args"], "env": run.get("env", {}), "notes": notes}
             else:
                 args, env, notes = SP.engine_args(SP.with_settings(p, SP.settings(cfg)), cfg.get("common", {}),
                                                   strict=False)

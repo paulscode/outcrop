@@ -170,9 +170,34 @@ print(json.dumps(out))
         assert "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0" in a and "--chat-template-kwargs" not in a
         assert one["model_name"] == "qwen4-35b-a3b" and "--alias qwen4-35b-a3b" in a
         assert one["aliases"][0] == "qwen4-35b-a3b:qwen4" and one["cache_ram_mib"] == 8192
-        # four at once is the dense model's (measured there only); the context setting applies to both
+        # four at once is the dense model's (measured there only); the context setting applies, never past what the
+        # card holds (one card: 131,072, its max_context; 262,144 does not start)
         st = out[prof + "-set"]
-        assert st["slots"] == 1 and st["drafts"] == 2 and "-np 1 -c 262144" in " ".join(st["args"])
+        want = "-np 1 -c 131072" if prof == "m6000-32g" else "-np 1 -c 262144"
+        assert st["slots"] == 1 and st["drafts"] == 2 and want in " ".join(st["args"])
+
+
+def test_a_one_card_preset_runs_on_the_card_the_profile_pinned(tmp_path):
+    """A one-card profile on a machine with another card (a display card at index 0, an M40 beside it) pins its card
+    by UUID: Qwen4's "gpu": [0] means that card, not nvidia-smi's first."""
+    eng = tmp_path / "engines"
+    eng.mkdir()
+    (eng / "llama-server").write_text("")
+    script = f"""
+import json, sys
+sys.path.insert(0, {str(ROOT / 'lib')!r})
+import profiles, strata_presets as SP
+cfg = profiles.compose("m6000-32g")
+cfg.pop("profile", None)
+cfg.setdefault("common", {{}}).setdefault("env", {{}})["CUDA_VISIBLE_DEVICES"] = "GPU-bbbb"
+print(json.dumps(json.load(open(SP.render("qwen4", cfg)[0]))["env"]))
+"""
+    e = {k: v for k, v in os.environ.items() if k not in KEYS}
+    e.update(OUTCROP_HOME=str(tmp_path / "home"), OUTCROP_STRATA="/opt/strata", OUTCROP_ENGINE_DIR=str(eng),
+             OUTCROP_CUDA_LIB="/opt/cuda/lib")
+    r = subprocess.run([sys.executable, "-c", script], env=e, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["CUDA_VISIBLE_DEVICES"] == "GPU-bbbb"
 
 
 def test_the_deepseek_preset_renders_for_strata_dsv41(tmp_path):

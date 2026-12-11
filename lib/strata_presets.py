@@ -262,7 +262,9 @@ def with_settings(p: dict, s: dict[str, str]) -> dict:
     p = {**p, "env": dict(p.get("env") or {})}
     if p.get("engine") == LLAMA:
         if s.get("context", "profile") != "profile":
-            p["context"] = int(s["context"])
+            # never past what the preset's card holds ("max_context": Qwen4 on one 24 GB card, 131,072; 262,144 does
+            # not start)
+            p["context"] = min(int(s["context"]), int(p.get("max_context") or s["context"]))
         import profiles as PF
         if s.get("dense_slots") == "4" and (PF.DENSE_PACKS.get(p.get("pack")) or {}).get("slots_setting"):
             p["parallel"], p["drafts"] = 4, 0
@@ -725,7 +727,7 @@ def dsv41_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     host, port = bind(cfg)
     ctx = int(p.get("context") or 131072)
     mid, sid = model_id(cfg, p), server_model_id(cfg)
-    vision = p.get("vision", "on")
+    vision = p.get("vision", (cfg.get("common") or {}).get("vision", "on"))   # off: no pictures (the profile's or its own)
     args = ["--pack", str(pack_dir), "--max-context", str(ctx), "--eos", "1",
             "--vision", "off" if vision == "off" else "on", "--dspark", "auto", "--dspark-conf", "0.65",
             "--prefill-chunk", "16384"]
@@ -828,7 +830,14 @@ def llama_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
     env = {"NCCL_P2P_DISABLE": "1", **{k: str(v) for k, v in (p.get("env") or {}).items()
                                       if k not in p.get("drop_env", [])}}
     if gpus:
-        env.update({"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": ",".join(str(g) for g in gpus)})
+        visible = ",".join(str(g) for g in gpus)
+        pin = str((cfg.get("common", {}).get("env") or {}).get("CUDA_VISIBLE_DEVICES") or "")
+        if p.get("gpu") and pin.startswith("GPU-"):
+            # a one-card profile on a machine with other cards pins its card by UUID (profiles.apply): a preset's own
+            # cards ("gpu": [0], Qwen4) count within that pin, not nvidia-smi's numbering (a display card at index 0)
+            pinned = [u.strip() for u in pin.split(",") if u.strip()]
+            visible = ",".join(pinned[g] for g in gpus if 0 <= g < len(pinned)) or pin
+        env.update({"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": visible})
     notes.append(f"{pack.get('title', 'dense model')} ({pack['model']}) on {len(gpus) or 1} card(s), {slots} conversation(s) of "
                  f"{ctx:,} tokens, {'drafts of ' + str(drafts) if drafts else 'no drafts'}")
     run = {

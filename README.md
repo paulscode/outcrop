@@ -21,7 +21,7 @@ web console shows what it is doing, lets you chat with it, and manages it all.
 | Disk | about 245 to 355 GB free, on an SSD (it depends on the profile) |
 | System | Ubuntu 24.04, or a system built on it (Zorin OS 18, Linux Mint 22) |
 | Driver | NVIDIA driver 580 (575 works too; drivers after 580 dropped Maxwell cards) |
-| Network | Internet for the setup (about 145 to 205 GB of downloads), and a home network for your apps |
+| Network | Internet for the setup (about 85 to 110 GB for the first preset's model, more for each other preset when first chosen), and a home network for your apps |
 
 ## Install
 
@@ -102,7 +102,7 @@ A preset is a model pack and its settings. Which ones you get depends on your ha
 - **Context** is 262,144 tokens on the base presets. The `-1m` presets stretch it to 1,048,576 with YaRN scaling, which
   changes answers a little at every length; use them only when you need more than 262K.
 - **Pictures** work on every preset, read by a CPU encoder so the GPU keeps its memory for the model.
-- **Qwen4** (`qwen4`, every profile): Qwen4-35B-A3B through llama.cpp, 35 to 52 tok/s with drafts, the fastest writing
+- **Qwen4** (`qwen4`, every M6000 profile): Qwen4-35B-A3B through llama.cpp, 35 to 52 tok/s with drafts, the fastest writing
   and the quickest to a correct answer here, with 131,072 tokens of context on one card and 262,144 on two; long prompts
   read more slowly than Flash-Next's ([docs/PROFILES.md](docs/PROFILES.md)).
 - **DeepSeek** (`deepseek`, the GB10): DeepSeek-V4.1-Flash, a 763B mixture of experts at 2 bits/weight, through

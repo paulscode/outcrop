@@ -85,7 +85,8 @@
       "description": "DeepSeek-V4.1-Flash, a much larger mixture of experts (763B parameters, about 15B a word) at 2 bits/weight, through Strata's DeepSeek engine with DSpark drafts: 16 to 34 tok/s once warm, the first answers after a start slower (11 to 24); short prompts read at about 390 tok/s, long ones far more slowly than quality's (160 tok/s at 23K tokens, 95 to 110 at 46K to 87K); 131,072 tokens of context; it takes the whole memory (106 GB of its 132 GB of experts, the rest and its 110 GB Engram table read from the disk) and a 242 GB download",
       "engine": "strata-dsv41",
       "pack": "dsv41-iq2",
-      "context": 131072
+      "context": 131072,
+      "reading_tok_s": 390
     }
   }
 }

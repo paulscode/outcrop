@@ -165,7 +165,8 @@
           "cache_per_mtoken": 14.6,
           "drafts": 0.4
         }
-      }
+      },
+      "max_context": 262144
     }
   }
 }

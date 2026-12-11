@@ -61,7 +61,7 @@ export async function followHardware(
   if (r.packs_message) {
     await sdk.notification.create(effects, {
       level: 'warning',
-      title: i18n('Outcrop keeps only one model pack'),
+      title: i18n('Not every model fits on the disk'),
       message: r.packs_message,
     })
   }

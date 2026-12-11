@@ -62,7 +62,7 @@ const dict = {
   'It downloads': 54,
   'when Outcrop starts; the Models health check shows the progress.': 55,
   // hardware.ts
-  'Outcrop keeps only one model pack': 56,
+  'Not every model fits on the disk': 56,
   'Outcrop moved to a smaller hardware profile': 57,
   // the dense model (actions/config.ts)
   'Dense model: conversations at once': 58,
