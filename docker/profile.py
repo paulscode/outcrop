@@ -40,7 +40,7 @@ if cmd == "follow":
         else:
             out["hardware"] = PF.follow(f)
             out["offered"] = PF.offered(PF.current() or {})
-        # the choice of one pack at the first start: made here, or by prepare.sh when another step ran it first (the
+        # what the first start said about the disk (lib/profiles.py first_packs): made here, or by prepare.sh when another step ran it first (the
         # install's password step does)
         out["packs_message"] = PF.take_packs_notice()
     except Exception as e:                  # noqa: BLE001  (the start goes on; the error is shown in the log)

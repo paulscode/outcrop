@@ -20,6 +20,16 @@ if os.environ["PHASE"] == "boot":
 first, rest = P.packs_in_order(c)
 print(int(bool(q8)), " ".join(first if os.environ["PHASE"] == "boot" else rest))')
 if [ -z "$PACKS" ]; then echo "== no other packs to download"; echo "== models ready"; exit 0; fi
+if [ "$PHASE" = boot ]; then
+  # room for the boot preset's model, said plainly (a full disk would stop the download part way)
+  PACKS=$PACKS PYTHONPATH="$P/lib" python3 -c 'import os, sys, profiles as P
+c = P.current() or {}
+for p in os.environ["PACKS"].split():
+    need, free = P.pack_need_gb(c, p), P.disk_free_gb() - P.DISK_SPARE_GB
+    if not P.pack_ready(p) and need > free:
+        sys.exit(f"NOT DONE: the boot preset needs the {p} model (about {need} GB more) and the disk has {max(0, free)} GB "
+                 "free: free some space, remove a model (outcrop models remove PACK), or choose another Model at start")'
+fi
 # Flash-Next's shared files (its picture encoder, Strata's MTP draft layer) only when a Flash-Next pack is kept: the
 # llama.cpp models (dense-*, qwen4-*) and DeepSeek (dsv41-*, its own tower and drafter) need neither
 SHARED=""

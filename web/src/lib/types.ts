@@ -488,7 +488,7 @@ export interface ModelDownload {
   pack: string
   need_gb: number
   switch_after: boolean
-  state: 'running' | 'failed' | 'done' | 'stopped'
+  state: 'running' | 'switching' | 'failed' | 'done' | 'stopped'
   step: string | null
   done_gb: number | null
   total_gb: number | null
@@ -500,7 +500,7 @@ export interface ModelDownload {
 export interface ModelsState {
   mode: 'lazy' | 'one' | 'all'
   free_gb: number
-  packs: Record<string, { gb: number; on_disk: boolean; removable: boolean }>
+  packs: Record<string, { gb: number; on_disk: boolean; removable: boolean; partial?: boolean }>
 }
 
 export interface SwitchEvent {
@@ -553,7 +553,7 @@ export interface SwitchState {
   restart: boolean
   error?: string
   download?: ModelDownload
-  removable?: Array<{ pack: string; gb: number; presets: string[] }>
+  removable?: Array<{ pack: string; gb: number; presets: string[]; partial?: boolean }>
 }
 
 export interface SwitchRecord {

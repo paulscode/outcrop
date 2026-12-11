@@ -100,6 +100,18 @@ def models() -> dict:
     p = units.show([MODELS], ["ActiveState", "SubState"]).get(MODELS, {})
     st, sub = p.get("ActiveState", "unknown"), p.get("SubState", "")
     if st == "active" and sub == "exited":
+        # a preset's model a switch is downloading (Models to keep): the switch is made when it ends
+        try:
+            d = LC.download_status()
+        except Exception:                 # noqa: BLE001  (the check must answer)
+            d = None
+        if d and d.get("state") == "running":
+            return answer("success", f"Downloading {d['preset']}'s model ({d.get('done_gb') or 0} of about "
+                          f"{d.get('total_gb')} GB" + (f", {d['step']}" if d.get("step") else "") + ")"
+                          + ("; Outcrop switches to it when it is ready" if d.get("switch_after") else ""))
+        if d and d.get("state") == "failed":
+            return answer("success", f"Downloading {d['preset']}'s model stopped: {d.get('error') or 'an error'} "
+                          f"(switch to {d['preset']} again in the console to resume it)")
         # the boot preset's are ready; the others download in the background (a switch to one waits until it is)
         more = units.show([MORE], ["ActiveState"]).get(MORE, {}).get("ActiveState")
         if more == "activating":
@@ -121,6 +133,14 @@ def models() -> dict:
 def engine() -> dict:
     running = LC.running()
     if not running:
+        try:
+            d = LC.download_status()
+        except Exception:                 # noqa: BLE001
+            d = None
+        if d and d.get("state") in ("running", "switching"):
+            # Models to keep at one, on a disk that held one model: the one that ran was stopped for this download
+            return answer("loading", f"Nothing runs while {d['preset']}'s model downloads: it starts when the download "
+                          "ends")
         m = units.show([MODELS], ["ActiveState"]).get(MODELS, {}).get("ActiveState")
         if m in ("activating", "inactive", "unknown", None):
             return answer("loading", "Waiting for the models")

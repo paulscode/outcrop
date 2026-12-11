@@ -439,6 +439,15 @@ def wanted_packs(cfg: dict) -> list[str]:
     return [pack] if pack else packs[:1]
 
 
+def downloading_pack() -> str | None:
+    """The pack a switch is downloading (outcrop_control's state/download.json), or None."""
+    try:
+        p = json.loads((STATE / "download.json").read_text(encoding="utf-8")).get("pack")
+        return str(p) if p else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def packs_in_order(cfg: dict) -> tuple[list[str], list[str]]:
     """(the boot preset's pack, the other packs to download): the first before the engine starts, the others after it
     answers (docker/models.sh), so a big pack another preset runs (DeepSeek's 242 GB) does not hold up the server.  The
@@ -447,7 +456,10 @@ def packs_in_order(cfg: dict) -> tuple[list[str], list[str]]:
     pack = boot_pack(cfg)
     first = [pack] if pack in packs else packs[:1]
     rest, free = [], disk_free_gb() - DISK_SPARE_GB
+    busy = downloading_pack()                     # (a switch's download has it: one process a pack)
     for p in packs:
+        if p == busy and p not in first:
+            continue
         if p in first or pack_ready(p):
             if p not in first:
                 rest.append(p)                    # (ready: a check that it is complete costs seconds)
@@ -476,7 +488,7 @@ def pack_need_gb(cfg: dict, pack: str) -> int:
     """What downloading `pack` takes of the disk now: its size, less what of it is there already, and Flash-Next's
     shared files when no Flash-Next pack has brought them."""
     need = max(0, pack_gb(cfg, pack) - _on_disk_gb([pack]))
-    if pack not in MODEL_PACKS and not (OUTCROP_HOME / "models" / "ngram").is_dir():
+    if pack not in MODEL_PACKS and not any((OUTCROP_HOME / "models" / "ngram").glob("*.ok")):
         need += SHARED_GB
     return need
 
@@ -486,17 +498,31 @@ def packs_on_disk(cfg: dict) -> list[str]:
     return [p for p in dict.fromkeys([*profile_packs(cfg), *PACK_GB]) if pack_ready(p)]
 
 
+def partial_packs(cfg: dict) -> list[str]:
+    """Packs with files on the disk that are not complete: a download cancelled or stopped part way (aria2 allocates a
+    file's full size at its start), never the one downloading now."""
+    busy = downloading_pack()
+    return [p for p in dict.fromkeys([*profile_packs(cfg), *PACK_GB])
+            if p != busy and not pack_ready(p) and any(x.exists() for x in pack_paths(p))]
+
+
 def removable_packs(cfg: dict, running: str | None = None) -> list[dict]:
-    """The packs that may be removed to make room: on the disk, not the running preset's nor the boot preset's.
-    [{"pack", "gb", "presets": the presets that run it}], the biggest first."""
+    """The packs that may be removed to make room: on the disk (or partly: partial), not the running preset's nor the
+    boot preset's, nor the one downloading.  [{"pack", "gb", "presets": the presets that run it, "partial"}], the
+    biggest first."""
     run_pack = ((cfg.get("presets") or {}).get(running) or {}).get("pack") if running else None
-    keep = {run_pack, boot_pack(cfg)}
+    keep = {run_pack, boot_pack(cfg), downloading_pack()}
     out = []
     for p in packs_on_disk(cfg):
         if p in keep:
             continue
         users = [n for n, pr in (cfg.get("presets") or {}).items() if pr.get("pack") == p]
-        out.append({"pack": p, "gb": pack_gb(cfg, p), "presets": users})
+        out.append({"pack": p, "gb": pack_gb(cfg, p), "presets": users, "partial": False})
+    for p in partial_packs(cfg):
+        if p in keep:
+            continue
+        users = [n for n, pr in (cfg.get("presets") or {}).items() if pr.get("pack") == p]
+        out.append({"pack": p, "gb": _on_disk_gb([p]), "presets": users, "partial": True})
     return sorted(out, key=lambda r: -r["gb"])
 
 
@@ -799,15 +825,18 @@ def remove_unwanted(cfg: dict, running: str | None = None) -> list[str]:
     run_pack = ((cfg.get("presets") or {}).get(running) or {}).get("pack") if running else None
     if run_pack:
         keep.add(run_pack)
+    keep.add(downloading_pack())                   # a download under way
     return [pack for pack in sorted(set(PACK_GB) | set(profile_packs(cfg))) if pack not in keep and remove_pack(pack)]
 
 
 def not_downloaded(cfg: dict, preset: str) -> str | None:
-    """Why preset `preset` cannot run now because its pack is not on this machine, or None.  Only on a machine that has
-    packs at all (a fake engine, or the tests, have none).  A switch from the console or `outcrop switch` downloads it
+    """Why preset `preset` cannot run now because its pack is not on this machine, or None.  Only on a machine with a
+    models folder (the tests and the development stack have none).  A switch from the console or `outcrop switch` downloads it
     first (outcrop_control.request_download); an app's switch is refused with this."""
     pack = ((cfg.get("presets") or {}).get(preset) or {}).get("pack")
-    if not pack or pack_ready(pack) or not any(pack_ready(p) for p in PACK_GB):
+    # no models folder at all: the tests and the development stack (a real machine has one from its first download,
+    # and keeps it while one model is deleted for another's download, Models to keep at one)
+    if not pack or pack_ready(pack) or not (OUTCROP_HOME / "models").is_dir():
         return None
     gb = pack_need_gb(cfg, pack)
     if packs_mode(cfg) == "one":

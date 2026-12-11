@@ -18,6 +18,8 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
   const share = total ? done / total : 0
   const failed = d.state === 'failed'
   const stopped = d.state === 'stopped'           // a restart stopped it: the next start resumes it
+  const switching = d.state === 'switching'       // downloaded: its switch runs
+  const finished = d.state === 'done'             // downloaded; its switch was taken back
   return (
     <Panel className="p-4" data-testid="model-download">
       <div className="flex items-start gap-3">
@@ -32,12 +34,16 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
               ? `${d.error ?? 'It ended with an error.'} Switching to ${d.preset} again resumes it; the finished files are kept.`
               : stopped
                 ? `It was interrupted (Outcrop restarted): the next start resumes it, or switch to ${d.preset} again now.`
+                : switching
+                  ? `Downloaded: switching to ${d.preset} now.`
+                  : finished
+                    ? `Downloaded. Switch to ${d.preset} to use it.`
                 : d.switch_after
                 ? `Outcrop switches to ${d.preset} when it is ready${d.stopped?.length ? '' : '; the model that runs keeps answering meanwhile'}.`
                 : `Another preset was chosen since: it finishes the download, and does not switch.`}
             {d.stopped?.length ? ` ${d.stopped.join(', ')} was stopped and its model deleted to make room: nothing answers until then.` : ''}
           </p>
-          {!failed ? (
+          {!failed && !finished && !switching ? (
             <div className="mt-3 grid gap-1">
               <div className="h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label="downloaded, in GB">
                 <div className="h-full rounded-full bg-warn transition-[width]" style={{ width: `${Math.round(share * 100)}%` }} />
@@ -48,8 +54,8 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
             </div>
           ) : null}
         </div>
-        <Button variant="ghost" size="sm" onClick={() => cancelDownload()} data-testid="cancel-download">
-          <X /> {failed ? 'Dismiss' : 'Stop'}
+        <Button variant="ghost" size="sm" onClick={() => cancelDownload()} disabled={switching} data-testid="cancel-download">
+          <X /> {failed || finished ? 'Dismiss' : 'Stop'}
         </Button>
       </div>
     </Panel>
@@ -69,7 +75,8 @@ export function NoRoomPanel({ sw, onDismiss }: { sw: SwitchState; onDismiss: () 
             <div className="mt-3 flex flex-wrap gap-2">
               {sw.removable.map((r) => (
                 <Button key={r.pack} variant="secondary" size="sm" onClick={() => removeModel(r.pack)}>
-                  <Trash2 /> Remove {r.pack} ({r.gb} GB{r.presets.length ? `: ${r.presets.join(', ')}` : ''})
+                  <Trash2 /> Remove {r.partial ? 'the partial download of ' : ''}
+                  {r.pack} ({r.gb} GB{r.presets.length ? `: ${r.presets.join(', ')}` : ''})
                 </Button>
               ))}
             </div>

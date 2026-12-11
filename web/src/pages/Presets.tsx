@@ -132,7 +132,7 @@ export default function Presets() {
                 </div>
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {ctx262.map((p) => (
-                    <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} model={data?.models?.packs[p.pack]} downloading={data?.download} />
+                    <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} model={data?.models?.packs[p.pack]} downloading={data?.download} mode={data?.models?.mode} />
                   ))}
                 </div>
               </section>
@@ -146,7 +146,7 @@ export default function Presets() {
                   </div>
                   <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {ctx1m.map((p) => (
-                      <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} model={data?.models?.packs[p.pack]} downloading={data?.download} />
+                      <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} model={data?.models?.packs[p.pack]} downloading={data?.download} mode={data?.models?.mode} />
                     ))}
                   </div>
                 </section>

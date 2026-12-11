@@ -7,6 +7,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# it only starts units (--no-block): never hold the boot up, whatever it reads
+TimeoutStartSec=60
 RemainAfterExit=yes
 Environment=OUTCROP_HOME=@OUTCROP_HOME@
 ExecStart=/usr/local/libexec/outcrop-boot

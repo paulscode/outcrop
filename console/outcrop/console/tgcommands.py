@@ -110,6 +110,13 @@ class Commands:
                 return "usage: /switch PRESET (" + ", ".join(h.ctl.presets()["presets"]) + ")"
             if name not in h.ctl.presets()["presets"]:
                 return f"no preset {name!r}: " + ", ".join(h.ctl.presets()["presets"])
+            try:                            # a model not on the disk: downloaded only from the console (hours, the disk)
+                import profiles as PF
+                why = PF.not_downloaded(PF.current() or {}, name)
+            except Exception:
+                why = None
+            if why:
+                return f"cannot switch: {why}"
             try:
                 h.switches.start(name, when="now", cancel_inflight=False, by="telegram", source="telegram",
                                  restart=name == h.ctl.current())

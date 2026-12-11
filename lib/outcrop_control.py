@@ -122,9 +122,14 @@ def default_preset() -> str | None:
     return None
 
 
-def set_default(name: str, by: str = "cli", source: str = "") -> None:
+def set_default(name: str, by: str = "cli", source: str = "", check: bool = True) -> None:
     if name not in SP.names():
         raise ValueError(f"unknown preset {name!r}; presets: {', '.join(SP.names())}")
+    if check and os.environ.get("OUTCROP_PLATFORM") != "startos":
+        # on Ubuntu the boot only starts it (StartOS's start downloads the boot preset's model first)
+        missing = PF.not_downloaded(SP.load(), name)
+        if missing:
+            raise ValueError(f"{missing}; then make it the boot preset")
     if not boot_unit_installed():
         for n in SP.names():
             if n != name and units.is_enabled(UNIT.format(n)) == "enabled":
@@ -462,13 +467,16 @@ def switch_running() -> bool:
 
 def switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source: str = "", on=None,
            timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False,
-           recheck=None) -> dict:
+           recheck=None, allow_download: bool = False) -> dict:
     """Run preset `name` now (or restart it).  `on(event: dict)` is told about each step.  Returns the switch record.
     never_cancel: an app's switch, which never cancels a running answer: it gives up (SwitchRefused) when the plan says
     the preset would not fit in the RAM free, when `recheck()` (the polite rule, asked again once new requests are
     held) gives a refusal {reason, message}, or when an answer still runs after DRAIN_MAX_S.  An `on` event
     {"type": "committed"} says the switch goes ahead from there.  A switch that fails once the running preset was
-    stopped starts that preset again.
+    stopped starts that preset again.  allow_download: a preset whose model is not on the disk downloads it first
+    (SwitchDeferred) and, with Models to keep at one, the preset switched to becomes the boot preset and the other
+    models are deleted: only for a person's switch in the console or with `outcrop switch` (and the download's own
+    switch), never an app's, a schedule's or Telegram's, which are refused for a model that is not there.
 
     One switch at a time across processes: the console, outcrop and the schedules take a lock on state/switch.lock
     (an flock: the kernel lets go when a process dies, so a crashed switch never blocks the next)."""
@@ -485,7 +493,8 @@ def switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source:
             raise SwitchBusy("another preset switch is running; wait for it to finish")
         try:
             return _switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=on, timeout=timeout,
-                           restart=restart, should_cancel=should_cancel, never_cancel=never_cancel, recheck=recheck)
+                           restart=restart, should_cancel=should_cancel, never_cancel=never_cancel, recheck=recheck,
+                           allow_download=allow_download)
         finally:
             tell_gateway(None)              # however it ended (recorded in the switches table by then)
 
@@ -495,7 +504,7 @@ DRAIN_MAX_S = 600          # how long a switch lets running answers finish befor
 
 def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source: str = "", on=None,
             timeout: float = 1500, restart: bool = False, should_cancel=None, never_cancel: bool = False,
-            recheck=None) -> dict:
+            recheck=None, allow_download: bool = False) -> dict:
     on = on or (lambda ev: None)
     should_cancel = should_cancel or (lambda: False)
     cfg = SP.load()
@@ -503,12 +512,15 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         raise SwitchError(f"unknown preset {name!r}; presets: {', '.join(cfg['presets'])}")
     missing = PF.not_downloaded(cfg, name)
     if missing:
-        if never_cancel:                       # an app's switch never starts a download (hours, and the disk's space)
-            raise SwitchError(missing)
-        info = request_download(name, by=by, source=source)
+        if never_cancel or not allow_download:
+            # only a person's switch in the console or with `outcrop switch` starts a download (hours, the disk's
+            # space, and with one model kept the running one deleted): an app's, a schedule's or Telegram's is refused
+            # (not a failure: no alert)
+            raise SwitchRefused("not_downloaded", missing)
+        info = request_download(name, by=by, source=source, on=on, cancel_inflight=cancel_inflight,
+                                should_cancel=should_cancel)
         on({"type": "download", **info})
         raise SwitchDeferred(info["message"], info)
-    _supersede_download(name)                  # a download asked for another preset no longer switches to it
     t0 = time.time()
     rec = {"started_at": t0, "from": current(), "to": name, "by": by, "phases": [], "ok": False, "error": None}
     phases = rec["phases"]
@@ -599,6 +611,8 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         rec["ended_at"] = time.time()
         _record_switch(rec, source)
         raise SwitchCancelled(rec["error"])
+    if not restart:
+        _supersede_download(name)                          # a download asked for another preset no longer switches to it
     on({"type": "committed"})                              # from here the switch goes ahead
     try:
         # 4. stop
@@ -664,12 +678,12 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
             phase("ready", "Ready")
         phases[-1]["end"] = time.time()
         rec["ok"] = True
-        if PF.packs_mode(cfg) == "one" and not restart:
+        if PF.packs_mode(cfg) == "one" and not restart and allow_download and not never_cancel:
             # Models to keep: one.  The only model on the disk is this one from here: it starts at boot, and the others
             # (the one that ran before, when there was room for both during the download) are deleted
             try:
                 if default_preset() != name:
-                    set_default(name, by=by, source=source)
+                    set_default(name, by=by, source=source, check=False)
                 gone = PF.remove_unwanted(SP.load(), running=name)
                 if gone:
                     rec["removed"] = gone
@@ -796,7 +810,8 @@ def _supersede_download(name: str) -> None:
         _write_download(d)
 
 
-def request_download(name: str, *, by: str = "cli", source: str = "", switch_after: bool = True) -> dict:
+def request_download(name: str, *, by: str = "cli", source: str = "", switch_after: bool = True, on=None,
+                     cancel_inflight: bool = False, should_cancel=None) -> dict:
     """Start downloading preset `name`'s model, to switch to it when it is ready (switch_after).  DownloadRefused when
     the disk cannot hold it (lazy, all: the message names the kept models that could be removed).  With Models to keep
     at one and no room for both, the running preset is stopped and its model deleted first.  Returns
@@ -826,7 +841,21 @@ def request_download(name: str, *, by: str = "cli", source: str = "", switch_aft
     run_pack = ((cfg.get("presets") or {}).get(cur) or {}).get("pack") if cur else None
     if plan["delete_first"]:
         if run_pack in plan["delete_first"]:
-            stopped = stop_all(by=by)
+            # as a switch stops it: new requests held at the gateway, running answers let finish (or cancelled) first
+            gw = gateway("GET", "/state")
+            try:
+                if gw is not None:
+                    _hold_and_drain(name, gw, False, cancel_inflight, lambda *a, **k: None, on or (lambda ev: None),
+                                    should_cancel or (lambda: False), lambda: None)
+                stopped = stop_all(by=by)
+            finally:
+                if _HOLD["id"]:
+                    gateway("POST", "/release", {"hold_id": _HOLD["id"]})
+                _HOLD["id"] = None
+        if boot_pack_of(cfg) in plan["delete_first"]:
+            # (Models to keep: one) the boot preset's model goes: the preset downloading becomes the boot preset, so a
+            # start before the download ends resumes it instead of fetching the deleted model again
+            set_default(name, by=by, source=source, check=False)
         gone = [p for p in plan["delete_first"] if PF.remove_pack(p)]
         if gone:
             audit("pack.remove", f"removed {', '.join(gone)} to make room for {name}'s model (Models to keep: one)",
@@ -858,6 +887,9 @@ def download_status() -> dict | None:
         return None
     unit = DL_UNIT.format(d["preset"])
     st = unit_state(unit)
+    if st not in ("active", "activating") and current() == d["preset"] and PF.pack_ready(d.get("pack") or ""):
+        _write_download(None)                      # its preset runs (it switched, or a start ran it): nothing to show
+        return None
     state = "running" if st in ("active", "activating") else "failed" if st == "failed" else "stopped"
     cfg = SP.load()
     if PF.pack_ready(d.get("pack") or ""):
@@ -871,18 +903,57 @@ def download_status() -> dict | None:
                     else (m.group(3) + m.group(4)).strip())
             break
     total = PF.pack_gb(cfg, d["pack"]) if d.get("pack") else None
-    done = PF._on_disk_gb([d["pack"]]) if d.get("pack") else None
+    done = _download_progress_gb(d.get("pack"), lines) if d.get("pack") else None
+    if d.get("switching") and state == "running":
+        state = "switching"                        # downloaded: its switch runs
     out = {**d, "state": state, "step": step, "done_gb": done, "total_gb": total}
-    if state == "failed":
+    if d.get("switch_error"):
+        out["state"], out["error"] = "failed", f"downloaded, but the switch to {d['preset']} failed: {d['switch_error']}"
+    elif state == "failed":
         out["error"] = " / ".join(m for _, m in lines[-3:] if m.strip())
     return out
 
 
+_ARIA = re.compile(r"\[#\w+ ([\d.]+)([KMGT]i?B)/([\d.]+)([KMGT]i?B)\(")
+_UNIT_GIB = {"KiB": 1 / 2**20, "MiB": 1 / 2**10, "GiB": 1.0, "TiB": 2**10, "KB": 1 / 2**20, "MB": 1 / 2**10, "GB": 1.0,
+             "TB": 2**10}
+
+
+def _download_progress_gb(pack: str, lines: list) -> int:
+    """How much of the pack is downloaded, in GiB: the files checked (.ok), and of the one being fetched what aria2's
+    last progress line says (its files are allocated at their full size at the start, so their size says nothing)."""
+    total = 0.0
+    for p in PF.pack_paths(pack):
+        if p.is_file() and not p.is_symlink() and p.name.endswith(".gguf") and p.with_name(p.name + ".ok").is_file():
+            total += p.stat().st_size / 2**30
+        elif p.is_dir():
+            for f in p.rglob("*.gguf"):
+                if f.is_file() and not f.is_symlink() and f.with_name(f.name + ".ok").is_file():
+                    total += f.stat().st_size / 2**30
+    for _, msg in reversed(lines[-50:]):
+        m = _ARIA.search(msg)
+        if m:
+            if "(100%)" not in msg:
+                total += float(m.group(1)) * _UNIT_GIB.get(m.group(2), 0)
+            break
+    return int(total)
+
+
+def boot_pack_of(cfg: dict) -> str | None:
+    b = default_preset()
+    return ((cfg.get("presets") or {}).get(b) or {}).get("pack") if b else None
+
+
 def resume_download() -> dict | None:
-    """At boot (outcrop boot-start): a download a restart stopped part way starts again, its switch as it was asked
-    (finished files are skipped).  Not one that failed: that waits for the switch to be asked again."""
+    """At boot (outcrop boot-start, setup/outcrop-boot on Ubuntu): a download a restart stopped part way starts again,
+    its switch as it was asked (finished files are skipped; one whose files were all there only makes the switch).  One
+    that failed is tried again (a unit's state does not outlive a reboot, and a network error may have passed).  One whose
+    preset runs already is forgotten."""
     d = _read_download()
-    if not d or PF.pack_ready(d.get("pack") or ""):
+    if not d:
+        return None
+    if current() == d["preset"] or d["preset"] not in SP.names():
+        _write_download(None)
         return None
     unit = DL_UNIT.format(d["preset"])
     if unit_state(unit) in ("active", "activating", "failed"):
@@ -909,16 +980,46 @@ def download_done(name: str) -> dict | None:
     d = _read_download()
     if not d or d["preset"] != name:
         return None
-    _write_download(None)
     audit("pack.download", f"{name}'s model is downloaded", actor=d.get("by") or "cli", source=d.get("source") or "",
           details={"preset": name, "pack": d.get("pack")})
-    if not d.get("switch_after") or current() == name:
+    # its switch, as asked; or, taken back, the start of the boot preset when it is this one and nothing runs (Ubuntu's
+    # boot leaves a preset whose model is downloading to its download)
+    wanted = d.get("switch_after") or (current() is None and default_preset() == name)
+    if not wanted or current() == name:
+        _write_download(None)
         return None
-    return switch(name, by=d.get("by") or "cli", source=d.get("source") or "download")
+    d = {**d, "switch_after": True}
+    _write_download({**d, "switching": True})      # (the status says so; a switch elsewhere meanwhile takes it back)
+    end = time.time() + DONE_WAIT_S
+    while True:                                    # another switch may run at this moment (the console's, a schedule's)
+        d2 = _read_download()
+        if d2 is None or d2.get("preset") != name or not d2.get("switch_after") or current() == name:
+            if d2 is not None and d2.get("preset") == name:
+                _write_download(None)
+            return None                            # taken back, or a new download asked meanwhile takes it from here
+        try:
+            rec = switch(name, by=d.get("by") or "cli", source=d.get("source") or "download", allow_download=True)
+            _write_download(None)
+            return rec
+        except SwitchBusy:
+            if time.time() > end:
+                _write_download({**d, "switching": False, "switch_error": "another switch held the server for "
+                                 f"{DONE_WAIT_S // 60} minutes"})
+                raise
+            time.sleep(5)
+        except SwitchError as e:
+            # the model is there; the switch did not happen (RAM, the engine): said where the download was shown
+            _write_download({**d, "switching": False, "switch_error": str(e).split("\n")[0]})
+            raise
+
+
+DONE_WAIT_S = 1800         # how long a finished download's switch waits for another switch to end
 
 
 def remove_model(pack: str, by: str = "cli", source: str = "") -> None:
     """Delete a kept model to make room (never the running preset's or the boot preset's)."""
+    if switch_running():
+        raise SwitchError("a switch is under way: remove a model once it is done")
     cfg = SP.load()
     ok = {r["pack"] for r in PF.removable_packs(cfg, current())}
     if pack not in ok:

@@ -14,6 +14,10 @@ S=${OUTCROP_STRATA:-$OUTCROP_HOME/src/Strata}
 PY=$S/.venv/bin/python
 export STRATA_GGUF_PY=${STRATA_GGUF_PY:-$OUTCROP_HOME/src/llama.cpp/gguf-py}
 cd "$S"
+# one preparation at a time (the start's, a switch's download): another waits, then finds the outputs and skips them
+mkdir -p "$OUTCROP_HOME/data"
+exec 9>"$OUTCROP_HOME/data/.prep.lock"
+flock 9
 for p in "$@"; do
   case $p in
     mtp)

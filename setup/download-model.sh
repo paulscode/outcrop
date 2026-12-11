@@ -13,7 +13,10 @@ export OUTCROP_HOME
 read -r Q8 PACK < <(PRESET=$PRESET PYTHONPATH="$P/lib" python3 -c 'import os, profiles as P
 c = P.current() or {}
 q8 = P.compose(c["profile"]["name"]).get("common", {}).get("q8_dense", True)
-print(int(bool(q8)), c["presets"][os.environ["PRESET"]]["pack"])')
+pack = str(c["presets"][os.environ["PRESET"]]["pack"])
+print(int(bool(q8)), pack if pack in P.PACK_GB else "")')
+# a pack Outcrop knows (lib/profiles.py PACK_GB), and nothing else: presets.json is the service user's file
+[ -n "${PACK:-}" ] || { echo "preset $PRESET is not in presets.json, or its pack is not one Outcrop knows" >&2; exit 2; }
 SHARED=""
 case $PACK in dense-*|qwen4-*|dsv41-*) ;; *) SHARED=1 ;; esac
 echo "== downloading the $PACK pack for $PRESET${SHARED:+ (with the shared files a Flash-Next pack needs)}"

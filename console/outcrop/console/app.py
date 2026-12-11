@@ -46,7 +46,7 @@ class SwitchRunner:
         return self.cur
 
     def start(self, name: str, *, when: str, cancel_inflight: bool, by: str, source: str, restart: bool = False,
-              never_cancel: bool = False, recheck=None, report=None) -> dict:
+              never_cancel: bool = False, recheck=None, report=None, allow_download: bool = False) -> dict:
         """never_cancel: an app's switch (schedules.SwitchRequests), which never cancels a running answer; recheck():
         the polite rule again once new requests are held (LC.switch); report(state, reason): what became of it, once:
         started (it goes ahead), refused (given up before anything stopped, or another switch held the lock), failed."""
@@ -58,7 +58,7 @@ class SwitchRunner:
                         "when": when, "events": [], "started_at": time.time(), "by": by, "restart": restart,
                         "cancel": threading.Event()}
         threading.Thread(target=self._run, args=(name, when, cancel_inflight, by, source, restart, never_cancel,
-                                                 recheck, report), daemon=True).start()
+                                                 recheck, report, allow_download), daemon=True).start()
         return self.public()
 
     def public(self) -> dict | None:
@@ -86,7 +86,8 @@ class SwitchRunner:
         return bool(cur) and (cur["status"] == "waiting"
                               or (cur["status"] == "running" and cur.get("phase") in (None, "plan", "hold", "drain")))
 
-    def _run(self, name, when, cancel_inflight, by, source, restart, never_cancel=False, recheck=None, report=None):
+    def _run(self, name, when, cancel_inflight, by, source, restart, never_cancel=False, recheck=None, report=None,
+             allow_download=False):
         cur = self.cur                       # this switch's record, even if another starts the moment it ends
         told = False                         # this runner told the gateway it waits (and must say when it gave up)
         reported = []
@@ -137,7 +138,9 @@ class SwitchRunner:
                     emit({"type": "done", "ok": False, "error": "cancelled before it started"})
                     return
                 cur["status"] = "running"
-            kw = {"never_cancel": True, "recheck": recheck} if never_cancel else {}
+            # a person's switch on the Presets page may download a model first (allow_download); a schedule's,
+            # Telegram's or an app's may not
+            kw = {"never_cancel": True, "recheck": recheck} if never_cancel else {"allow_download": allow_download}
             self.ctl.switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=emit, restart=restart,
                             should_cancel=cur["cancel"].is_set, **kw)
             cur["status"] = "done"
@@ -764,7 +767,7 @@ def create_app(opts: Options) -> FastAPI:
             raise HTTPException(400, "when is now or idle")
         restart = name == ctl.current()
         return switches.start(name, when=body.when, cancel_inflight=body.cancel_inflight, by=s.username,
-                              source=ip_of(request), restart=restart)
+                              source=ip_of(request), restart=restart, allow_download=True)
 
     @app.post("/api/downloads/cancel")
     def cancel_download(request: Request, s: auth.Session = Depends(session_dep)):

@@ -25,6 +25,9 @@ declare -A SHA=(
 )
 M=$OUTCROP_HOME/models
 mkdir -p "$M/ngram" "$M/vision"
+# one download at a time (the start's, a switch's): another waits, then finds the files checked and skips them
+exec 9>"$M/.download.lock"
+flock 9
 
 fetch() {  # dir name url sha
   local d=$1 n=$2 u=$3 s=$4

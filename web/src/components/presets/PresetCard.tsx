@@ -33,7 +33,7 @@ function QualityScale({ q }: { q: number | null }) {
 type PackState = ModelsState['packs'][string]
 
 /** Switch now or when idle: the second tap starts it.  A preset whose model is not on the disk downloads it first. */
-function SwitchButton({ p, busy, disabled, model }: { p: Card; busy: boolean; disabled: boolean; model?: PackState }) {
+function SwitchButton({ p, busy, disabled, model, mode }: { p: Card; busy: boolean; disabled: boolean; model?: PackState; mode?: ModelsState['mode'] }) {
   const absent = !!model && !model.on_disk
   const [open, setOpen] = useState(false)
   const [cancel, setCancel] = useState(false)
@@ -53,8 +53,11 @@ function SwitchButton({ p, busy, disabled, model }: { p: Card; busy: boolean; di
         <p className="text-[13px] font-semibold">{p.running ? `Restart ${p.name}?` : `Switch to ${p.name}?`}</p>
         {absent ? (
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            Its model is not on the disk: Outcrop downloads it first (about {model!.gb} GB, which can take hours), and the model that runs keeps
-            answering meanwhile unless the disk cannot hold both. The switch is made when the download ends.
+            Its model is not on the disk: Outcrop downloads it first (about {model!.gb} GB, which can take hours), and the switch is made when the
+            download ends.{' '}
+            {mode === 'one'
+              ? 'Only the model that runs is kept: the one there now is deleted after the switch, and when the disk cannot hold both, it is stopped and deleted before the download, so nothing answers until the download ends.'
+              : 'The model that runs keeps answering meanwhile.'}
           </p>
         ) : (
           <p className="mt-1 text-xs leading-relaxed text-muted">
@@ -78,20 +81,20 @@ function SwitchButton({ p, busy, disabled, model }: { p: Card; busy: boolean; di
   )
 }
 
-/** Delete a kept model to make room: the second tap removes it. */
-function RemoveButton({ pack, gb }: { pack: string; gb: number }) {
+/** Delete a kept model (or what a stopped download left) to make room: the second tap removes it. */
+function RemoveButton({ pack, gb, partial }: { pack: string; gb: number; partial?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm">
-          <Trash2 /> Remove model
+          <Trash2 /> {partial ? 'Remove partial download' : 'Remove model'}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72">
-        <p className="text-[13px] font-semibold">Remove the {pack} model?</p>
+        <p className="text-[13px] font-semibold">{partial ? `Remove what the stopped download of ${pack} left?` : `Remove the ${pack} model?`}</p>
         <p className="mt-1 text-xs leading-relaxed text-muted">
-          It frees about {gb} GB. Every preset that runs it downloads it again when switched to.
+          It frees about {gb} GB. Every preset that runs it downloads it {partial ? 'from the start' : 'again'} when switched to.
         </p>
         <Button
           className="mt-3"
@@ -114,6 +117,7 @@ export function PresetCard({
   switching,
   model,
   downloading,
+  mode,
 }: {
   p: Card
   switching: string | null
@@ -121,6 +125,8 @@ export function PresetCard({
   model?: PackState
   /** a model being downloaded, if any */
   downloading?: ModelDownload | null
+  /** Models to keep */
+  mode?: ModelsState['mode']
 }) {
   const isDownloading = !!downloading && downloading.pack === p.pack && downloading.state === 'running'
   const m = p.measured ?? {}
@@ -221,8 +227,8 @@ export function PresetCard({
         </div>
       </div>
       <div className="mt-auto flex items-center gap-2 border-t border-line px-4 py-3">
-        <SwitchButton p={p} busy={isTarget} disabled={!!switching || isDownloading} model={model} />
-        {model?.removable && !p.running ? <RemoveButton pack={p.pack} gb={model.gb} /> : null}
+        <SwitchButton p={p} busy={isTarget} disabled={!!switching || isDownloading} model={model} mode={mode} />
+        {model?.removable && !p.running ? <RemoveButton pack={p.pack} gb={model.gb} partial={model.partial} /> : null}
         {!p.default ? (
           <Button variant="ghost" size="sm" onClick={() => setDefaultPreset(p.name)}>
             <Star /> Make boot default

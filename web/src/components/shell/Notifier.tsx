@@ -1,5 +1,5 @@
-// Notifies (when turned on in this browser, while the tab is hidden): a switch that finished or failed, and an answer
-// that took more than 2 minutes and has ended (lib/notify.ts).
+// Notifies (when turned on in this browser, while the tab is hidden): a switch that finished, failed, became a model
+// download or found no room for one, and an answer that took more than 2 minutes and has ended (lib/notify.ts).
 
 import { useEffect, useRef } from 'react'
 import { riverStore, switchStore } from '@/lib/live'
@@ -19,6 +19,10 @@ export function Notifier() {
     if (was === null || was === key || !was.startsWith(`${sw.id}:`)) return        // only a change seen happening
     if (sw.status === 'done') notify('switch', `Switched to ${sw.to}`, `Outcrop is ready on ${sw.to}.`, `switch-${sw.id}`)
     else if (sw.status === 'failed') notify('switch', `The switch to ${sw.to} did not finish`, sw.error ?? 'See the Presets page.', `switch-${sw.id}`)
+    // its model was not on the disk: the switch became a download (it is made when the download ends), or no room
+    else if (sw.status === 'downloading')
+      notify('switch', `Downloading ${sw.to}'s model`, 'Outcrop switches to it when the download ends (the Presets page shows it).', `switch-${sw.id}`)
+    else if (sw.status === 'refused') notify('switch', `No room for ${sw.to}'s model`, sw.error ?? 'See the Presets page.', `switch-${sw.id}`)
   }, [sw])
 
   const river = useStore(riverStore)

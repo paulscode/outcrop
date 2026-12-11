@@ -47,7 +47,7 @@ chmod 600 "$STATE"/outcrop.db* "$STATE/pepper" "$STATE/upstream_key" "$STATE/loc
 say "units and the polkit rule"
 render() { sed -e "s#@USER@#$U#g" -e "s#@PROJECT@#$PROJECT#g" -e "s#@OUTCROP_HOME@#$OUTCROP_HOME#g" -e "s#@HOME@#$HOME#g" "$1"; }
 # (not %h in the units: in a system unit that is root's home, not the service user's)
-for unit in outcrop-engine@.service outcrop-ollama-bridge.service outcrop-gateway.service outcrop-boot.service outcrop-console.service \
+for unit in outcrop-engine@.service outcrop-download@.service outcrop-ollama-bridge.service outcrop-gateway.service outcrop-boot.service outcrop-console.service \
             outcrop-tls-renew.service outcrop-tls-renew.timer; do
   [ -f "$PROJECT/systemd/$unit" ] || continue
   render "$PROJECT/systemd/$unit" | sudo tee "/etc/systemd/system/$unit" > /dev/null

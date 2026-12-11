@@ -36,9 +36,10 @@ class Controller:
         LC.set_default(name, by=by, source=source)
 
     def switch(self, name: str, *, cancel_inflight: bool, by: str, source: str, on, restart: bool = False,
-               should_cancel=None, never_cancel: bool = False, recheck=None) -> dict:
+               should_cancel=None, never_cancel: bool = False, recheck=None, allow_download: bool = False) -> dict:
         return LC.switch(name, cancel_inflight=cancel_inflight, by=by, source=source, on=on, restart=restart,
-                         should_cancel=should_cancel, never_cancel=never_cancel, recheck=recheck)
+                         should_cancel=should_cancel, never_cancel=never_cancel, recheck=recheck,
+                         allow_download=allow_download)
 
     def estimate(self, name: str, warm: float | None) -> float | None:
         return LC.estimate_s(name, warm)
@@ -157,7 +158,7 @@ class FakeController(Controller):
             pass
 
     def switch(self, name, *, cancel_inflight, by, source, on, restart=False, should_cancel=None, never_cancel=False,
-               recheck=None):
+               recheck=None, allow_download=False):
         if name not in SP.names():
             raise LC.SwitchError(f"unknown preset {name!r}")
         t0 = time.time()

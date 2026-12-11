@@ -18,6 +18,7 @@ def ctl(home, monkeypatch):  # noqa: F811
     monkeypatch.setattr(LC, "STATE", home / "state")
     monkeypatch.setattr(LC, "SWITCH_LOCK", home / "state" / "switch.lock")
     monkeypatch.setattr(LC, "DOWNLOAD_FILE", home / "state" / "download.json")
+    monkeypatch.setattr(LC, "DEFAULT_FILE", home / "state" / "default_preset")
     calls = {"systemctl": [], "audit": [], "stopped": [], "running": None, "units": {}, "switched": []}
 
     def systemctl(*args, check=True, timeout=180):
@@ -69,6 +70,7 @@ def test_lazy_refuses_a_download_that_does_not_fit_and_names_what_could_go(home,
     for p in ("q2_0", "iq3_xxs"):
         make_pack(home, p)
     (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "ngram.gguf.ok").write_text("ok")   # Flash-Next's shared files, checked
     c = P.current()
     monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
     plan = P.download_plan(c, "qwen4", running="speed")
@@ -83,6 +85,7 @@ def test_one_deletes_the_others_and_the_running_one_only_without_room(home, monk
     install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
     make_pack(home, "q2_0")
     (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "ngram.gguf.ok").write_text("ok")   # Flash-Next's shared files, checked
     c = P.current()
     monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
     plan = P.download_plan(c, "balanced", running="speed")
@@ -97,11 +100,12 @@ def test_a_switch_to_a_missing_model_downloads_it_then_switches(home, monkeypatc
     install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
     make_pack(home, "q2_0")
     (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "ngram.gguf.ok").write_text("ok")   # Flash-Next's shared files, checked
     monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
     ctl["running"] = "speed"
     events = []
     with pytest.raises(LC.SwitchDeferred) as e:
-        LC.switch("qwen4", by="paul", on=events.append)
+        LC.switch("qwen4", by="paul", on=events.append, allow_download=True)
     assert "downloading qwen4's model (about 33 GB)" in str(e.value) and "switches to it when it is ready" in str(e.value)
     assert events[0]["type"] == "download" and events[0]["pack"] == "qwen4-iq4"
     assert ("start", "--no-block", "outcrop-download@qwen4.service") in ctl["systemctl"]
@@ -111,10 +115,11 @@ def test_a_switch_to_a_missing_model_downloads_it_then_switches(home, monkeypatc
     # asked again while it downloads: the same download, nothing started twice
     n = len(ctl["systemctl"])
     assert "downloading already" in LC.request_download("qwen4")["message"] and len(ctl["systemctl"]) == n
-    # an app's switch never starts a download
-    with pytest.raises(LC.SwitchError) as e2:
-        LC.switch("balanced", never_cancel=True, on=lambda ev: None)
-    assert not isinstance(e2.value, LC.SwitchDeferred)
+    # an app's switch never starts a download, nor a schedule's or Telegram's (no allow_download)
+    for kw in ({"never_cancel": True}, {"by": "schedule"}, {"never_cancel": True, "allow_download": True}):
+        with pytest.raises(LC.SwitchError) as e2:
+            LC.switch("balanced", on=lambda ev: None, **kw)
+        assert not isinstance(e2.value, LC.SwitchDeferred)
     # the download's end makes the switch, as the one who asked
     monkeypatch.setattr(LC, "switch", lambda name, **kw: ctl["switched"].append((name, kw.get("by"))) or {"ok": True})
     assert LC.download_done("qwen4") == {"ok": True} and ctl["switched"] == [("qwen4", "paul")]
@@ -140,6 +145,7 @@ def test_one_without_room_stops_the_running_model_and_deletes_it_first(home, mon
     install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
     make_pack(home, "q2_0")
     (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "ngram.gguf.ok").write_text("ok")   # Flash-Next's shared files, checked
     monkeypatch.setattr(P, "disk_free_gb", lambda: 60)
     ctl["running"] = "speed"
     info = LC.request_download("balanced", by="paul")
@@ -183,3 +189,124 @@ def test_what_is_on_the_disk_counts_toward_a_model_pack_s_download(home, monkeyp
     with open(d / P.DENSE_PACKS["qwen4-iq4"]["files"][0], "wb") as f:
         f.truncate(20 * 2**30)                                        # sparse: 20 GiB that take no room
     assert P.pack_need_gb(P.current(), "qwen4-iq4") == P.PACK_GB["qwen4-iq4"] - 20
+
+
+def test_one_that_deleted_the_boot_model_makes_the_download_the_boot_preset(home, monkeypatch, ctl):  # noqa: F811
+    """A start before the download ends resumes it (instead of fetching the deleted model), and keeps its files."""
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "ngram.gguf.ok").write_text("ok")   # Flash-Next's shared files, checked
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 60)
+    monkeypatch.setattr(LC, "default_preset", lambda: (home / "state" / "default_preset").read_text().strip())
+    monkeypatch.setattr(LC, "set_default", lambda name, by="cli", source="", check=True: (home / "state" / "default_preset")
+                        .write_text(name + "\n"))
+    ctl["running"] = "speed"
+    LC.request_download("balanced", by="paul")
+    assert P.boot_preset(P.current()) == "balanced" and P.boot_pack(P.current()) == "iq3_xxs"
+    make_pack(home, "iq3_xxs")                                        # (part of it, as far as remove_unwanted cares)
+    assert "iq3_xxs" not in P.remove_unwanted(P.current())
+
+
+def test_resume_makes_a_switch_a_finished_download_never_made(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("balanced", by="paul")
+    make_pack(home, "iq3_xxs")                                        # downloaded; download-done never ran (a crash)
+    ctl["units"]["outcrop-download@balanced.service"] = "inactive"
+    assert LC.resume_download()["preset"] == "balanced"               # the unit again: it finds the files, and switches
+    # once its preset runs, the download is over: nothing to show, nothing to resume
+    ctl["units"]["outcrop-download@balanced.service"] = "inactive"
+    ctl["running"] = "balanced"
+    assert LC.download_status() is None and LC.resume_download() is None
+
+
+def test_a_finished_download_waits_for_another_switch_to_end(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("balanced", by="paul")
+    tries = []
+
+    def busy_then_ok(name, **kw):
+        tries.append(name)
+        if len(tries) < 3:
+            raise LC.SwitchBusy("another preset switch is running")
+        return {"ok": True}
+    monkeypatch.setattr(LC, "switch", busy_then_ok)
+    monkeypatch.setattr(LC.time, "sleep", lambda s: None)
+    assert LC.download_done("balanced") == {"ok": True} and tries == ["balanced"] * 3
+
+
+def test_a_machine_with_no_model_left_still_knows_what_is_missing(home, monkeypatch):  # noqa: F811
+    """One model kept and deleted for a download: no pack is ready, yet a switch must still see the model missing
+    (only a home without a models folder, the tests and the dev stack, has nothing to say)."""
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    assert P.not_downloaded(P.current(), "speed") is None              # no models folder at all
+    (home / "models" / "ngram").mkdir(parents=True)
+    assert "only the one that runs" in P.not_downloaded(P.current(), "speed")
+
+
+def test_shared_files_count_only_when_checked(home, monkeypatch):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    (home / "models" / "ngram").mkdir(parents=True)                    # (download-models.sh makes it every run)
+    assert P.pack_need_gb(P.current(), "q2_0") == P.PACK_GB["q2_0"] + P.SHARED_GB
+    (home / "models" / "ngram" / "x.gguf.ok").write_text("ok")
+    assert P.pack_need_gb(P.current(), "q2_0") == P.PACK_GB["q2_0"]
+
+
+def test_partial_downloads_can_be_removed_but_not_the_one_downloading(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    d = home / "models" / "qwen4"
+    d.mkdir(parents=True)
+    with open(d / P.DENSE_PACKS["qwen4-iq4"]["files"][0], "wb") as f:
+        f.truncate(5 * 2**30)                                         # a stopped download's file, allocated
+    rm = {r["pack"]: r for r in P.removable_packs(P.current(), running="speed")}
+    assert rm["qwen4-iq4"]["partial"] and rm["qwen4-iq4"]["gb"] == 5
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("qwen4", by="paul")                           # downloading now: not removable, not fetched twice
+    assert "qwen4-iq4" not in {r["pack"] for r in P.removable_packs(P.current(), running="speed")}
+    settings("all")
+    assert "qwen4-iq4" not in P.packs_in_order(P.current())[1]
+    LC.cancel_download()
+    monkeypatch.setattr(LC, "switch_running", lambda: True)
+    with pytest.raises(LC.SwitchError, match="a switch is under way"):
+        LC.remove_model("qwen4-iq4")
+
+
+def test_schedules_and_telegram_are_refused_not_failed(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    with pytest.raises(LC.SwitchRefused) as e:
+        LC.switch("balanced", by="schedule", on=lambda ev: None)
+    assert e.value.reason == "not_downloaded" and not ctl["systemctl"]
+
+
+def test_a_failed_switch_after_a_download_is_shown(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("balanced", by="paul")
+
+    def fails(name, **kw):
+        raise LC.SwitchError("balanced stopped while starting (failed)\nLast lines: ...")
+    monkeypatch.setattr(LC, "switch", fails)
+    with pytest.raises(LC.SwitchError):
+        LC.download_done("balanced")
+    st = LC.download_status()
+    assert st["state"] == "failed" and "the switch to balanced failed: balanced stopped while starting" in st["error"]
+
+
+def test_progress_counts_checked_files_and_aria2_s_own_count(home, monkeypatch):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    d = home / "models" / "qwen4"
+    d.mkdir(parents=True)
+    f1, f2 = (d / P.DENSE_PACKS["qwen4-iq4"]["files"][i] for i in (0, 1))
+    for f, gib in ((f1, 3), (f2, 11)):
+        with open(f, "wb") as fh:
+            fh.truncate(gib * 2**30)                                  # both allocated at their full size
+    (d / (f1.name + ".ok")).write_text("ok")                          # only the first checked
+    lines = [(0.0, " *** Download Progress Summary ***"), (0.0, "[#2089b0 4.5GiB/11.0GiB(40%) CN:16 DL:110MiB]")]
+    assert LC._download_progress_gb("qwen4-iq4", lines) == 7          # 3 checked + 4.5 of the one being fetched
