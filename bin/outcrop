@@ -295,7 +295,8 @@ def show_switch(ev, state):
 def do_switch(name, cancel=False, restart=False):
     state = {}
     try:
-        LC.switch(name, cancel_inflight=cancel, by="cli", restart=restart, on=lambda ev: show_switch(ev, state))
+        LC.switch(name, cancel_inflight=cancel, by="cli", restart=restart, on=lambda ev: show_switch(ev, state),
+                  allow_download=True)
     except LC.SwitchDeferred as e:
         print(f"{Y}{e}{X}\n  `outcrop models` shows the download; `outcrop models cancel` stops it")
         return None
