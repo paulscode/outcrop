@@ -44,9 +44,11 @@ RUN /outcrop/setup/fetch-sources.sh /build/src && mv /build/src/Strata /opt/stra
 # (dotprod + fp16 + i8mm), and the CUDA libraries the engine loads copied beside it ($ORIGIN), so the run-time image
 # needs no toolkit.  Outcrop's patches change nothing here: the Maxwell ones are gated to sm_52, 0007 changes only the
 # page-locking of a RAM tier (the GB10 reads its experts from the file in place and keeps none), and 0008-0009 are
-# switches its profile leaves off.  No DeepSeek engine.
+# switches its profile leaves off.  With Strata's DeepSeek-V4.1 engine (strata-dsv41, beside the engine; COMMIT is what
+# it prints with --version, the tree having no .git).
 RUN cp -a /build/src/llama.cpp /build/llama-spark \
-    && cd /opt/strata && BUILD_DSV41=0 STRATA_GGML_DIR=/build/llama-spark OUT=/opt/outcrop-engine/bin \
+    && . /outcrop/setup/pins.env \
+    && cd /opt/strata && BUILD_DSV41=1 COMMIT="$STRATA_COMMIT" STRATA_GGML_DIR=/build/llama-spark OUT=/opt/outcrop-engine/bin \
          BUILD=/build/spark BUILD_VISION_DIR=/build/spark-vision spark/build_engine.sh
 RUN python3 -m venv /opt/strata/.venv && /opt/strata/.venv/bin/pip install --no-cache-dir -q -r /opt/strata/requirements.txt
 
