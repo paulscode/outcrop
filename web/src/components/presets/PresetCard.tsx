@@ -1,8 +1,8 @@
-import { Clock, Loader2, Play, RotateCcw, Star, Zap } from 'lucide-react'
+import { Clock, Download, Loader2, Play, RotateCcw, Star, Trash2, Zap } from 'lucide-react'
 import { useState } from 'react'
-import { setDefaultPreset, switchPreset } from '@/lib/actions'
+import { removeModel, setDefaultPreset, switchPreset } from '@/lib/actions'
 import { ago, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
-import type { PresetCard as Card } from '@/lib/types'
+import type { PresetCard as Card, ModelDownload, ModelsState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/controls'
@@ -30,8 +30,11 @@ function QualityScale({ q }: { q: number | null }) {
   )
 }
 
-/** Switch now or when idle: the second tap starts it. */
-function SwitchButton({ p, busy, disabled }: { p: Card; busy: boolean; disabled: boolean }) {
+type PackState = ModelsState['packs'][string]
+
+/** Switch now or when idle: the second tap starts it.  A preset whose model is not on the disk downloads it first. */
+function SwitchButton({ p, busy, disabled, model }: { p: Card; busy: boolean; disabled: boolean; model?: PackState }) {
+  const absent = !!model && !model.on_disk
   const [open, setOpen] = useState(false)
   const [cancel, setCancel] = useState(false)
   const go = async (when: 'now' | 'idle') => {
@@ -42,15 +45,22 @@ function SwitchButton({ p, busy, disabled }: { p: Card; busy: boolean; disabled:
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant={p.running ? 'secondary' : 'primary'} size="sm" disabled={disabled} loading={busy} data-testid={`switch-${p.name}`}>
-          {busy ? null : p.running ? <RotateCcw /> : <Play />}
-          {p.running ? 'Restart' : 'Switch'}
+          {busy ? null : p.running ? <RotateCcw /> : absent ? <Download /> : <Play />}
+          {p.running ? 'Restart' : absent ? 'Download & switch' : 'Switch'}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72">
         <p className="text-[13px] font-semibold">{p.running ? `Restart ${p.name}?` : `Switch to ${p.name}?`}</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted">
-          About {dur(p.estimate_s)}. New requests wait at the gateway meanwhile, and {p.name} answers them.
-        </p>
+        {absent ? (
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            Its model is not on the disk: Outcrop downloads it first (about {model!.gb} GB, which can take hours), and the model that runs keeps
+            answering meanwhile unless the disk cannot hold both. The switch is made when the download ends.
+          </p>
+        ) : (
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            About {dur(p.estimate_s)}. New requests wait at the gateway meanwhile, and {p.name} answers them.
+          </p>
+        )}
         <div className="mt-3 grid grid-cols-2 gap-2">
           <Button variant="primary" size="sm" onClick={() => go('now')} data-testid="switch-now">
             Now
@@ -68,7 +78,51 @@ function SwitchButton({ p, busy, disabled }: { p: Card; busy: boolean; disabled:
   )
 }
 
-export function PresetCard({ p, switching }: { p: Card; switching: string | null }) {
+/** Delete a kept model to make room: the second tap removes it. */
+function RemoveButton({ pack, gb }: { pack: string; gb: number }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm">
+          <Trash2 /> Remove model
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72">
+        <p className="text-[13px] font-semibold">Remove the {pack} model?</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted">
+          It frees about {gb} GB. Every preset that runs it downloads it again when switched to.
+        </p>
+        <Button
+          className="mt-3"
+          variant="primary"
+          size="sm"
+          onClick={() => {
+            setOpen(false)
+            void removeModel(pack)
+          }}
+        >
+          Remove
+        </Button>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function PresetCard({
+  p,
+  switching,
+  model,
+  downloading,
+}: {
+  p: Card
+  switching: string | null
+  /** its pack on the disk or not (absent: the console could not tell) */
+  model?: PackState
+  /** a model being downloaded, if any */
+  downloading?: ModelDownload | null
+}) {
+  const isDownloading = !!downloading && downloading.pack === p.pack && downloading.state === 'running'
   const m = p.measured ?? {}
   const warm = p.warm
   const warmWord = warm === null ? 'unknown' : warm > 0.8 ? 'warm' : warm > 0.3 ? 'partly warm' : 'cold'
@@ -99,6 +153,16 @@ export function PresetCard({ p, switching }: { p: Card; switching: string | null
             {isTarget ? (
               <Badge tone="warn">
                 <Loader2 className="animate-spin" aria-hidden /> starting
+              </Badge>
+            ) : null}
+            {model && !model.on_disk && !isDownloading ? (
+              <Tip content="Its model is not on the disk: switching to it downloads it first">
+                <Badge>not downloaded · {model.gb} GB</Badge>
+              </Tip>
+            ) : null}
+            {isDownloading ? (
+              <Badge tone="warn">
+                <Download aria-hidden /> downloading
               </Badge>
             ) : null}
             {p.default ? (
@@ -157,7 +221,8 @@ export function PresetCard({ p, switching }: { p: Card; switching: string | null
         </div>
       </div>
       <div className="mt-auto flex items-center gap-2 border-t border-line px-4 py-3">
-        <SwitchButton p={p} busy={isTarget} disabled={!!switching} />
+        <SwitchButton p={p} busy={isTarget} disabled={!!switching || isDownloading} model={model} />
+        {model?.removable && !p.running ? <RemoveButton pack={p.pack} gb={model.gb} /> : null}
         {!p.default ? (
           <Button variant="ghost" size="sm" onClick={() => setDefaultPreset(p.name)}>
             <Star /> Make boot default

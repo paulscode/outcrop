@@ -81,6 +81,26 @@ export async function cancelWaitingSwitch() {
   }
 }
 
+export async function cancelDownload() {
+  try {
+    const r = await api.post<{ preset: string }>('/api/downloads/cancel')
+    void queryClient.invalidateQueries({ queryKey: qk.presets })
+    toast(`Stopped downloading ${r.preset}'s model`, { description: 'Its finished files are kept: switching to it again resumes the download.' })
+  } catch (e) {
+    fail('Cancelling the download', e)
+  }
+}
+
+export async function removeModel(pack: string) {
+  try {
+    await api.post(`/api/models/${encodeURIComponent(pack)}/remove`)
+    void queryClient.invalidateQueries({ queryKey: qk.presets })
+    toast.success(`Removed the ${pack} model`, { description: 'Switching to a preset that runs it downloads it again.' })
+  } catch (e) {
+    fail('Removing the model', e)
+  }
+}
+
 export async function setDefaultPreset(name: string) {
   try {
     await api.put('/api/presets/default', { name })

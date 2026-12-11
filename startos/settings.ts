@@ -9,13 +9,13 @@ export type Settings = {
   exact_answers: 'off' | 'on'
   context: 'profile' | '131072' | '262144'
   dense_slots: '1' | '4'
-  packs: 'all' | 'boot'
+  packs: 'lazy' | 'one' | 'all'
   app_switch: 'no' | 'idle'
   boot_preset: string
 }
 
 /** The settings a running Outcrop takes only when it restarts (app_switch applies at once, the boot preset at the next
- *  start). */
+ *  start).  Models to keep: its start removes what one no longer keeps, and with all downloads the others. */
 export const RESTARTS: (keyof Settings)[] = [
   'exact_answers',
   'context',

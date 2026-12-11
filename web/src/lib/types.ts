@@ -477,6 +477,30 @@ export interface PresetsResponse {
   current: string | null
   default: string | null
   switch: SwitchState | null
+  /** a preset's model being downloaded (a switch to it found it missing), or null */
+  download: ModelDownload | null
+  /** Models to keep, the disk, and each pack: on the disk or not, its size, whether it may be removed */
+  models: ModelsState
+}
+
+export interface ModelDownload {
+  preset: string
+  pack: string
+  need_gb: number
+  switch_after: boolean
+  state: 'running' | 'failed' | 'done' | 'stopped'
+  step: string | null
+  done_gb: number | null
+  total_gb: number | null
+  started_at: number
+  stopped?: string[]
+  error?: string
+}
+
+export interface ModelsState {
+  mode: 'lazy' | 'one' | 'all'
+  free_gb: number
+  packs: Record<string, { gb: number; on_disk: boolean; removable: boolean }>
 }
 
 export interface SwitchEvent {
@@ -519,7 +543,7 @@ export interface SwitchState {
   id: string
   to: string
   from: string | null
-  status: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'
+  status: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled' | 'downloading' | 'refused'
   when: 'now' | 'idle'
   events: SwitchEvent[]
   last?: SwitchEvent
@@ -528,6 +552,8 @@ export interface SwitchState {
   by: string
   restart: boolean
   error?: string
+  download?: ModelDownload
+  removable?: Array<{ pack: string; gb: number; presets: string[] }>
 }
 
 export interface SwitchRecord {

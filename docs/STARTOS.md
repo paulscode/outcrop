@@ -15,7 +15,7 @@ Either of two kinds of machine:
 | Driver | [startos-nvidia-legacy](https://github.com/paulscode/startos-nvidia-legacy): StartOS's own NVIDIA edition supports only newer cards | comes with StartOS |
 | CPU | x86-64 with AVX2 (Intel Haswell, AMD Zen and newer) | the GB10's own |
 | RAM | 32 GB or more (see "Memory" below) | the 128 GB it has |
-| Disk | about 230 GB (32 GB of RAM) to 340 GB (64 GB and more) free for the service; about 120 GB keeping one model pack ("Models to keep" below) | about 350 GB free; about 100 GB keeping one model pack |
+| Disk | about 120 GB for the boot preset's model, more for each model you switch to ("Models to keep" below): 230 GB (32 GB of RAM) to 340 GB (64 GB and more) for every one | about 100 GB for the boot preset's model; 350 GB with DeepSeek's |
 | Presets | speed, balanced and quality, by RAM | quality (IQ3_S) with a 262K context, and deepseek (DeepSeek-V4.1-Flash) |
 
 StartOS offers Outcrop only to servers with such a GPU, CPU and RAM, and each architecture gets its own package. A
@@ -28,8 +28,8 @@ sideloaded package installs anywhere, but its engine starts only on hardware a [
    copy button), and **Configure** changes it.
 2. Start the service. The first start downloads the model files for your hardware profile, checks them, and prepares
    them: about 110 GB with 32 GB of RAM or 85 GB on a GB10 for the boot preset, from about 20 minutes to several hours
-   depending on your internet. The other presets' packs download after the boot preset has started (on a GB10,
-   DeepSeek's 242 GB). The
+   depending on your internet. The other presets' models download when you first switch to them ("Models to keep"
+   below). The
    **Models** health check shows the file it is on. An interrupted download resumes where it stopped. When the disk is
    too small for every model pack of the profile, Outcrop keeps only the boot preset's, and a notification says so.
 3. While it downloads, open the **Web console**, sign in with that password, and make a token for each app
@@ -108,7 +108,7 @@ the SDK 4.1.0's types and source only): that an address entry without a port mea
 
 A server with two M6000s (or M40s) also gets `dense`: Qwen3.8-27B through llama.cpp, both cards on every layer, 22 to 35
 tok/s with drafts and its full 262K context, needing almost no RAM; long prompts read 3 to 5 times slower than with the
-Flash-Next presets. Its files (about 32 GB) download with the other packs. **Configure** has **Dense model:
+Flash-Next presets. Its files (about 32 GB) download when you first switch to it. **Configure** has **Dense model:
 conversations at once**: one at a time with drafts (the default), or four at once without them. While it runs, the
 Overview shows the two cards working together, each step of the drafts, and how deep the conversation is.
 A two-card server set up with an earlier version gets the preset with **Update hardware settings**.
@@ -119,7 +119,7 @@ Every M6000 server also gets `qwen4`: Qwen4-35B-A3B through the same llama.cpp s
 its own MTP head, the quickest of the presets to a correct answer in our tests. On one card it has 131,072 tokens of
 context; on two, each card takes half its layers and it has its full 262,144 at the same speed. It reads long prompts
 more slowly than the Flash-Next presets (84 to 109 tok/s past 100K tokens) and needs little RAM: its 11.5 GB n-gram
-table is read from the disk as it goes. Its files (about 33 GB) download with the other packs. A server set up with an
+table is read from the disk as it goes. Its files (about 33 GB) download when you first switch to it. A server set up with an
 earlier version gets the preset with **Update hardware settings**.
 
 ## The deepseek preset (the GB10)
@@ -128,8 +128,8 @@ A GB10 also gets `deepseek`: DeepSeek-V4.1-Flash, a far larger model (763B param
 Strata's own DeepSeek engine. It writes 16 to 34 tok/s once warm (more slowly for the first answers after it starts) and
 reads short prompts at about 390 tok/s (long ones far more slowly: about 100 tok/s past 40,000 tokens), with 131,072
 tokens of context and pictures. It takes the whole memory, reading what
-does not fit from the disk, and its files are a 242 GB download, which runs after the boot preset has started; a switch
-to it before then says it is not downloaded yet. A GB10 set up with an earlier version gets the preset with **Update
+does not fit from the disk, and its files are a 242 GB download, made when you first switch to it ("Models to keep"
+below). A GB10 set up with an earlier version gets the preset with **Update
 hardware settings**.
 
 ## The model at start, and apps switching it
@@ -152,14 +152,24 @@ start again.
 ## Models to keep
 
 Each preset runs a model pack: with its prepared files, about 77 GB for `speed`'s, 94 GB for `balanced`'s and 109 GB for
-`quality`'s, beside 35 GB that every pack shares. **Configure** has **Models to keep**:
+`quality`'s, beside 35 GB that the Flash-Next packs share; 33 GB for Qwen4's and 242 GB for DeepSeek's. **Configure**
+has **Models to keep**:
 
-- **Every pack the hardware profile offers** (the default): switching between presets takes a minute or two.
-- **Only the boot preset's**, for a small disk (about 120 GB with `speed`): only that preset runs, and the console
-  refuses a switch to another, saying why. To change preset, make another one the boot preset (**Model at start**
-  under Configure, the console's Presets page or `outcrop default NAME`) and restart Outcrop: the start removes the old pack, then downloads the new one.
+- **Each model as it is first chosen, then kept** (the default): the first start downloads the boot preset's model.
+  Switching to another preset in the console (or with `outcrop switch`) downloads its model first: the model that runs
+  keeps answering, the Presets page shows the download (and can stop it), and the switch is made when it ends. Every
+  model downloaded stays, so switching back takes a minute or two. When the disk cannot hold the next one, the switch is
+  refused, naming the kept models you could remove (**Remove model** on the Presets page, `outcrop models remove PACK`).
+- **Only the model that runs**, for a small disk (about 120 GB with `speed`): a switch downloads the new model and
+  deletes the old one, and the preset switched to becomes the **Model at start**. When the disk cannot hold both during
+  the download, the old model is stopped and deleted first, so nothing answers until the download ends; the console says
+  so before you confirm.
+- **Every model of the hardware profile**: all of them download in the background after the boot preset starts, as far
+  as the disk holds them, and again when an update or new hardware adds a preset.
 
-Outcrop chooses the second at the first start when the disk is too small for every pack, with 10% to spare.
+An app allowed to switch the model never starts a download: a switch it asks for to a model that is not on the disk is
+refused. A download stopped part way resumes when that preset is chosen again. `outcrop models` lists the models, their
+sizes and a download under way.
 
 ## When the RAM or the GPU changes
 

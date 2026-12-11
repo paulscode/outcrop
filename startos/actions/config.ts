@@ -76,15 +76,16 @@ export const inputSpec = InputSpec.of({
   packs: Value.select({
     name: i18n('Models to keep'),
     description: i18n(
-      'Each preset runs a model pack: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s, about 242 GB for DeepSeek’s. Keeping every pack the hardware profile offers lets you switch between its presets in a minute or two. Keeping only the boot preset’s pack fits a smaller disk (about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is too small for every pack.',
+      'Each preset runs a model: 80 to 110 GB for Flash-Next’s, about 33 GB for Qwen4’s, about 242 GB for DeepSeek’s. As they are chosen (the default): the first start downloads the boot preset’s model, and switching to another preset in the console downloads its model first, while the one that runs keeps answering, then switches; every model downloaded stays, so switching back is quick, and a download that does not fit is refused, naming the kept models you could remove. Only the model that runs: the least disk; a switch downloads the new model and deletes the old one (when the disk cannot hold both, nothing answers until the download ends), and the preset switched to becomes the Model at start. Every model: all of them download in the background after the boot preset starts, as far as the disk holds them, and again when an update or new hardware adds a preset.',
     ),
     footnote: i18n(
-      'Keep every pack unless the disk is small. A change takes effect when Outcrop starts next: it restarts now.',
+      'As they are chosen suits most servers. A change takes effect when Outcrop starts next: it restarts now.',
     ),
-    default: 'all',
+    default: 'lazy',
     values: {
-      all: i18n('Every pack the hardware profile offers (recommended)'),
-      boot: i18n('Only the boot preset’s: less disk, one preset at a time'),
+      lazy: i18n('Each model as it is first chosen, then kept (recommended)'),
+      one: i18n('Only the model that runs: the least disk'),
+      all: i18n('Every model of the hardware profile, in advance'),
     },
   }),
   // the boot preset: the same as the console's Presets page and `outcrop default`
@@ -100,7 +101,7 @@ export const inputSpec = InputSpec.of({
         'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality); qwen4, Qwen4-35B-A3B, which writes faster and reaches a correct answer sooner but reads long prompts more slowly; or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.',
       ),
       footnote: i18n(
-        'It takes effect when Outcrop starts next; nothing restarts now. With Models to keep set to the boot preset’s only, the next start downloads its pack.',
+        'It takes effect when Outcrop starts next; nothing restarts now. If its model is not on the disk, the next start downloads it first.',
       ),
       default: names[0] ?? FIRST_START,
       values:

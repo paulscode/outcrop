@@ -1,0 +1,93 @@
+import { AlertTriangle, Download, HardDrive, Trash2, X } from 'lucide-react'
+import { cancelDownload, removeModel } from '@/lib/actions'
+import { ago } from '@/lib/format'
+import type { ModelDownload, ModelsState, SwitchState } from '@/lib/types'
+import { Button } from '../ui/button'
+import { Panel } from '../ui/misc'
+
+const MODE_WORDS: Record<ModelsState['mode'], string> = {
+  lazy: 'each model as it is first chosen, then kept',
+  one: 'only the model that runs',
+  all: 'every model of the hardware profile',
+}
+
+/** A preset's model being downloaded because a switch to it found it missing: progress, and a way to stop it. */
+export function DownloadPanel({ d }: { d: ModelDownload }) {
+  const total = d.total_gb ?? d.need_gb
+  const done = Math.min(d.done_gb ?? 0, total)
+  const share = total ? done / total : 0
+  const failed = d.state === 'failed'
+  const stopped = d.state === 'stopped'           // a restart stopped it: the next start resumes it
+  return (
+    <Panel className="p-4" data-testid="model-download">
+      <div className="flex items-start gap-3">
+        {failed ? <AlertTriangle className="mt-0.5 size-4 text-error" aria-hidden /> : <Download className="mt-0.5 size-4 text-warn" aria-hidden />}
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold">
+            {failed ? `Downloading ${d.preset}'s model stopped` : `Downloading ${d.preset}'s model`}
+            <span className="font-normal text-faint"> · {d.pack}, about {total} GB · started {ago(d.started_at)}</span>
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            {failed
+              ? `${d.error ?? 'It ended with an error.'} Switching to ${d.preset} again resumes it; the finished files are kept.`
+              : stopped
+                ? `It was interrupted (Outcrop restarted): the next start resumes it, or switch to ${d.preset} again now.`
+                : d.switch_after
+                ? `Outcrop switches to ${d.preset} when it is ready${d.stopped?.length ? '' : '; the model that runs keeps answering meanwhile'}.`
+                : `Another preset was chosen since: it finishes the download, and does not switch.`}
+            {d.stopped?.length ? ` ${d.stopped.join(', ')} was stopped and its model deleted to make room: nothing answers until then.` : ''}
+          </p>
+          {!failed ? (
+            <div className="mt-3 grid gap-1">
+              <div className="h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label="downloaded, in GB">
+                <div className="h-full rounded-full bg-warn transition-[width]" style={{ width: `${Math.round(share * 100)}%` }} />
+              </div>
+              <p className="num text-[11px] text-faint">
+                {done} of about {total} GB{d.step ? ` · ${d.step}` : ''}
+              </p>
+            </div>
+          ) : null}
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => cancelDownload()} data-testid="cancel-download">
+          <X /> {failed ? 'Dismiss' : 'Stop'}
+        </Button>
+      </div>
+    </Panel>
+  )
+}
+
+/** A switch refused because the disk has no room for the model: what could be removed to make room. */
+export function NoRoomPanel({ sw, onDismiss }: { sw: SwitchState; onDismiss: () => void }) {
+  return (
+    <Panel className="p-4" data-testid="no-room">
+      <div className="flex items-start gap-3">
+        <HardDrive className="mt-0.5 size-4 text-error" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold">No room for {sw.to}'s model</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">{sw.error}</p>
+          {sw.removable?.length ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {sw.removable.map((r) => (
+                <Button key={r.pack} variant="secondary" size="sm" onClick={() => removeModel(r.pack)}>
+                  <Trash2 /> Remove {r.pack} ({r.gb} GB{r.presets.length ? `: ${r.presets.join(', ')}` : ''})
+                </Button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <Button variant="ghost" size="sm" onClick={onDismiss} aria-label="Dismiss">
+          <X />
+        </Button>
+      </div>
+    </Panel>
+  )
+}
+
+/** Models to keep, in one line, with the free disk. */
+export function ModelsLine({ m }: { m: ModelsState }) {
+  return (
+    <p className="text-xs text-faint">
+      Models kept: {MODE_WORDS[m.mode]} (Settings, Models to keep) · {m.free_gb} GB free
+    </p>
+  )
+}

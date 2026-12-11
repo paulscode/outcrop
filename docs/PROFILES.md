@@ -47,7 +47,7 @@ the top of what llama.cpp with tandem.cpp's patches measured on the same machine
 prompt); long prompts read far more slowly than the quality preset's (160 tok/s at 23K tokens, 95 to 110 at 46K to 87K;
 [FINDINGS.md](FINDINGS.md)).
 It takes the whole memory, so it runs alone like every preset, and starts in about 80 seconds. Its pack (`dsv41-iq2`)
-is a 242 GB download; like every pack other than the boot preset's, it downloads after the boot preset has started.
+is a 242 GB download, made when the preset is first switched to ("Models to keep" below).
 
 What changes with RAM, and why:
 
@@ -121,13 +121,25 @@ error, since a profile made for more RAM, or for two cards, can promise more tha
 by itself before every start, and the **Update hardware settings** action takes a bigger one ([STARTOS.md](STARTOS.md)).
 [FINDINGS.md](FINDINGS.md) has what each RAM size gave on one server.
 
-## Keeping one model pack
+## Models to keep
 
-The setting **Models to keep** (`outcrop setting packs boot`, the console's Settings page, Configure on StartOS) keeps
-only the boot preset's pack instead of every pack the profile offers: about 120 GB for `speed`'s instead of 230 GB for
-the 32 GB profile's two. Only that preset runs (`outcrop list` marks the others, and a switch to them is refused);
-choosing another boot preset and running `./setup.sh` (or restarting Outcrop on StartOS) removes the old pack and
-downloads the new one. The install chooses it by itself when the disk is too small for every pack, with 10% to spare.
+The setting **Models to keep** (`outcrop setting packs ...`, the console's Settings page, Configure on StartOS) says which
+model packs stay on the disk:
+
+- `lazy` (the default): the install downloads the boot preset's pack; a switch to another preset (the console, `outcrop
+  switch`, a schedule) downloads its pack first, as the unit `outcrop-download@PRESET`, while the running model keeps
+  answering, then switches. What is downloaded stays. A download the disk cannot hold (with 10 GB to spare) is refused,
+  naming the kept packs that could be removed (`outcrop models remove PACK`, the Presets page).
+- `one`: only the running preset's pack. A switch downloads the new pack beside it when the disk holds both (then
+  deletes the old one), else stops the running preset and deletes its pack first; the preset switched to becomes the
+  boot preset. About 120 GB for `speed`'s instead of 230 GB for the 32 GB profile's.
+- `all`: every pack of the profile. On StartOS they download in the background after the boot preset starts, as far as
+  the disk holds them; on Ubuntu `./setup.sh` downloads them. A disk too small for all of them at the install moves the
+  setting to `lazy`, with a notice.
+
+An app's switch (the `switch` scope) never starts a download: it is refused with `not_downloaded`. `outcrop models`
+shows the packs, their sizes, the free disk and a download under way; `outcrop models cancel` stops it (switching to
+the preset again resumes it).
 
 ## What a profile file holds
 

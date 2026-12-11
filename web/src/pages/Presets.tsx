@@ -1,6 +1,7 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { CheckCircle2, FileCode2, History, Layers, XCircle } from 'lucide-react'
 import { useState } from 'react'
+import { DownloadPanel, ModelsLine, NoRoomPanel } from '@/components/presets/Downloads'
 import { PresetEditor } from '@/components/presets/Editor'
 import { LaunchSequence, useSwitch } from '@/components/presets/LaunchSequence'
 import { PresetCard } from '@/components/presets/PresetCard'
@@ -81,12 +82,17 @@ function SwitchHistory() {
 export default function Presets() {
   const search = useSearch({ strict: false }) as { tab?: string }
   const navigate = useNavigate()
-  const { data, isLoading } = usePresets()
+  // while a model downloads, its progress every five seconds
+  const { data, isLoading } = usePresets({ refetchInterval: (q) => (q.state.data?.download?.state === 'running' ? 5000 : false) })
   const sw = useSwitch(data?.switch)
   const now = useNow(5000)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const active = sw && (sw.status === 'running' || sw.status === 'waiting')
-  const recent = sw && !active && sw.ended_at && now - sw.ended_at < 15 * 60 && dismissed !== sw.id
+  // a switch that became a download (its model was not on the disk) is shown by the download's panel; one refused for
+  // lack of room by its own panel, with what could be removed
+  const recent =
+    sw && !active && sw.status !== 'downloading' && sw.status !== 'refused' && sw.ended_at && now - sw.ended_at < 15 * 60 && dismissed !== sw.id
+  const noRoom = sw && sw.status === 'refused' && sw.ended_at && now - sw.ended_at < 15 * 60 && dismissed !== sw.id
   const tab = search.tab === 'editor' || search.tab === 'history' ? search.tab : 'presets'
   const ctx262 = data?.presets.filter((p) => p.context <= 262144) ?? []
   const ctx1m = data?.presets.filter((p) => p.context > 262144) ?? []
@@ -94,6 +100,8 @@ export default function Presets() {
   return (
     <div className="grid gap-4">
       {sw && (active || recent) ? <LaunchSequence sw={sw} onDismiss={() => setDismissed(sw.id)} /> : null}
+      {data?.download ? <DownloadPanel d={data.download} /> : null}
+      {sw && noRoom ? <NoRoomPanel sw={sw} onDismiss={() => setDismissed(sw.id)} /> : null}
       <Tabs value={tab} onValueChange={(v) => navigate({ to: '/presets', search: v === 'presets' ? {} : { tab: v }, replace: true })}>
         <TabsList>
           <TabsTrigger value="presets">
@@ -120,11 +128,11 @@ export default function Presets() {
                   <h2 id="h-262" className="text-[13px] font-semibold">
                     262K context
                   </h2>
-                  <p className="text-xs text-faint">The everyday presets: the same model at three sizes of its expert pack.</p>
+                  {data?.models ? <ModelsLine m={data.models} /> : null}
                 </div>
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {ctx262.map((p) => (
-                    <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} />
+                    <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} model={data?.models?.packs[p.pack]} downloading={data?.download} />
                   ))}
                 </div>
               </section>
@@ -138,7 +146,7 @@ export default function Presets() {
                   </div>
                   <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {ctx1m.map((p) => (
-                      <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} />
+                      <PresetCard key={p.name} p={p} switching={active ? sw!.to : null} model={data?.models?.packs[p.pack]} downloading={data?.download} />
                     ))}
                   </div>
                 </section>

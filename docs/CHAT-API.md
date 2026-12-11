@@ -303,7 +303,7 @@ interface Preset {
   running: boolean // it runs now
   default: boolean // it is the one started at boot
   at_once: number // requests it works on at the same moment
-  can_run: true | 'not downloaded' | "only the boot preset's model is kept" // whether a switch to it could start
+  can_run: true | 'not downloaded' | 'only the model that runs is kept (a switch from the console downloads another)' // whether an app's switch to it could start
   // kept_ready's rule for this preset as configured (below), without what its cache did lately: what it would keep
   // ready if it ran; null when its configuration does not say
   kept_ready: number | null
@@ -594,7 +594,7 @@ log; the token's last use is noted.
   | 400 | `unknown` | no such preset or model on this server, or neither or both of `preset` and `model` (`invalid_request`) |
   | 400, 413, 408 | `invalid` | not a JSON object, over 1 KiB, or too slow to arrive |
   | 409 | `same` | that preset runs already (`switch_refused`, as every 409 here) |
-  | 409 | `not_downloaded`, `boot_only` | its model is not on the disk (Models to keep: the boot preset's only); `presets[].can_run` says so beforehand |
+  | 409 | `not_downloaded`, `boot_only` | its model is not on the disk (`boot_only`: Models to keep is set to only the model that runs). An app never starts a download; a switch in the console does. `presets[].can_run` says so beforehand |
   | 409 | `switching` | a switch is in progress or waits for the console (anyone's), or the server holds new requests; it comes before `same`, `not_downloaded` and `boot_only`, so asking for the preset a switch leaves is refused with it |
   | 409 | `not_ready` | the engine is not running (starting, or stopped) |
   | 409 | `busy` | an answer is running or waiting at the engine, yours included |
