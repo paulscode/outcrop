@@ -83,7 +83,7 @@ export default function Presets() {
   const search = useSearch({ strict: false }) as { tab?: string }
   const navigate = useNavigate()
   // while a model downloads, its progress every five seconds
-  const { data, isLoading } = usePresets({ refetchInterval: (q) => (q.state.data?.download?.state === 'running' ? 5000 : false) })
+  const { data, isLoading } = usePresets({ refetchInterval: (q) => (['running', 'switching'].includes(q.state.data?.download?.state ?? '') ? 5000 : false) })
   const sw = useSwitch(data?.switch)
   const now = useNow(5000)
   const [dismissed, setDismissed] = useState<string | null>(null)

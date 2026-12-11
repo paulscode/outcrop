@@ -577,7 +577,7 @@ def cmd_models(args):
     d = LC.download_status()
     if d:
         what = {"running": f"{Y}downloading{X}", "failed": f"{R}stopped with an error{X}", "done": f"{G}done{X}",
-                "stopped": "stopped"}[d["state"]]
+                "stopped": "stopped", "switching": f"{G}downloaded{X}, switching to it:"}.get(d["state"], d["state"])
         print(f"\n{what} {d['preset']}'s model ({d['pack']}): {d.get('done_gb') or 0} of about {d.get('total_gb')} GB"
               + (f", {d['step']}" if d.get("step") else "")
               + ("; Outcrop switches to it when it is ready" if d.get("switch_after") and d["state"] == "running" else ""))

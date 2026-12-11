@@ -228,7 +228,7 @@ export function PresetCard({
       </div>
       <div className="mt-auto flex items-center gap-2 border-t border-line px-4 py-3">
         <SwitchButton p={p} busy={isTarget} disabled={!!switching || isDownloading} model={model} mode={mode} />
-        {model?.removable && !p.running ? <RemoveButton pack={p.pack} gb={model.gb} partial={model.partial} /> : null}
+        {model?.removable && !p.running ? <RemoveButton pack={p.pack} gb={model.partial ? (model.partial_gb ?? model.gb) : model.gb} partial={model.partial} /> : null}
         {!p.default ? (
           <Button variant="ghost" size="sm" onClick={() => setDefaultPreset(p.name)}>
             <Star /> Make boot default

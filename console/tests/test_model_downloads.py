@@ -310,3 +310,33 @@ def test_progress_counts_checked_files_and_aria2_s_own_count(home, monkeypatch):
     (d / (f1.name + ".ok")).write_text("ok")                          # only the first checked
     lines = [(0.0, " *** Download Progress Summary ***"), (0.0, "[#2089b0 4.5GiB/11.0GiB(40%) CN:16 DL:110MiB]")]
     assert LC._download_progress_gb("qwen4-iq4", lines) == 7          # 3 checked + 4.5 of the one being fetched
+
+
+def test_the_download_s_own_switch_cannot_be_cancelled_and_a_retry_clears_its_old_error(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("balanced", by="paul")
+    LC._write_download({**LC._read_download(), "switch_error": "it did not start"})     # an earlier attempt
+    seen = []
+
+    def watch(name, **kw):
+        seen.append(LC.download_status()["state"])
+        with pytest.raises(LC.SwitchError, match="switch to it is under way"):
+            LC.cancel_download()
+        return {"ok": True}
+    monkeypatch.setattr(LC, "switch", watch)
+    assert LC.download_done("balanced") == {"ok": True} and seen == ["switching"]
+
+
+def test_progress_does_not_count_a_checked_file_twice(home, monkeypatch):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    d = home / "models" / "qwen4"
+    d.mkdir(parents=True)
+    f1 = d / P.DENSE_PACKS["qwen4-iq4"]["files"][0]
+    with open(f1, "wb") as fh:
+        fh.truncate(3 * 2**30)
+    (d / (f1.name + ".ok")).write_text("ok")
+    lines = [(0.0, f"== fetching {f1.name}"), (0.0, "[#1 2.9GiB/3.0GiB(96%) CN:16]"), (0.0, f"== checking {f1.name}"),
+             (0.0, f"OK {f1.name}")]
+    assert LC._download_progress_gb("qwen4-iq4", lines) == 3

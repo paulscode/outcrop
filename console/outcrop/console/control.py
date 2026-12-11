@@ -98,10 +98,14 @@ class Controller:
         """{"mode": one | lazy | all, "free_gb", "packs": {pack: {"gb", "on_disk", "removable"}}}"""
         import profiles as PF
         cfg = SP.load()
-        removable = {r["pack"] for r in PF.removable_packs(cfg, self.current())}
+        removable = {r["pack"]: r for r in PF.removable_packs(cfg, self.current())}
         packs = {}
         for p in dict.fromkeys([*PF.profile_packs(cfg), *PF.packs_on_disk(cfg)]):
-            packs[p] = {"gb": PF.pack_gb(cfg, p), "on_disk": PF.pack_ready(p), "removable": p in removable}
+            r = removable.get(p)
+            packs[p] = {"gb": PF.pack_gb(cfg, p), "on_disk": PF.pack_ready(p), "removable": r is not None,
+                        "partial": bool(r and r.get("partial"))}
+            if r and r.get("partial"):
+                packs[p]["partial_gb"] = r["gb"]       # what a stopped download left: what Remove frees
         return {"mode": PF.packs_mode(cfg), "free_gb": PF.disk_free_gb(), "packs": packs}
 
     def restart_unit(self, unit: str) -> None:

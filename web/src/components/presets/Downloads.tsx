@@ -54,7 +54,7 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
             </div>
           ) : null}
         </div>
-        <Button variant="ghost" size="sm" onClick={() => cancelDownload()} disabled={switching} data-testid="cancel-download">
+        <Button variant="ghost" size="sm" onClick={() => cancelDownload()} disabled={switching || !!d.switching} data-testid="cancel-download">
           <X /> {failed || finished ? 'Dismiss' : 'Stop'}
         </Button>
       </div>

@@ -108,5 +108,9 @@ echo "== 7/8 packs: MTP draft layer, native expert index and Q8_0 dense copies (
 "$PROJECT/setup/prep-packs.sh" mtp $PACKS
 
 echo "== 8/8 services: outcrop-engine@<preset> and the Ollama API bridge, outcrop on the PATH"
+# the boot preset as it is (state/default_preset: one chosen before, or the one the last switch made it with Models to
+# keep at one), else the profile's: its model is the one downloaded above
+DEFAULT=$(OUTCROP_HOME=$OUTCROP_HOME PYTHONPATH="$PROJECT/lib" python3 -c 'import profiles as P
+print(P.boot_preset(P.current() or {}) or "")')
 "$PROJECT/setup/install-service.sh" "$DEFAULT"
 echo "== done.  Start it now with: outcrop switch $DEFAULT    (outcrop status shows what runs)"

@@ -495,12 +495,13 @@ export interface ModelDownload {
   started_at: number
   stopped?: string[]
   error?: string
+  switching?: boolean
 }
 
 export interface ModelsState {
   mode: 'lazy' | 'one' | 'all'
   free_gb: number
-  packs: Record<string, { gb: number; on_disk: boolean; removable: boolean; partial?: boolean }>
+  packs: Record<string, { gb: number; on_disk: boolean; removable: boolean; partial?: boolean; partial_gb?: number }>
 }
 
 export interface SwitchEvent {

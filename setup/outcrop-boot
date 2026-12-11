@@ -5,6 +5,17 @@ set -eu
 # the files read here are the service user's: only plain files (not a FIFO that would block, not a link to elsewhere),
 # and only so much of each (outcrop-boot.service also has a start timeout)
 plain() { [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]; }
+# a model download a restart stopped part way (Models to keep: a switch to a preset whose model was not on the disk):
+# it starts again, as the service user, and makes its switch when it ends (lib/outcrop_control.py request_download)
+d="${OUTCROP_HOME:?}/state/download.json"
+q=""
+if plain "$d"; then
+  q=$(python3 -c 'import json, sys; print(str(json.loads(open(sys.argv[1], "rb").read(65536)).get("preset", ""))[:64])' "$d" 2>/dev/null || true)
+  case "$q" in
+    ""|*[!a-z0-9-]*) q="" ;;
+    *) systemctl start --no-block "outcrop-download@$q.service" && echo "resumed downloading $q's model" ;;
+  esac
+fi
 f="${OUTCROP_HOME:?}/state/default_preset"
 plain "$f" || { echo "no boot default ($f)"; exit 0; }
 p=$(head -c 64 "$f" | tr -d '[:space:]')
@@ -18,17 +29,6 @@ if plain "$OUTCROP_HOME/presets.json"; then
     echo "the boot default '$p' is not in presets.json: nothing started (outcrop default PRESET sets another)"
     exit 0
   fi
-fi
-# a model download a restart stopped part way (Models to keep: a switch to a preset whose model was not on the disk):
-# it starts again, as the service user, and makes its switch when it ends (lib/outcrop_control.py request_download)
-d="$OUTCROP_HOME/state/download.json"
-q=""
-if plain "$d"; then
-  q=$(python3 -c 'import json, sys; print(str(json.loads(open(sys.argv[1], "rb").read(65536)).get("preset", ""))[:64])' "$d" 2>/dev/null || true)
-  case "$q" in
-    ""|*[!a-z0-9-]*) q="" ;;
-    *) systemctl start --no-block "outcrop-download@$q.service" && echo "resumed downloading $q's model" ;;
-  esac
 fi
 # the boot preset, unless it is the one downloading (its model is not all there: the download starts it when it ends)
 if [ "$q" = "$p" ]; then

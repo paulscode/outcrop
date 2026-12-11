@@ -843,10 +843,19 @@ def request_download(name: str, *, by: str = "cli", source: str = "", switch_aft
         if run_pack in plan["delete_first"]:
             # as a switch stops it: new requests held at the gateway, running answers let finish (or cancelled) first
             gw = gateway("GET", "/state")
+            renewed = [time.time()]
+
+            def renew():                           # (as a switch's: the hold lapses after 600 s otherwise)
+                if _HOLD["id"] and time.time() - renewed[0] > 60:
+                    h2 = gateway("POST", "/hold", {"reason": f"downloading {name}'s model", "max_s": 600})
+                    if h2:
+                        gateway("POST", "/release", {"hold_id": _HOLD["id"]})
+                        _HOLD["id"] = h2.get("hold_id")
+                    renewed[0] = time.time()
             try:
                 if gw is not None:
                     _hold_and_drain(name, gw, False, cancel_inflight, lambda *a, **k: None, on or (lambda ev: None),
-                                    should_cancel or (lambda: False), lambda: None)
+                                    should_cancel or (lambda: False), renew)
                 stopped = stop_all(by=by)
             finally:
                 if _HOLD["id"]:
@@ -930,11 +939,17 @@ def _download_progress_gb(pack: str, lines: list) -> int:
             for f in p.rglob("*.gguf"):
                 if f.is_file() and not f.is_symlink() and f.with_name(f.name + ".ok").is_file():
                     total += f.stat().st_size / 2**30
-    for _, msg in reversed(lines[-50:]):
+    # aria2's count, only for a file still being fetched: its last progress line after the last "== fetching", with
+    # no check or result after it (a file checked is counted above)
+    for _, msg in reversed(lines[-200:]):
+        if msg.startswith(("== checking", "OK ", "SHA MISMATCH", "FAILED", "== ", "PREP_")) and not msg.startswith("== fetching"):
+            break
         m = _ARIA.search(msg)
         if m:
             if "(100%)" not in msg:
                 total += float(m.group(1)) * _UNIT_GIB.get(m.group(2), 0)
+            break
+        if msg.startswith("== fetching"):
             break
     return int(total)
 
@@ -968,6 +983,9 @@ def cancel_download(by: str = "cli", source: str = "") -> dict | None:
     d = _read_download()
     if not d:
         return None
+    if d.get("switching") and unit_state(DL_UNIT.format(d["preset"])) in ("active", "activating"):
+        # downloaded: its switch runs inside the unit, and stopping it part way could leave nothing running
+        raise SwitchError(f"{d['preset']}'s model is downloaded and the switch to it is under way: wait for it")
     systemctl("stop", DL_UNIT.format(d["preset"]), check=False, timeout=60)
     _write_download(None)
     audit("pack.download", f"cancelled downloading {d['preset']}'s model", actor=by, source=source)
@@ -989,6 +1007,7 @@ def download_done(name: str) -> dict | None:
         _write_download(None)
         return None
     d = {**d, "switch_after": True}
+    d.pop("switch_error", None)                    # (an earlier attempt's: this one is under way)
     _write_download({**d, "switching": True})      # (the status says so; a switch elsewhere meanwhile takes it back)
     end = time.time() + DONE_WAIT_S
     while True:                                    # another switch may run at this moment (the console's, a schedule's)
