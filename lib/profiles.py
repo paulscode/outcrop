@@ -572,6 +572,8 @@ def _on_disk_gb(packs: list[str]) -> int:
                 for f in p.rglob("*"):
                     if f.is_file() and not f.is_symlink():
                         total += f.stat().st_size
+            elif p.is_file() and not p.is_symlink():       # a model pack's own files (MODEL_PACKS)
+                total += p.stat().st_size
     return total // 2**30
 
 

@@ -172,3 +172,14 @@ def test_a_download_a_restart_stopped_resumes_at_boot(home, monkeypatch, ctl):  
     assert LC.resume_download()["preset"] == "qwen4"
     assert LC.download_status()["state"] == "running" and LC.download_status()["switch_after"]
     assert LC.resume_download() is None                               # running already: nothing twice
+
+
+def test_what_is_on_the_disk_counts_toward_a_model_pack_s_download(home, monkeypatch):  # noqa: F811
+    """A model pack's own files (Qwen4's, DeepSeek's) count as downloaded: a pack whose files are there needs no more
+    room (the Ascent: DeepSeek's 241 GB were there and the plan said 242 GB to fetch)."""
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    d = home / "models" / "qwen4"
+    d.mkdir(parents=True)
+    with open(d / P.DENSE_PACKS["qwen4-iq4"]["files"][0], "wb") as f:
+        f.truncate(20 * 2**30)                                        # sparse: 20 GiB that take no room
+    assert P.pack_need_gb(P.current(), "qwen4-iq4") == P.PACK_GB["qwen4-iq4"] - 20
