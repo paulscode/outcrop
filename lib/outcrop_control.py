@@ -915,7 +915,11 @@ def request_download(name: str, *, by: str = "cli", source: str = "", switch_aft
     systemctl("start", "--no-block", unit)
     audit("pack.download", f"downloading {name}'s model ({plan['pack']}, about {plan['need_gb']} GB)", actor=by,
           source=source, details={"preset": name, "pack": plan["pack"], "gb": plan["need_gb"]})
-    msg = (f"downloading {name}'s model (about {plan['need_gb']} GB)"
+    # its size; part of it may be there from a download stopped before (aria2 allocates a file whole at its start, so
+    # what is on the disk says nothing of how much is left: the progress comes from the download itself)
+    total = PF.pack_gb(cfg, plan["pack"])
+    resumed = plan["need_gb"] < total
+    msg = (f"downloading {name}'s model (about {total} GB{', resuming where it stopped' if resumed else ''})"
            + ("; Outcrop switches to it when it is ready" if switch_after else ""))
     if stopped:
         msg += f". {', '.join(stopped)} was stopped and its model deleted to make room: nothing answers until then"
