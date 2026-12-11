@@ -398,6 +398,16 @@ def wanted_packs(cfg: dict) -> list[str]:
     return packs
 
 
+def packs_in_order(cfg: dict) -> tuple[list[str], list[str]]:
+    """(the boot preset's pack, the other packs kept): the first is downloaded before the engine starts, the others after
+    it answers (docker/models.sh), so a big pack another preset runs (DeepSeek's 242 GB) does not hold up the server."""
+    packs = wanted_packs(cfg)
+    b = boot_preset(cfg)
+    pack = ((cfg.get("presets") or {}).get(b) or {}).get("pack")
+    first = [pack] if pack in packs else packs[:1]
+    return first, [p for p in packs if p not in first]
+
+
 def disk_need_gb(cfg: dict, packs: list[str] | None = None) -> int:
     """The disk the packs take (all of the profile's, by default), with what every install needs."""
     try:
@@ -557,7 +567,7 @@ def offered(cfg: dict | None = None) -> dict:
     out.update(presets=new, packs=packs, download_gb=gb,
                message=(f"This version of Outcrop adds {'a preset' if len(new) == 1 else 'presets'} for this server: "
                         f"{names}. Run Update hardware settings to add {'it' if len(new) == 1 else 'them'}"
-                        + (f"; the next start downloads about {gb} GB." if gb else ".")
+                        + (f"; the next start downloads about {gb} GB, after the boot preset is answering." if gb else ".")
                         + " Your settings and the boot preset are kept."))
     return out
 
@@ -667,6 +677,7 @@ def not_downloaded(cfg: dict, preset: str) -> str | None:
         return (f"preset {preset} needs the {pack} pack, which is not on this machine: with \"Models to keep\" at the "
                 f"boot preset's only, make {preset} the boot preset and restart Outcrop to download it (it replaces the "
                 "pack there now)")
-    return (f"preset {preset} needs the {pack} pack, which is not downloaded yet: restarting Outcrop downloads it"
+    return (f"preset {preset} needs the {pack} pack, which is not downloaded yet: Outcrop downloads it after the boot "
+            "preset has started (the Models health check shows the file it is on; restarting Outcrop resumes it)"
             if os.environ.get("OUTCROP_PLATFORM") == "startos" else
             f"preset {preset} needs the {pack} pack, which is not downloaded yet: ./setup.sh in the Outcrop folder downloads it")

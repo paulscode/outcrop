@@ -136,6 +136,15 @@ def test_the_boot_presets_pack_follows_the_boot_preset(home, monkeypatch):
     assert P.wanted_packs(P.current()) == ["iq3_xxs"]
 
 
+def test_the_boot_presets_pack_downloads_first(home, monkeypatch):
+    """docker/models.sh boot fetches the boot preset's pack before the engine starts; rest the others after it answers
+    (DeepSeek's 242 GB on the GB10 would otherwise hold the server up for hours)."""
+    install(home, "m6000-32g", 31, boot="balanced", monkeypatch=monkeypatch)
+    assert P.packs_in_order(P.current()) == (["iq3_xxs"], ["q2_0", "qwen4-iq4"])
+    install(home, "m6000-32g", 31, boot="balanced", settings={"packs": "boot"}, monkeypatch=monkeypatch)
+    assert P.packs_in_order(P.current()) == (["iq3_xxs"], [])
+
+
 def test_packs_no_longer_kept_are_removed_and_never_the_shared_files(home, monkeypatch):
     install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
     for p in ("q2_0", "iq3_xxs", "iq3_s"):                            # iq3_s: left from a bigger profile

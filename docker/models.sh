@@ -1,22 +1,29 @@
 #!/bin/bash
-# models.sh  - (StartOS, the outcrop-models unit) download and prepare the models of this machine's profile: setup/install.sh's
-# steps 6 and 7, with the same scripts.  Hours the first time; after that every finished file is skipped in seconds.
+# models.sh [boot|rest]  - (StartOS) download and prepare the models of this machine's profile: setup/install.sh's steps
+# 6 and 7, with the same scripts.  Hours the first time; after that every finished file is skipped in seconds.
+#   boot  (the outcrop-models unit, which the engine's start waits for) the boot preset's pack only, so it answers first
+#   rest  (outcrop-models-more, after the boot preset has started) every other pack the machine keeps, in the background
 set -euo pipefail
+PHASE=${1:-boot}
+case $PHASE in boot|rest) ;; *) echo "models.sh boot|rest" >&2; exit 2 ;; esac
 P=$(cd "$(dirname "$0")/.." && pwd)
 : "${OUTCROP_HOME:?}"
 # the packs this machine keeps (lib/profiles.py): every pack of the profile presets.json was made from, or with "Models to
 # keep" at the boot preset's only, that one; then the files of the packs no longer kept go first, to make room
-read -r Q8 PACKS < <(PYTHONPATH="$P/lib" python3 -c 'import profiles as P
+read -r Q8 PACKS < <(PHASE=$PHASE PYTHONPATH="$P/lib" python3 -c 'import os, profiles as P
 c = P.current() or {}
 q8 = P.compose(c["profile"]["name"]).get("common", {}).get("q8_dense", True)
-for gone in P.remove_unwanted(c):
-    print(f"== removed the {gone} pack (Models to keep: only the boot preset'"'"'s)", file=__import__("sys").stderr)
-print(int(bool(q8)), " ".join(P.wanted_packs(c)))')
+if os.environ["PHASE"] == "boot":
+    for gone in P.remove_unwanted(c):
+        print(f"== removed the {gone} pack (Models to keep: only the boot preset'"'"'s)", file=__import__("sys").stderr)
+first, rest = P.packs_in_order(c)
+print(int(bool(q8)), " ".join(first if os.environ["PHASE"] == "boot" else rest))')
+if [ -z "$PACKS" ]; then echo "== no other packs to download"; echo "== models ready"; exit 0; fi
 # Flash-Next's shared files (its picture encoder, Strata's MTP draft layer) only when a Flash-Next pack is kept: the
-# llama.cpp models (dense-*, qwen4-*) need neither
+# llama.cpp models (dense-*, qwen4-*) and DeepSeek (dsv41-*, its own tower and drafter) need neither
 SHARED=""
-for p in $PACKS; do case $p in dense-*|qwen4-*) ;; *) SHARED=1 ;; esac; done
-echo "== the packs kept: $PACKS${SHARED:+, the n-gram table and the picture encoder}"
+for p in $PACKS; do case $p in dense-*|qwen4-*|dsv41-*) ;; *) SHARED=1 ;; esac; done
+echo "== the packs $([ "$PHASE" = boot ] && echo "the boot preset needs" || echo "of the other presets"): $PACKS${SHARED:+, the n-gram table and the picture encoder}"
 # shellcheck disable=SC2086
 "$P/setup/download-models.sh" $PACKS ${SHARED:+vision}
 echo "== preparing the packs${SHARED:+: MTP draft layer, native expert index}$([ -n "$SHARED" ] && [ "$Q8" = 1 ] && echo ", Q8_0 dense copies")"

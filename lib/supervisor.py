@@ -498,9 +498,9 @@ def outcrop_units(project: Path, home: Path, user: str = "outcrop") -> dict[str,
         "outcrop-searxng.service": Spec([str(d / "searxng.sh")], env=env, restart="always", restart_sec=5,
                                         stop_timeout=15, enabled=True, after=["outcrop-webnet.service"],
                                         requires=["outcrop-webnet.service"]),
-        # StartOS only: the models, downloaded and prepared on the service's first start (setup/install.sh's steps 6 and 7
-        # on Ubuntu); hours the first time, seconds after (every finished file is skipped)
-        "outcrop-models.service": Spec([str(project / "docker" / "models.sh")], type="oneshot", user=user, env=env,
+        # StartOS only: the boot preset's models, downloaded and prepared on the service's first start (setup/install.sh's
+        # steps 6 and 7 on Ubuntu); hours the first time, seconds after (every finished file is skipped)
+        "outcrop-models.service": Spec([str(project / "docker" / "models.sh"), "boot"], type="oneshot", user=user, env=env,
                                        remain_after_exit=True, enabled=True,
                                        after=["outcrop-gateway.service", "outcrop-console.service",
                                               "outcrop-ollama-bridge.service"]),
@@ -508,6 +508,10 @@ def outcrop_units(project: Path, home: Path, user: str = "outcrop") -> dict[str,
                                      remain_after_exit=True, enabled=True,
                                      after=["outcrop-gateway.service", "outcrop-ollama-bridge.service",
                                             "outcrop-models.service"], requires=["outcrop-models.service"]),
+        # the other presets' packs, once the boot preset has started: a switch to one of them before it is ready says so
+        "outcrop-models-more.service": Spec([str(project / "docker" / "models.sh"), "rest"], type="oneshot", user=user,
+                                            env=env, remain_after_exit=True, enabled=True,
+                                            after=["outcrop-boot.service"], requires=["outcrop-models.service"]),
     }
 
 

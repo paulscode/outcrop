@@ -17,6 +17,7 @@ import outcrop_control as LC  # noqa: E402
 import units  # noqa: E402
 
 MODELS = "outcrop-models.service"
+MORE = "outcrop-models-more.service"        # the other presets' packs, after the boot preset has started
 STEP = re.compile(r"^== (fetching|checking) (\S+)|^(PREP_DONE|PREP_FAILED|FAILED|SHA MISMATCH|NOT DONE)(.*)|^== (preparing.*)")
 
 
@@ -81,9 +82,9 @@ def web() -> dict:
     return answer("success", "Web search and page reading work, isolated from your network")
 
 
-def models_step() -> str:
-    """What the models unit is doing now, from its journal: the file being fetched or checked, or the preparation."""
-    for _, msg in reversed(units.journal(MODELS, lines=200)):
+def models_step(unit: str = MODELS) -> str:
+    """What a models unit is doing now, from its journal: the file being fetched or checked, or the preparation."""
+    for _, msg in reversed(units.journal(unit, lines=200)):
         m = STEP.search(msg)
         if not m:
             continue
@@ -99,6 +100,14 @@ def models() -> dict:
     p = units.show([MODELS], ["ActiveState", "SubState"]).get(MODELS, {})
     st, sub = p.get("ActiveState", "unknown"), p.get("SubState", "")
     if st == "active" and sub == "exited":
+        # the boot preset's are ready; the others download in the background (a switch to one waits until it is)
+        more = units.show([MORE], ["ActiveState"]).get(MORE, {}).get("ActiveState")
+        if more == "activating":
+            return answer("success", "The boot preset's models are ready; the other presets' are downloading: "
+                          + models_step(MORE))
+        if more == "failed":
+            return answer("success", "The boot preset's models are ready; downloading the other presets' stopped at: "
+                          + models_step(MORE) + " (restart the service to resume: finished files are kept)")
         return answer("success", "The models are downloaded and prepared")
     if st == "failed":
         last = [m for _, m in units.journal(MODELS, lines=30) if m.strip()][-3:]
