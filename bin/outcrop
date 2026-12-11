@@ -5,7 +5,11 @@
   outcrop list              the presets, with the default (*) and the running one (>)
   outcrop switch PRESET     run PRESET now (the boot default stays); new requests wait at the gateway meanwhile
          [--cancel]        cancel running requests instead of letting them finish
+         (a preset whose model is not on the disk: its model is downloaded first, then the switch is made)
   outcrop default [PRESET]  show, or set, the preset started when the computer boots
+  outcrop models            the models on the disk, their sizes, and a download under way
+  outcrop models cancel     stop the download (finished files are kept: switching again resumes it)
+  outcrop models remove PACK   delete a kept model to make room (not the running or the boot preset's)
   outcrop start | stop      start the default preset (if nothing runs) | stop the server (it starts again at boot)
   outcrop restart           restart the running preset (e.g. after editing presets.json)
   outcrop logs [-f] [N]     the server's journal and the engine log (last N lines, default 60)
@@ -122,7 +126,7 @@ def cmd_list(_):
         mark = (">" if n in now else " ") + ("*" if n == dflt else " ")
         ctx = int(p["context"])
         size = f"{ctx / 1048576:g}M" if ctx >= 1048576 else f"{ctx // 1024}K"
-        absent = f"{Y}(pack not on this machine){X} " if PF.not_downloaded(c, n) else ""
+        absent = f"{Y}(not downloaded: switching downloads it){X} " if PF.not_downloaded(c, n) else ""
         print(f"{mark} {B}{n:14s}{X} {p['pack']:8s} {size:>5s} ctx  {absent}{D}{p.get('description', '')}{X}")
     print(f"{D}> running   * started at boot{X}")
 
@@ -292,6 +296,12 @@ def do_switch(name, cancel=False, restart=False):
     state = {}
     try:
         LC.switch(name, cancel_inflight=cancel, by="cli", restart=restart, on=lambda ev: show_switch(ev, state))
+    except LC.SwitchDeferred as e:
+        print(f"{Y}{e}{X}\n  `outcrop models` shows the download; `outcrop models cancel` stops it")
+        return None
+    except LC.DownloadRefused as e:
+        print(f"\n{R}{e}{X}\n  `outcrop models` lists the kept models; `outcrop models remove PACK` deletes one")
+        return False
     except LC.SwitchError as e:
         print(f"\n{R}{e}{X}")
         return False
@@ -310,6 +320,8 @@ def cmd_switch(args):
         sys.exit(f"{R}unknown preset{X} {name!r}; presets: {', '.join(SP.names())}")
     print(f"switching to {B}{name}{X} ...")
     ok = do_switch(name, cancel="--cancel" in args)
+    if ok is None:                        # its model is downloading: the switch is made when it is ready
+        sys.exit(0)
     if ok:
         d = LC.default_preset()
         print(f"{G}{name}{X} is serving at http://{(lan_addresses() or ['127.0.0.1'])[0]}:{public_port()}/v1"
@@ -364,6 +376,9 @@ def cmd_boot_start(_):
         sys.exit(f"the boot default {name!r} is not a preset")
     LC.systemctl("start", "--no-block", LC.UNIT.format(name))
     print(f"started {name}")
+    d = LC.resume_download()
+    if d:
+        print(f"resumed downloading {d['preset']}'s model")
 
 
 def cmd_logs(args):
@@ -526,10 +541,65 @@ def cmd_profile(args):
     sys.exit(f"unknown: outcrop profile {sub}\n" + __doc__)
 
 
+def cmd_models(args):
+    """The models on the disk (Models to keep), a download under way; cancel it; remove a kept model."""
+    sub = args[0] if args else "list"
+    if sub == "cancel":
+        d = LC.cancel_download(by="cli")
+        print(f"stopped downloading {d['preset']}'s model (switching to it again resumes it)" if d else "no download runs")
+        return
+    if sub == "remove":
+        if len(args) < 2:
+            sys.exit("usage: outcrop models remove PACK   (see outcrop models)")
+        try:
+            LC.remove_model(args[1], by="cli")
+        except LC.SwitchError as e:
+            sys.exit(f"{R}{e}{X}")
+        print(f"removed {args[1]}; {PF.disk_free_gb()} GB free")
+        return
+    if sub != "list":
+        sys.exit(f"unknown: outcrop models {sub}\n" + __doc__)
+    c = cfg()
+    mode = PF.packs_mode(c)
+    words = {"one": "only the model that runs", "lazy": "each model as it is first chosen, then kept",
+             "all": "every model of the profile"}
+    print(f"Models to keep: {B}{mode}{X} ({words[mode]}; `outcrop setting packs` changes it)")
+    cur, dflt = LC.current(), LC.default_preset()
+    removable = {r["pack"] for r in PF.removable_packs(c, cur)}
+    for pack in dict.fromkeys([*PF.profile_packs(c), *PF.packs_on_disk(c)]):
+        users = [n for n, p in c["presets"].items() if p.get("pack") == pack]
+        here = PF.pack_ready(pack)
+        tag = (f"{G}on the disk{X}" if here else f"{D}not downloaded{X}") + (
+            f"  {D}(removable){X}" if pack in removable else "")
+        print(f"  {B}{pack:10s}{X} {PF.pack_gb(c, pack):4d} GB  {tag}  {D}{', '.join(users) or 'no preset'}{X}")
+    print(f"{PF.disk_free_gb()} GB free")
+    d = LC.download_status()
+    if d:
+        what = {"running": f"{Y}downloading{X}", "failed": f"{R}stopped with an error{X}", "done": f"{G}done{X}",
+                "stopped": "stopped"}[d["state"]]
+        print(f"\n{what} {d['preset']}'s model ({d['pack']}): {d.get('done_gb') or 0} of about {d.get('total_gb')} GB"
+              + (f", {d['step']}" if d.get("step") else "")
+              + ("; Outcrop switches to it when it is ready" if d.get("switch_after") and d["state"] == "running" else ""))
+        if d.get("error"):
+            print(f"  {d['error']}\n  switch to {d['preset']} again to resume, or `outcrop models cancel`")
+
+
+def cmd_download_done(args):
+    """setup/download-model.sh's last step (outcrop-download@PRESET): the switch the download was asked for."""
+    if not args:
+        sys.exit("usage: outcrop download-done PRESET")
+    try:
+        rec = LC.download_done(args[0])
+    except LC.SwitchError as e:
+        sys.exit(f"the switch to {args[0]} after its download failed: {e}")
+    print(f"switched to {args[0]}" if rec else f"{args[0]}'s model is ready (no switch was waiting for it)")
+
+
 CMDS = {"status": cmd_status, "list": cmd_list, "switch": cmd_switch, "use": cmd_switch, "default": cmd_default,
         "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart, "logs": cmd_logs, "log": cmd_logs, "test": cmd_test,
         "bench": cmd_bench, "connect": cmd_connect, "presets": cmd_list, "boot-start": cmd_boot_start,
-        "profile": cmd_profile, "profiles": cmd_profile, "setting": cmd_setting, "settings": cmd_setting}
+        "profile": cmd_profile, "profiles": cmd_profile, "setting": cmd_setting, "settings": cmd_setting,
+        "models": cmd_models, "download-done": cmd_download_done}
 OUTCROP = {"token", "tokens", "pair", "auth", "gateway", "audit", "console", "alerts", "desktop", "schedule"}
 
 if __name__ == "__main__":

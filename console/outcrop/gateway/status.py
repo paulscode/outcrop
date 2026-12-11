@@ -200,22 +200,24 @@ class Presets:
         the model, "no" when only the console does (also when presets.json cannot be read)."""
         return SP.settings(self._file()["cfg"])["app_switch"]
 
+    ONE_MODEL = "only the model that runs is kept (a switch from the console downloads another)"
+
     def can_run(self, now: float) -> dict:
-        """{preset: True, or why it cannot run now}: its pack is not downloaded, or (Models to keep: the boot preset's
-        only) not kept.  Looked at again every CAN_RUN_S at most (it reads the disk)."""
+        """{preset: True, or why it cannot run now}: its model is not downloaded, or (Models to keep: one) not kept.
+        Looked at again every CAN_RUN_S at most (it reads the disk).  The console and `outcrop switch` download it first;
+        an app's switch is refused."""
         f = self._file()
         seen, at, out = self._can_run
         if seen is not f or now - at >= self.CAN_RUN_S:
             out = {}
             cfg = f["cfg"]
-            boot_only = ((cfg.get("settings") or {}).get("packs")) == "boot"
+            boot_only = PF.packs_mode(cfg) == "one"
             for p in f["presets"]:
                 try:
                     why = PF.not_downloaded(cfg, p["name"])
                 except Exception:                # an unreadable disk says nothing of it: as if it could run
                     why = None
-                out[p["name"]] = True if why is None else ("only the boot preset's model is kept" if boot_only
-                                                           else "not downloaded")
+                out[p["name"]] = True if why is None else (self.ONE_MODEL if boot_only else "not downloaded")
             self._can_run = (f, now, out)
         return out
 

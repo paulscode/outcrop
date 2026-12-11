@@ -409,25 +409,139 @@ def profile_packs(cfg: dict) -> list[str]:
         return sorted({p["pack"] for p in (cfg.get("presets") or {}).values() if p.get("pack")})
 
 
+# "Models to keep" (the setting packs): which models stay on the disk, and when they are downloaded.
+#   one   only the model that runs: a switch to another downloads it and deletes this one, and makes it the boot preset
+#         (the only one whose model is there); the least disk, a download at every switch.  ("boot", its old name.)
+#   lazy  (the default) the boot preset's model first; another as it is first switched to, then kept: switching back
+#         downloads nothing.  A download that does not fit is refused, naming the kept models that could be removed.
+#   all   every model of the profile, the boot preset's first and the others after it answers (at the install, after an
+#         update that adds a preset, after a hardware change), as far as the disk holds them.
+PACK_MODES = ("one", "lazy", "all")
+
+
+def packs_mode(cfg: dict) -> str:
+    """This machine's "Models to keep": one, lazy or all ("boot", the old name of one; unset, lazy)."""
+    v = str((cfg.get("settings") or {}).get("packs") or "lazy")
+    return "one" if v == "boot" else v if v in PACK_MODES else "lazy"
+
+
+def boot_pack(cfg: dict) -> str | None:
+    b = boot_preset(cfg)
+    return ((cfg.get("presets") or {}).get(b) or {}).get("pack")
+
+
 def wanted_packs(cfg: dict) -> list[str]:
-    """The packs this machine keeps on disk: every pack of its profile, or with the setting "Models to keep" at boot,
-    only the boot preset's."""
+    """The packs this machine downloads by itself: the boot preset's (one, lazy), or every pack of its profile (all)."""
     packs = profile_packs(cfg)
-    if ((cfg.get("settings") or {}).get("packs")) == "boot":
-        b = boot_preset(cfg)
-        pack = ((cfg.get("presets") or {}).get(b) or {}).get("pack")
-        return [pack] if pack else packs[:1]
-    return packs
+    if packs_mode(cfg) == "all":
+        return packs
+    pack = boot_pack(cfg)
+    return [pack] if pack else packs[:1]
 
 
 def packs_in_order(cfg: dict) -> tuple[list[str], list[str]]:
-    """(the boot preset's pack, the other packs kept): the first is downloaded before the engine starts, the others after
-    it answers (docker/models.sh), so a big pack another preset runs (DeepSeek's 242 GB) does not hold up the server."""
+    """(the boot preset's pack, the other packs to download): the first before the engine starts, the others after it
+    answers (docker/models.sh), so a big pack another preset runs (DeepSeek's 242 GB) does not hold up the server.  The
+    others (all) only as far as the disk holds them, in the profile's order: one that does not fit is left out."""
     packs = wanted_packs(cfg)
-    b = boot_preset(cfg)
-    pack = ((cfg.get("presets") or {}).get(b) or {}).get("pack")
+    pack = boot_pack(cfg)
     first = [pack] if pack in packs else packs[:1]
-    return first, [p for p in packs if p not in first]
+    rest, free = [], disk_free_gb() - DISK_SPARE_GB
+    for p in packs:
+        if p in first or pack_ready(p):
+            if p not in first:
+                rest.append(p)                    # (ready: a check that it is complete costs seconds)
+            continue
+        need = pack_need_gb(cfg, p)
+        if need <= free:
+            rest.append(p)
+            free -= need
+    return first, rest
+
+
+DISK_SPARE_GB = 10        # left free beside the models: the logs, the database and the conversations grow
+SHARED_GB = 35            # Flash-Next's shared files (the n-gram table, the MTP draft layer, the picture encoder)
+
+
+def pack_gb(cfg: dict, pack: str) -> int:
+    """A pack's size on the disk, in GiB (PACK_GB; without the Q8 copy where the profile makes none)."""
+    try:
+        q8 = compose(cfg["profile"]["name"]).get("common", {}).get("q8_dense", True)
+    except (KeyError, ValueError, TypeError):
+        q8 = True
+    return (PACK_GB if q8 else PACK_GB_NO_Q8).get(pack, 100)
+
+
+def pack_need_gb(cfg: dict, pack: str) -> int:
+    """What downloading `pack` takes of the disk now: its size, less what of it is there already, and Flash-Next's
+    shared files when no Flash-Next pack has brought them."""
+    need = max(0, pack_gb(cfg, pack) - _on_disk_gb([pack]))
+    if pack not in MODEL_PACKS and not (OUTCROP_HOME / "models" / "ngram").is_dir():
+        need += SHARED_GB
+    return need
+
+
+def packs_on_disk(cfg: dict) -> list[str]:
+    """The packs this machine has (complete), of its profile and any left from another profile."""
+    return [p for p in dict.fromkeys([*profile_packs(cfg), *PACK_GB]) if pack_ready(p)]
+
+
+def removable_packs(cfg: dict, running: str | None = None) -> list[dict]:
+    """The packs that may be removed to make room: on the disk, not the running preset's nor the boot preset's.
+    [{"pack", "gb", "presets": the presets that run it}], the biggest first."""
+    run_pack = ((cfg.get("presets") or {}).get(running) or {}).get("pack") if running else None
+    keep = {run_pack, boot_pack(cfg)}
+    out = []
+    for p in packs_on_disk(cfg):
+        if p in keep:
+            continue
+        users = [n for n, pr in (cfg.get("presets") or {}).items() if pr.get("pack") == p]
+        out.append({"pack": p, "gb": pack_gb(cfg, p), "presets": users})
+    return sorted(out, key=lambda r: -r["gb"])
+
+
+def remove_pack(pack: str) -> bool:
+    """Delete a pack's files (never the shared ones).  True when there was something to delete."""
+    paths = [p for p in pack_paths(pack) if p.exists() or p.is_symlink()]
+    for p in paths:
+        shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+    return bool(paths)
+
+
+def download_plan(cfg: dict, preset: str, running: str | None = None) -> dict:
+    """What a switch to `preset`, whose pack is not on the disk, does about the download:
+    {"preset", "pack", "need_gb", "free_gb", "mode", "fits": the disk holds it beside what is kept,
+     "delete_first": the packs deleted before the download (one: when the disk cannot hold both, the running one too,
+     so the server answers nothing until the download ends), "removable": what could be removed (lazy, all), "message"}."""
+    pack = ((cfg.get("presets") or {}).get(preset) or {}).get("pack")
+    mode = packs_mode(cfg)
+    need, free = pack_need_gb(cfg, pack), disk_free_gb() - DISK_SPARE_GB
+    out = {"preset": preset, "pack": pack, "need_gb": need, "free_gb": max(0, free), "mode": mode, "fits": need <= free,
+           "delete_first": [], "removable": [], "message": ""}
+    if mode == "one":
+        others = [p for p in packs_on_disk(cfg) if p != pack]
+        run_pack = ((cfg.get("presets") or {}).get(running) or {}).get("pack") if running else None
+        if need <= free:
+            # downloaded beside the running one, which answers meanwhile; deleted after the switch
+            out["delete_first"] = [p for p in others if p != run_pack]
+        else:
+            out["delete_first"] = others
+            freed = sum(pack_gb(cfg, p) for p in others)
+            out["fits"] = need <= free + freed
+        if not out["fits"]:
+            out["message"] = (f"{preset}'s model needs about {need} GB and the disk has {max(0, free)} GB free even without "
+                              "the other models: free some space, or use a bigger disk")
+        elif run_pack in out["delete_first"]:
+            out["message"] = (f"the disk cannot hold {preset}'s model ({need} GB) beside the one that runs: Outcrop stops "
+                              f"{running}, deletes its model and downloads {preset}'s; the server answers nothing until "
+                              "the download ends")
+        return out
+    if need > free:
+        out["removable"] = removable_packs(cfg, running)
+        rm = ", ".join(f"{r['pack']} ({r['gb']} GB: {', '.join(r['presets']) or 'no preset'})" for r in out["removable"])
+        out["message"] = (f"{preset}'s model needs about {need} GB and the disk has {max(0, free)} GB free"
+                          + (f": remove a model that is kept ({rm}) first" if rm else ": free some space first"))
+    return out
 
 
 def disk_need_gb(cfg: dict, packs: list[str] | None = None) -> int:
@@ -589,7 +703,10 @@ def offered(cfg: dict | None = None) -> dict:
     out.update(presets=new, packs=packs, download_gb=gb,
                message=(f"This version of Outcrop adds {'a preset' if len(new) == 1 else 'presets'} for this server: "
                         f"{names}. Run Update hardware settings to add {'it' if len(new) == 1 else 'them'}"
-                        + (f"; the next start downloads about {gb} GB, after the boot preset is answering." if gb else ".")
+                        + ((f"; the next start downloads about {gb} GB, after the boot preset is answering."
+                            if packs_mode(cfg) == "all" else
+                            f"; {'its model downloads' if len(new) == 1 else 'their models download'} when first "
+                            f"switched to (about {gb} GB).") if gb else ".")
                         + " Your settings and the boot preset are kept."))
     return out
 
@@ -631,29 +748,32 @@ def last_move() -> dict | None:
 
 
 def first_packs(cfg: dict) -> str | None:
-    """At the first start, after the profile is applied: when the disk cannot hold every pack of the profile, keep only
-    the boot preset's (the setting "Models to keep").  Returns a message when it chose that, else None."""
-    if (cfg.get("settings") or {}).get("packs"):
-        return None
-    free = disk_free_gb() + _on_disk_gb(profile_packs(cfg))
-    # 10% to spare: the estimates are measured sizes, and the logs, the database and the conversations grow beside them
-    need = round(disk_need_gb(cfg) * 1.1)
-    if free >= need:
-        return None
-    b = boot_preset(cfg)
-    pack = ((cfg.get("presets") or {}).get(b) or {}).get("pack")
+    """At the first start, after the profile is applied: with "Models to keep" at all and a disk that cannot hold every
+    pack of the profile, keep them as they are chosen instead (lazy); with a disk too small even for the boot preset's,
+    say so.  Returns a message when it said or chose something, else None."""
+    pack = boot_pack(cfg)
     one = disk_need_gb(cfg, [pack] if pack else [])
-    cfg["settings"] = {**(cfg.get("settings") or {}), "packs": "boot"}
-    with open(PRESETS_FILE, "a+", encoding="utf-8") as fh:
-        fh.seek(0)
-        fh.truncate()
-        fh.write(json.dumps(cfg, indent=2) + "\n")
-    tail = "" if free >= one else f" Even that needs about {one} GB: free some space, or use a bigger disk."
-    msg = (f"The disk has about {free} GB free; every model pack of profile {cfg['profile']['name']} needs about {need}. "
-           f"Outcrop keeps only the boot preset's pack ({pack}, about {one} GB with what every install needs), so only "
-           f"{b} runs. To run another preset, make it the boot preset: its pack replaces this one.{tail}")
-    STATE.mkdir(parents=True, exist_ok=True)
-    PACKS_NOTICE.write_text(msg + "\n", encoding="utf-8")
+    free = disk_free_gb() + _on_disk_gb(profile_packs(cfg))
+    msg = None
+    if packs_mode(cfg) == "all":
+        # 10% to spare: the estimates are measured sizes, and the logs, the database and the conversations grow
+        need = round(disk_need_gb(cfg) * 1.1)
+        if free >= need:
+            return None
+        cfg["settings"] = {**(cfg.get("settings") or {}), "packs": "lazy"}
+        with open(PRESETS_FILE, "a+", encoding="utf-8") as fh:
+            fh.seek(0)
+            fh.truncate()
+            fh.write(json.dumps(cfg, indent=2) + "\n")
+        msg = (f"The disk has about {free} GB free; every model of profile {cfg['profile']['name']} needs about {need}. "
+               "Outcrop downloads each preset's model when it is first chosen instead (Models to keep: as they are "
+               "chosen).")
+    if free < one:
+        msg = ((msg + " ") if msg else "") + (f"The boot preset's model needs about {one} GB with what every install "
+                                              f"needs, and the disk has {free} GB: free some space, or use a bigger disk.")
+    if msg:
+        STATE.mkdir(parents=True, exist_ok=True)
+        PACKS_NOTICE.write_text(msg + "\n", encoding="utf-8")
     return msg
 
 
@@ -669,37 +789,27 @@ def take_packs_notice() -> str | None:
 
 
 def remove_unwanted(cfg: dict, running: str | None = None) -> list[str]:
-    """With "Models to keep" at the boot preset's only: delete the files of the profile's other packs, so a small disk
-    holds one pack at a time.  Never the running preset's pack, nor the shared files.  Returns the packs removed."""
-    if ((cfg.get("settings") or {}).get("packs")) != "boot":
+    """With "Models to keep" at one: delete the files of every other pack (a bigger profile's too, left from before),
+    so the disk holds one model.  Never the running preset's pack, nor the shared files.  Returns the packs removed."""
+    if packs_mode(cfg) != "one":
         return []
     keep = set(wanted_packs(cfg))
     run_pack = ((cfg.get("presets") or {}).get(running) or {}).get("pack") if running else None
     if run_pack:
         keep.add(run_pack)
-    gone = []
-    for pack in sorted(set(PACK_GB) | set(profile_packs(cfg))):      # a bigger profile's packs too, left from before
-        if pack in keep:
-            continue
-        paths = [p for p in pack_paths(pack) if p.exists() or p.is_symlink()]
-        for p in paths:
-            shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
-        if paths:
-            gone.append(pack)
-    return gone
+    return [pack for pack in sorted(set(PACK_GB) | set(profile_packs(cfg))) if pack not in keep and remove_pack(pack)]
 
 
 def not_downloaded(cfg: dict, preset: str) -> str | None:
-    """Why preset `preset` cannot run because its pack is not on this machine, or None.  Only on a machine that has
-    packs at all (a fake engine, or the tests, have none)."""
+    """Why preset `preset` cannot run now because its pack is not on this machine, or None.  Only on a machine that has
+    packs at all (a fake engine, or the tests, have none).  A switch from the console or `outcrop switch` downloads it
+    first (outcrop_control.request_download); an app's switch is refused with this."""
     pack = ((cfg.get("presets") or {}).get(preset) or {}).get("pack")
     if not pack or pack_ready(pack) or not any(pack_ready(p) for p in PACK_GB):
         return None
-    if ((cfg.get("settings") or {}).get("packs")) == "boot":
-        return (f"preset {preset} needs the {pack} pack, which is not on this machine: with \"Models to keep\" at the "
-                f"boot preset's only, make {preset} the boot preset and restart Outcrop to download it (it replaces the "
-                "pack there now)")
-    return (f"preset {preset} needs the {pack} pack, which is not downloaded yet: Outcrop downloads it after the boot "
-            "preset has started (the Models health check shows the file it is on; restarting Outcrop resumes it)"
-            if os.environ.get("OUTCROP_PLATFORM") == "startos" else
-            f"preset {preset} needs the {pack} pack, which is not downloaded yet: ./setup.sh in the Outcrop folder downloads it")
+    gb = pack_need_gb(cfg, pack)
+    if packs_mode(cfg) == "one":
+        return (f"preset {preset}'s model is not on this machine (Models to keep: only the one that runs): switching to "
+                f"it from the console or with `outcrop switch` downloads it (about {gb} GB) and replaces the one there")
+    return (f"preset {preset}'s model is not downloaded yet: switching to it from the console or with `outcrop switch` "
+            f"downloads it (about {gb} GB) and then switches")

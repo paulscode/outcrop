@@ -28,13 +28,15 @@ DEFAULT=$(prof 'p["profile"]["default_preset"]')
 if [ ! -f "$OUTCROP_HOME/presets.json" ]; then
   OUTCROP_HOME=$OUTCROP_HOME python3 "$PROJECT/bin/outcrop" profile apply "$PROFILE" --yes > /dev/null
   echo "== presets.json from profile $PROFILE: $OUTCROP_HOME/presets.json"
-  # a disk too small for every pack of the profile: only the boot preset's (the setting "Models to keep")
+  # Models to keep at all on a disk too small for every model: as they are chosen instead (and a disk too small even
+  # for the boot preset's is said)
   OUTCROP_HOME=$OUTCROP_HOME PYTHONPATH="$PROJECT/lib" python3 -c 'import profiles as P
 m = P.first_packs(P.current() or {})
 print("== " + m) if m else None'
 fi
-# the packs this machine keeps: the profile's, or only the boot preset's ("Models to keep"), whose others are removed
-# first (never the running preset's)
+# the packs setup downloads ("Models to keep"): the boot preset's (lazy, one: another preset's when it is first switched
+# to, outcrop-download@PRESET), or every one of the profile (all); with one, the others are removed first (never the
+# running preset's)
 PACKS=$(OUTCROP_HOME=$OUTCROP_HOME PYTHONPATH="$PROJECT/lib" python3 -c 'import profiles as P, sys
 c = P.current() or {}
 if (c.get("profile") or {}).get("name") != sys.argv[1]:
@@ -46,7 +48,7 @@ try:
 except Exception:
     running = None
 for gone in P.remove_unwanted(c, running):
-    print(f"== removed the {gone} pack (Models to keep: only the boot preset'"'"'s)", file=sys.stderr)
+    print(f"== removed the {gone} pack (Models to keep: only the model that runs)", file=sys.stderr)
 print(" ".join(P.wanted_packs(c)))' "$PROFILE" "$PACKS")
 
 echo "== 1/8 system packages"

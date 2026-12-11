@@ -1686,7 +1686,8 @@ class Gateway:
             return await self._switch_refuse(send, rid, h, 409, "same", f"{name} runs already", {"to": name})
         can = self.presets.can_run(now).get(name, True)
         if can is not True:
-            reason = "boot_only" if can == "only the boot preset's model is kept" else "not_downloaded"
+            # (boot_only: the API's name since Models to keep had "the boot preset's only"; one model kept now)
+            reason = "boot_only" if can == status.Presets.ONE_MODEL else "not_downloaded"
             return await self._switch_refuse(send, rid, h, 409, reason, f"{name} cannot run on this server: {can}",
                                              {"to": name})
         reading = await self._engine_view()
@@ -1748,7 +1749,7 @@ class Gateway:
             return {"ok": False, "reason": "same", "message": f"{name} runs already"}
         can = self.presets.can_run(now).get(name, True)
         if can is not True:
-            return {"ok": False, "reason": "boot_only" if can == "only the boot preset's model is kept"
+            return {"ok": False, "reason": "boot_only" if can == status.Presets.ONE_MODEL
                     else "not_downloaded", "message": f"{name} cannot run on this server: {can}"}
         reading = await self._engine_view()
         queue = status.queue(reading.tel, status.at_once(reading.met, reading.tel))

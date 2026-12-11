@@ -1,0 +1,24 @@
+# Downloads and prepares the model pack of one preset (the instance name, e.g. outcrop-download@deepseek), then finishes
+# the switch that asked for it: started by `outcrop switch` or the console when the preset's model is not on the disk
+# (Models to keep: one or lazy).  Installed by setup/install-service.sh, which fills in @USER@, @PROJECT@ and @OUTCROP_HOME@.
+[Unit]
+Description=Outcrop model download (preset %i)
+Documentation=file://@PROJECT@/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+Environment=OUTCROP_HOME=@OUTCROP_HOME@
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=@OUTCROP_HOME@
+ExecStart=@PROJECT@/setup/download-model.sh %i
+TimeoutStopSec=30
+NoNewPrivileges=yes
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock
+InaccessiblePaths=-@HOME@/.ssh -@HOME@/.gnupg -@HOME@/.config/gh -@HOME@/.docker -@HOME@/.git-credentials -@HOME@/.bash_history -@HOME@/.netrc -@HOME@/.local/share/keyrings
+# a download must not slow the model that answers meanwhile
+Nice=10
+IOSchedulingClass=idle

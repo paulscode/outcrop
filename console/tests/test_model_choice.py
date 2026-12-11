@@ -158,7 +158,7 @@ def test_whether_a_preset_can_run(tmp_path, monkeypatch):
     cfg = json.loads(path.read_text())
     cfg["settings"] = {"packs": "boot"}
     path.write_text(json.dumps(cfg) + " ")                               # another size: read again
-    assert pr.can_run(101.0)["dense"] == "only the boot preset's model is kept"
+    assert pr.can_run(101.0)["dense"] == status.Presets.ONE_MODEL
 
 
 def test_the_cost_of_a_kept_conversation():

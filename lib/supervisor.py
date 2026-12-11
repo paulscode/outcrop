@@ -484,6 +484,9 @@ def outcrop_units(project: Path, home: Path, user: str = "outcrop") -> dict[str,
     return {
         "outcrop-engine@.service": Spec([str(b / "outcrop-serve"), "%i"], user=user, env=env, restart="on-failure",
                                         restart_sec=20, stop_timeout=120, start_limit_interval=600, start_limit_burst=5),
+        # a preset's model, downloaded when a switch to it finds it missing (setup/download-model.sh), then the switch
+        "outcrop-download@.service": Spec([str(project / "setup" / "download-model.sh"), "%i"], user=user, env=env,
+                                          stop_timeout=30),
         "outcrop-gateway.service": Spec([str(b / "outcrop-gateway"), *web], user=user, env=env, restart="always", restart_sec=2,
                                         stop_timeout=30, condition_not_exists=str(home / "state" / "bypass.json"),
                                         enabled=True),

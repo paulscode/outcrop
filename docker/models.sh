@@ -2,20 +2,21 @@
 # models.sh [boot|rest]  - (StartOS) download and prepare the models of this machine's profile: setup/install.sh's steps
 # 6 and 7, with the same scripts.  Hours the first time; after that every finished file is skipped in seconds.
 #   boot  (the outcrop-models unit, which the engine's start waits for) the boot preset's pack only, so it answers first
-#   rest  (outcrop-models-more, after the boot preset has started) every other pack the machine keeps, in the background
+#   rest  (outcrop-models-more, after the boot preset has started) with Models to keep at all, every other pack of the
+#         profile the disk holds, in the background (lazy and one download another preset's when it is switched to)
 set -euo pipefail
 PHASE=${1:-boot}
 case $PHASE in boot|rest) ;; *) echo "models.sh boot|rest" >&2; exit 2 ;; esac
 P=$(cd "$(dirname "$0")/.." && pwd)
 : "${OUTCROP_HOME:?}"
-# the packs this machine keeps (lib/profiles.py): every pack of the profile presets.json was made from, or with "Models to
-# keep" at the boot preset's only, that one; then the files of the packs no longer kept go first, to make room
+# the packs to download now (lib/profiles.py packs_in_order): the boot preset's, then (all) the profile's others that fit;
+# with Models to keep at one, the files of the other packs go first, to make room
 read -r Q8 PACKS < <(PHASE=$PHASE PYTHONPATH="$P/lib" python3 -c 'import os, profiles as P
 c = P.current() or {}
 q8 = P.compose(c["profile"]["name"]).get("common", {}).get("q8_dense", True)
 if os.environ["PHASE"] == "boot":
     for gone in P.remove_unwanted(c):
-        print(f"== removed the {gone} pack (Models to keep: only the boot preset'"'"'s)", file=__import__("sys").stderr)
+        print(f"== removed the {gone} pack (Models to keep: only the model that runs)", file=__import__("sys").stderr)
 first, rest = P.packs_in_order(c)
 print(int(bool(q8)), " ".join(first if os.environ["PHASE"] == "boot" else rest))')
 if [ -z "$PACKS" ]; then echo "== no other packs to download"; echo "== models ready"; exit 0; fi

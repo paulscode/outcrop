@@ -1,0 +1,27 @@
+#!/bin/bash
+# download-model.sh PRESET  - download and prepare the model pack preset PRESET runs, then finish the switch that asked
+# for it: the outcrop-download@PRESET unit (systemd on Ubuntu, Outcrop's supervisor on StartOS), started by a switch to a
+# preset whose model is not on the disk (lib/outcrop_control.py request_download).  The install's own scripts: every
+# finished file is skipped, an interrupted download resumes.  Flash-Next's shared files (the n-gram table, the picture
+# encoder, Strata's MTP draft layer) come with a Flash-Next pack when they are not there yet.
+set -euo pipefail
+PRESET=${1:?usage: download-model.sh PRESET}
+case $PRESET in *[!a-z0-9-]*|"") echo "not a preset name: $PRESET" >&2; exit 2 ;; esac
+P=$(cd "$(dirname "$0")/.." && pwd)
+: "${OUTCROP_HOME:=$HOME/.outcrop}"
+export OUTCROP_HOME
+read -r Q8 PACK < <(PRESET=$PRESET PYTHONPATH="$P/lib" python3 -c 'import os, profiles as P
+c = P.current() or {}
+q8 = P.compose(c["profile"]["name"]).get("common", {}).get("q8_dense", True)
+print(int(bool(q8)), c["presets"][os.environ["PRESET"]]["pack"])')
+SHARED=""
+case $PACK in dense-*|qwen4-*|dsv41-*) ;; *) SHARED=1 ;; esac
+echo "== downloading the $PACK pack for $PRESET${SHARED:+ (with the shared files a Flash-Next pack needs)}"
+# shellcheck disable=SC2086
+"$P/setup/download-models.sh" "$PACK" ${SHARED:+vision}
+echo "== preparing the $PACK pack"
+# shellcheck disable=SC2086
+OUTCROP_Q8_DENSE=$Q8 "$P/setup/prep-packs.sh" ${SHARED:+mtp} "$PACK"
+echo "== $PACK ready"
+# the switch that asked for it (unless another switch came since, or it was cancelled)
+exec python3 "$P/bin/outcrop" download-done "$PRESET"

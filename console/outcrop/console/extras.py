@@ -661,7 +661,7 @@ def validate_presets(text: str) -> dict:
     for k, v in (st if isinstance(st, dict) else {}).items():
         if k not in SP.SETTINGS:
             errors.append(f"settings: there is no setting {k!r} (there are {', '.join(SP.SETTINGS)})")
-        elif str(v) not in SP.SETTINGS[k]["values"]:
+        elif str(v) not in SP.SETTINGS[k]["values"] and not (k == "packs" and v == "boot"):   # (one's old name)
             errors.append(f"settings.{k} is one of {', '.join(SP.SETTINGS[k]['values'])}")
     for k in ("server", "gateway"):
         if k in cfg and not isinstance(cfg[k], dict):

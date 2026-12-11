@@ -83,6 +83,26 @@ class Controller:
     def stop(self, by: str) -> list[str]:
         return LC.stop_all(by=by)
 
+    # the models on the disk (Models to keep): a switch to a preset whose model is not there downloads it first
+    def download_status(self) -> dict | None:
+        return LC.download_status()
+
+    def cancel_download(self, by: str, source: str) -> dict | None:
+        return LC.cancel_download(by=by, source=source)
+
+    def remove_model(self, pack: str, by: str, source: str) -> None:
+        LC.remove_model(pack, by=by, source=source)
+
+    def models(self) -> dict:
+        """{"mode": one | lazy | all, "free_gb", "packs": {pack: {"gb", "on_disk", "removable"}}}"""
+        import profiles as PF
+        cfg = SP.load()
+        removable = {r["pack"] for r in PF.removable_packs(cfg, self.current())}
+        packs = {}
+        for p in dict.fromkeys([*PF.profile_packs(cfg), *PF.packs_on_disk(cfg)]):
+            packs[p] = {"gb": PF.pack_gb(cfg, p), "on_disk": PF.pack_ready(p), "removable": p in removable}
+        return {"mode": PF.packs_mode(cfg), "free_gb": PF.disk_free_gb(), "packs": packs}
+
     def restart_unit(self, unit: str) -> None:
         LC.systemctl("restart", unit)
 
@@ -113,6 +133,19 @@ class FakeController(Controller):
 
     def warm(self, name):
         return {"quality": 0.98, "balanced": 0.41, "speed": 0.12}.get(name.replace("-1m", ""), 0.0)
+
+    def download_status(self):
+        return None
+
+    def cancel_download(self, by, source):
+        return None
+
+    def remove_model(self, pack, by, source):
+        raise LC.SwitchError("the development server keeps every model")
+
+    def models(self):
+        packs = {p["pack"]: {"gb": 100, "on_disk": True, "removable": False} for p in SP.load()["presets"].values()}
+        return {"mode": "lazy", "free_gb": 500, "packs": packs}
 
     def estimate(self, name, warm):
         return 52.0 if (warm or 0) > 0.5 else 66.0

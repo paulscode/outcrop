@@ -147,6 +147,22 @@ class SwitchRunner:
         except Exception as e:
             untell()                         # it never started (another switch runs): its waiting is no longer so
             LC = LC_mod()
+            if isinstance(e, getattr(LC, "SwitchDeferred", ())):
+                # the preset's model is not on the disk: its download started, and the switch is made when it ends
+                # (the Presets page shows the download from /api/presets)
+                cur["status"] = "downloading"
+                cur["download"] = e.info
+                tell("refused", "not_downloaded")
+                emit({"type": "done", "ok": False, "download": e.info, "message": str(e)})
+                return
+            if isinstance(e, getattr(LC, "DownloadRefused", ())):
+                # no room on the disk for the model (Models to keep: lazy or all): what to remove is in the message
+                cur["status"] = "refused"
+                cur["error"] = str(e)
+                cur["removable"] = e.plan.get("removable") or []
+                tell("refused", "disk")
+                emit({"type": "done", "ok": False, "error": str(e), "removable": cur["removable"]})
+                return
             cancelled = cur["cancel"].is_set() and isinstance(e, getattr(LC, "SwitchCancelled", ()))
             # an app's switch given up before anything stopped (the polite rule, the RAM, an answer still running after
             # ten minutes), or another switch held the lock: what it is designed to do, not a failure to alert about
@@ -738,7 +754,7 @@ def create_app(opts: Options) -> FastAPI:
     @app.get("/api/presets")
     def presets(s: auth.Session = Depends(session_dep)):
         return {"presets": preset_cards(ctl, ctx.con()), "current": ctl.current(), "default": ctl.default(),
-                "switch": switches.public()}
+                "switch": switches.public(), "download": ctl.download_status(), "models": ctl.models()}
 
     @app.post("/api/presets/{name}/switch")
     def switch(name: str, body: SwitchIn, request: Request, s: auth.Session = Depends(session_dep)):
@@ -749,6 +765,21 @@ def create_app(opts: Options) -> FastAPI:
         restart = name == ctl.current()
         return switches.start(name, when=body.when, cancel_inflight=body.cancel_inflight, by=s.username,
                               source=ip_of(request), restart=restart)
+
+    @app.post("/api/downloads/cancel")
+    def cancel_download(request: Request, s: auth.Session = Depends(session_dep)):
+        d = ctl.cancel_download(by=s.username, source=ip_of(request))
+        if d is None:
+            raise HTTPException(409, "no download runs")
+        return {"ok": True, "preset": d["preset"]}
+
+    @app.post("/api/models/{pack}/remove")
+    def remove_model(pack: str, request: Request, s: auth.Session = Depends(session_dep)):
+        try:
+            ctl.remove_model(pack, by=s.username, source=ip_of(request))
+        except LC_mod().SwitchError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"ok": True, "pack": pack}
 
     @app.post("/api/switches/current/cancel")
     def cancel_switch(s: auth.Session = Depends(session_dep)):

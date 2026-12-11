@@ -213,16 +213,20 @@ SETTINGS = {
     },
     "packs": {
         "title": "Models to keep",
-        "values": {"all": "Every pack the hardware profile offers (recommended)",
-                   "boot": "Only the boot preset's: less disk, one preset at a time"},
-        "default": "all",
-        "about": "Each preset runs a model pack: 80 to 110 GB for Flash-Next's, about 33 GB for Qwen4's, about 242 GB "
-                 "for DeepSeek's. Keeping "
-                 "every pack the hardware profile offers lets you "
-                 "switch between its presets in a minute or two. Keeping only the boot preset's pack fits a smaller disk "
-                 "(about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads "
-                 "its pack at the next start and deletes the old one. Outcrop chooses this by itself when the disk is "
-                 "too small for every pack.",
+        "values": {"lazy": "Each model as it is first chosen, then kept (recommended)",
+                   "one": "Only the model that runs: the least disk, a download at every switch",
+                   "all": "Every model of the hardware profile, downloaded in advance"},
+        "default": "lazy",
+        "restart": False,
+        "about": "Each preset runs a model: 80 to 110 GB for Flash-Next's, about 33 GB for Qwen4's, about 242 GB for "
+                 "DeepSeek's. As they are chosen (the default), the first start downloads the boot preset's model, and "
+                 "switching to another preset downloads its model first (the model that runs keeps answering meanwhile, "
+                 "and the switch is made when the download ends); every model downloaded stays, so switching back is "
+                 "quick. When the disk is full the download is refused, naming the kept models you could remove. Only the "
+                 "model that runs keeps a single model: a switch downloads the new one and deletes the old one (when the "
+                 "disk cannot hold both, the server answers nothing until the download ends), and the preset switched to "
+                 "becomes the one started at boot. Every model downloads them all in the background after the boot "
+                 "preset starts, as far as the disk holds them, and again when an update or new hardware adds a preset.",
     },
     # not the engine's: who may switch the server's model besides the console (docs/CHAT-API.md, "An app switches the
     # model"); the gateway reads it at once, nothing restarts
@@ -247,7 +251,9 @@ def restarts(key: str) -> bool:
 
 def settings(cfg: dict) -> dict[str, str]:
     """This machine's settings, each at its default when unset (or set to a value it does not offer)."""
-    s = cfg.get("settings") or {}
+    s = dict(cfg.get("settings") or {})
+    if s.get("packs") == "boot":                   # Models to keep's old value: only the boot preset's model (one now)
+        s["packs"] = "one"
     return {k: (str(s[k]) if str(s.get(k)) in d["values"] else d["default"]) for k, d in SETTINGS.items()}
 
 

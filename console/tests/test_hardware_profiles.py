@@ -59,7 +59,7 @@ def make_pack(home, pack):
 
 
 def test_the_profile_that_fits_against_the_one_installed(home, monkeypatch):
-    install(home, "m6000-32g", 31, monkeypatch=monkeypatch)
+    install(home, "m6000-32g", 31, settings={"packs": "all"}, monkeypatch=monkeypatch)
     assert P.hardware(None, machine(31))["change"] == "none"
     assert P.hardware(None, machine(47))["change"] == "none"          # 48 GB of sticks: still the 32 GB profile
     up = P.hardware(None, machine(63))
@@ -113,13 +113,14 @@ def test_more_ram_is_only_offered(home, monkeypatch):
 
 
 def test_a_small_disk_keeps_only_the_boot_presets_pack(home, monkeypatch):
-    install(home, "m6000-32g", 31, monkeypatch=monkeypatch)
+    """Models to keep at all on a disk too small for every model: as they are chosen instead (lazy), said once."""
+    install(home, "m6000-32g", 31, settings={"packs": "all"}, monkeypatch=monkeypatch)
     monkeypatch.setattr(P, "disk_free_gb", lambda: 230)               # a 256 GB drive: more than one pack, not all three
     assert P.wanted_packs(P.current()) == ["q2_0", "iq3_xxs", "qwen4-iq4"]
     msg = P.first_packs(P.current())
-    assert msg and "only the boot preset's pack (q2_0" in msg
+    assert msg and "when it is first chosen instead" in msg
     c = P.current()
-    assert c["settings"]["packs"] == "boot" and P.wanted_packs(c) == ["q2_0"]
+    assert c["settings"]["packs"] == "lazy" and P.wanted_packs(c) == ["q2_0"]
     assert P.first_packs(c) is None                                     # chosen once; the user may change it after
     assert P.take_packs_notice() == msg and P.take_packs_notice() is None   # told once
 
@@ -139,7 +140,8 @@ def test_the_boot_presets_pack_follows_the_boot_preset(home, monkeypatch):
 def test_the_boot_presets_pack_downloads_first(home, monkeypatch):
     """docker/models.sh boot fetches the boot preset's pack before the engine starts; rest the others after it answers
     (DeepSeek's 242 GB on the GB10 would otherwise hold the server up for hours)."""
-    install(home, "m6000-32g", 31, boot="balanced", monkeypatch=monkeypatch)
+    install(home, "m6000-32g", 31, boot="balanced", settings={"packs": "all"}, monkeypatch=monkeypatch)
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 2000)
     assert P.packs_in_order(P.current()) == (["iq3_xxs"], ["q2_0", "qwen4-iq4"])
     install(home, "m6000-32g", 31, boot="balanced", settings={"packs": "boot"}, monkeypatch=monkeypatch)
     assert P.packs_in_order(P.current()) == (["iq3_xxs"], [])
@@ -172,17 +174,18 @@ def test_a_preset_whose_pack_is_absent_is_refused(home, monkeypatch):
     assert P.not_downloaded(c, "balanced") is None                     # no packs at all: a fake engine, or the tests
     make_pack(home, "q2_0")
     assert P.not_downloaded(c, "speed") is None
-    assert "iq3_xxs pack, which is not downloaded yet" in P.not_downloaded(c, "balanced")
+    assert "balanced's model is not downloaded yet: switching to it" in P.not_downloaded(c, "balanced")
     c["settings"] = {"packs": "boot"}
-    assert "make balanced the boot preset" in P.not_downloaded(c, "balanced")
+    assert "only the one that runs" in P.not_downloaded(c, "balanced")
 
 
 def test_the_switch_refuses_a_preset_without_its_pack(home, monkeypatch):
     install(home, "m6000-32g", 31, monkeypatch=monkeypatch)
     make_pack(home, "q2_0")
     monkeypatch.setattr(LC.SP, "load", lambda: P.current())
-    with pytest.raises(LC.SwitchError, match="iq3_xxs pack"):
-        LC._switch("balanced")
+    # an app's switch (never_cancel) never starts a download: refused (the console's downloads it: test_model_downloads)
+    with pytest.raises(LC.SwitchError, match="balanced's model is not downloaded yet"):
+        LC._switch("balanced", never_cancel=True)
 
 
 # ------------------------------------------------------------------------------------- docker/profile.py (StartOS)
@@ -354,7 +357,7 @@ def test_the_dense_pack_is_kept_like_the_others(home, monkeypatch):
     monkeypatch.setattr(P, "facts", lambda: two(63))
     P.apply("m6000x2-64g")
     c = P.current()
-    assert "dense-q8" in P.wanted_packs(c) and "dense" in c["presets"]
+    assert "dense-q8" in P.profile_packs(c) and "dense" in c["presets"]
     d = home / "models" / "dense"
     d.mkdir(parents=True)
     assert not P.pack_ready("dense-q8")
@@ -368,7 +371,7 @@ def test_the_dense_pack_is_kept_like_the_others(home, monkeypatch):
     P.PRESETS_FILE.write_text(json.dumps(c))
     assert P.wanted_packs(P.current()) == ["dense-q8"]
     assert P.remove_unwanted(P.current()) == ["q2_0"] and P.pack_ready("dense-q8")
-    assert "speed needs the q2_0 pack" in P.not_downloaded(P.current(), "speed")
+    assert "speed's model is not on this machine" in P.not_downloaded(P.current(), "speed")
 
 
 def test_every_m6000_profile_offers_qwen4_on_one_card():

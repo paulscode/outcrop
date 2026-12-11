@@ -503,7 +503,12 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         raise SwitchError(f"unknown preset {name!r}; presets: {', '.join(cfg['presets'])}")
     missing = PF.not_downloaded(cfg, name)
     if missing:
-        raise SwitchError(missing)
+        if never_cancel:                       # an app's switch never starts a download (hours, and the disk's space)
+            raise SwitchError(missing)
+        info = request_download(name, by=by, source=source)
+        on({"type": "download", **info})
+        raise SwitchDeferred(info["message"], info)
+    _supersede_download(name)                  # a download asked for another preset no longer switches to it
     t0 = time.time()
     rec = {"started_at": t0, "from": current(), "to": name, "by": by, "phases": [], "ok": False, "error": None}
     phases = rec["phases"]
@@ -659,6 +664,19 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
             phase("ready", "Ready")
         phases[-1]["end"] = time.time()
         rec["ok"] = True
+        if PF.packs_mode(cfg) == "one" and not restart:
+            # Models to keep: one.  The only model on the disk is this one from here: it starts at boot, and the others
+            # (the one that ran before, when there was room for both during the download) are deleted
+            try:
+                if default_preset() != name:
+                    set_default(name, by=by, source=source)
+                gone = PF.remove_unwanted(SP.load(), running=name)
+                if gone:
+                    rec["removed"] = gone
+                    audit("pack.remove", f"removed {', '.join(gone)} (Models to keep: one)", actor=by, source=source,
+                          details={"packs": gone})
+            except Exception as e:             # the switch itself succeeded
+                rec["removed_error"] = str(e)
         return rec
     except Exception as e:
         rec["error"] = str(e)
@@ -726,6 +744,190 @@ class SwitchRefused(SwitchCancelled):
 
 class SwitchBusy(SwitchError):
     """Another process holds the switch lock: nothing was done."""
+
+
+class SwitchDeferred(SwitchCancelled):
+    """A switch to a preset whose model is not on the disk: its download started (info: request_download's), and the
+    switch is made when it ends.  Not a failure."""
+    def __init__(self, message: str, info: dict):
+        super().__init__(message)
+        self.info = info
+
+
+class DownloadRefused(SwitchError):
+    """A download that does not fit on the disk (plan: profiles.download_plan's, with what could be removed)."""
+    def __init__(self, message: str, plan: dict):
+        super().__init__(message)
+        self.plan = plan
+
+
+# ------------------------------------------------------------------------------------------- downloads on demand
+# A switch to a preset whose model is not on the disk (Models to keep: one or lazy, or all before the background
+# download got to it) downloads it first: outcrop-download@PRESET runs setup/download-model.sh, which ends with
+# `outcrop download-done PRESET`, and that makes the switch.  state/download.json says which download runs and whether
+# it still switches: a switch to another preset meanwhile, or a cancel, takes that back.  One download at a time.
+DL_UNIT = "outcrop-download@{}.service"
+DOWNLOAD_FILE = STATE / "download.json"
+
+
+def _read_download() -> dict | None:
+    try:
+        d = json.loads(DOWNLOAD_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) and d.get("preset") else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_download(d: dict | None) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    if d is None:
+        DOWNLOAD_FILE.unlink(missing_ok=True)
+        return
+    tmp = DOWNLOAD_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d) + "\n", encoding="utf-8")
+    tmp.replace(DOWNLOAD_FILE)
+
+
+def _supersede_download(name: str) -> None:
+    d = _read_download()
+    if d and d.get("switch_after") and d["preset"] != name:
+        d["switch_after"] = False
+        d["superseded_by"] = name
+        _write_download(d)
+
+
+def request_download(name: str, *, by: str = "cli", source: str = "", switch_after: bool = True) -> dict:
+    """Start downloading preset `name`'s model, to switch to it when it is ready (switch_after).  DownloadRefused when
+    the disk cannot hold it (lazy, all: the message names the kept models that could be removed).  With Models to keep
+    at one and no room for both, the running preset is stopped and its model deleted first.  Returns
+    {"preset", "pack", "need_gb", "message", "stopped": the presets stopped to make room}."""
+    cfg = SP.load()
+    if name not in cfg["presets"]:
+        raise SwitchError(f"unknown preset {name!r}; presets: {', '.join(cfg['presets'])}")
+    d = _read_download()
+    if d and d["preset"] == name and unit_state(DL_UNIT.format(name)) in ("active", "activating"):
+        if switch_after and not d.get("switch_after"):
+            d["switch_after"] = True
+            d.pop("superseded_by", None)
+            _write_download(d)
+        return {**d, "message": f"{name}'s model is downloading already; Outcrop switches to it when it is ready"}
+    cur = current()
+    plan = PF.download_plan(cfg, name, cur)
+    if not plan["fits"]:
+        raise DownloadRefused(plan["message"], plan)
+    if unit_state("outcrop-models-more.service") in ("active", "activating"):
+        # StartOS, Models to keep at all: the background download of the profile's packs (it may be on this one) stops;
+        # the next start resumes it, skipping what this download finishes
+        systemctl("stop", "outcrop-models-more.service", check=False, timeout=60)
+    if d and d["preset"] != name:                  # one download at a time: the other stops (its files resume later)
+        systemctl("stop", DL_UNIT.format(d["preset"]), check=False, timeout=60)
+        audit("pack.download", f"stopped downloading {d['preset']}'s model for {name}'s", actor=by, source=source)
+    stopped = []
+    run_pack = ((cfg.get("presets") or {}).get(cur) or {}).get("pack") if cur else None
+    if plan["delete_first"]:
+        if run_pack in plan["delete_first"]:
+            stopped = stop_all(by=by)
+        gone = [p for p in plan["delete_first"] if PF.remove_pack(p)]
+        if gone:
+            audit("pack.remove", f"removed {', '.join(gone)} to make room for {name}'s model (Models to keep: one)",
+                  actor=by, source=source, details={"packs": gone})
+    rec = {"preset": name, "pack": plan["pack"], "need_gb": plan["need_gb"], "by": by, "source": source,
+           "started_at": time.time(), "switch_after": switch_after, "stopped": stopped}
+    _write_download(rec)
+    unit = DL_UNIT.format(name)
+    systemctl("reset-failed", unit, check=False)
+    systemctl("start", "--no-block", unit)
+    audit("pack.download", f"downloading {name}'s model ({plan['pack']}, about {plan['need_gb']} GB)", actor=by,
+          source=source, details={"preset": name, "pack": plan["pack"], "gb": plan["need_gb"]})
+    msg = (f"downloading {name}'s model (about {plan['need_gb']} GB)"
+           + ("; Outcrop switches to it when it is ready" if switch_after else ""))
+    if stopped:
+        msg += f". {', '.join(stopped)} was stopped and its model deleted to make room: nothing answers until then"
+    return {**rec, "message": msg}
+
+
+_STEP = re.compile(r"^== (fetching|checking) (\S+)|^(PREP_DONE|PREP_FAILED|FAILED|SHA MISMATCH|NOT DONE)(.*)|^== (preparing.*)")
+
+
+def download_status() -> dict | None:
+    """The download asked for, or None: {"preset", "pack", "need_gb", "switch_after", "state": running | failed |
+    done | stopped, "step": the file it is on, "done_gb", "total_gb", "started_at", "error": its last lines when it
+    failed}."""
+    d = _read_download()
+    if not d:
+        return None
+    unit = DL_UNIT.format(d["preset"])
+    st = unit_state(unit)
+    state = "running" if st in ("active", "activating") else "failed" if st == "failed" else "stopped"
+    cfg = SP.load()
+    if PF.pack_ready(d.get("pack") or ""):
+        state = "done" if state != "running" else state
+    step = None
+    lines = journal_since(unit, float(d.get("started_at") or 0) - 1)
+    for _, msg in reversed(lines):
+        m = _STEP.search(msg)
+        if m:
+            step = (f"{m.group(1)} {m.group(2)}" if m.group(1) else m.group(5) if m.group(5)
+                    else (m.group(3) + m.group(4)).strip())
+            break
+    total = PF.pack_gb(cfg, d["pack"]) if d.get("pack") else None
+    done = PF._on_disk_gb([d["pack"]]) if d.get("pack") else None
+    out = {**d, "state": state, "step": step, "done_gb": done, "total_gb": total}
+    if state == "failed":
+        out["error"] = " / ".join(m for _, m in lines[-3:] if m.strip())
+    return out
+
+
+def resume_download() -> dict | None:
+    """At boot (outcrop boot-start): a download a restart stopped part way starts again, its switch as it was asked
+    (finished files are skipped).  Not one that failed: that waits for the switch to be asked again."""
+    d = _read_download()
+    if not d or PF.pack_ready(d.get("pack") or ""):
+        return None
+    unit = DL_UNIT.format(d["preset"])
+    if unit_state(unit) in ("active", "activating", "failed"):
+        return None
+    systemctl("start", "--no-block", unit, check=False)
+    audit("pack.download", f"resumed downloading {d['preset']}'s model after a restart", actor="boot")
+    return d
+
+
+def cancel_download(by: str = "cli", source: str = "") -> dict | None:
+    """Stop the download (its finished files stay: asking again resumes it) and forget its switch."""
+    d = _read_download()
+    if not d:
+        return None
+    systemctl("stop", DL_UNIT.format(d["preset"]), check=False, timeout=60)
+    _write_download(None)
+    audit("pack.download", f"cancelled downloading {d['preset']}'s model", actor=by, source=source)
+    return d
+
+
+def download_done(name: str) -> dict | None:
+    """setup/download-model.sh's last step: the switch the download was asked for, unless it was taken back.  Returns
+    the switch record, or None."""
+    d = _read_download()
+    if not d or d["preset"] != name:
+        return None
+    _write_download(None)
+    audit("pack.download", f"{name}'s model is downloaded", actor=d.get("by") or "cli", source=d.get("source") or "",
+          details={"preset": name, "pack": d.get("pack")})
+    if not d.get("switch_after") or current() == name:
+        return None
+    return switch(name, by=d.get("by") or "cli", source=d.get("source") or "download")
+
+
+def remove_model(pack: str, by: str = "cli", source: str = "") -> None:
+    """Delete a kept model to make room (never the running preset's or the boot preset's)."""
+    cfg = SP.load()
+    ok = {r["pack"] for r in PF.removable_packs(cfg, current())}
+    if pack not in ok:
+        raise SwitchError(f"{pack} cannot be removed: it is not on the disk, or the running or boot preset uses it")
+    d = _read_download()
+    if d and d.get("pack") == pack:
+        raise SwitchError(f"{pack} is downloading: cancel the download first")
+    PF.remove_pack(pack)
+    audit("pack.remove", f"removed {pack}", actor=by, source=source, details={"packs": [pack]})
 
 
 def _hold_and_drain(name, gw, restart, cancel_inflight, phase, on, should_cancel, renew, never_cancel=False,
