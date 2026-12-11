@@ -7,6 +7,9 @@
 set -euo pipefail
 PRESET=${1:?usage: download-model.sh PRESET}
 case $PRESET in *[!a-z0-9-]*|"") echo "not a preset name: $PRESET" >&2; exit 2 ;; esac
+# beside a model that answers: a low CPU and disk priority (Ubuntu's unit sets them too; the StartOS supervisor does not)
+renice -n 10 -p $$ > /dev/null 2>&1 || true
+ionice -c3 -p $$ > /dev/null 2>&1 || true
 P=$(cd "$(dirname "$0")/.." && pwd)
 : "${OUTCROP_HOME:=$HOME/.outcrop}"
 export OUTCROP_HOME

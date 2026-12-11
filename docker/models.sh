@@ -7,6 +7,10 @@
 set -euo pipefail
 PHASE=${1:-boot}
 case $PHASE in boot|rest) ;; *) echo "models.sh boot|rest" >&2; exit 2 ;; esac
+if [ "$PHASE" = rest ]; then          # the other presets' models, beside the boot preset that answers: low priority
+  renice -n 10 -p $$ > /dev/null 2>&1 || true
+  ionice -c3 -p $$ > /dev/null 2>&1 || true
+fi
 P=$(cd "$(dirname "$0")/.." && pwd)
 : "${OUTCROP_HOME:?}"
 # the packs to download now (lib/profiles.py packs_in_order): the boot preset's, then (all) the profile's others that fit;

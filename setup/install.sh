@@ -92,12 +92,14 @@ if [ ! -x "$ENGINE" ] || [ "$(cat "$ENGINE.tree" 2> /dev/null)" != "$(src_tree)"
   "$PROJECT/setup/build-engine.sh" "$OUTCROP_HOME/src/Strata" 0211
 fi
 [ -x "$OUTCROP_HOME/bin/strata-vision" ] || "$PROJECT/setup/build-vision.sh" "$OUTCROP_HOME/src/Strata"
-# a profile with a dense model (the two-card profiles' dense preset): llama.cpp's server too.  Built with NCCL only when
-# the toolkit has it (the CUDA runfile does not); without it llama.cpp's tensor split was not measured
-case " $PACKS " in *" dense-"*)
-  echo "== the dense model's engine: llama.cpp's server (a few minutes)"
-  "$PROJECT/setup/build-llama-server.sh" ;;
-esac
+# a profile with a llama.cpp model (the two-card profiles' dense preset, every M6000 profile's qwen4): llama.cpp's server
+# too, whether or not its model is downloaded now (Models to keep: it is when first switched to).  Built with NCCL only
+# when the toolkit has it (the CUDA runfile does not); without it llama.cpp's tensor split was not measured
+if PYTHONPATH="$PROJECT/lib" python3 -c 'import sys, profiles as P
+sys.exit(0 if any(p.get("engine") == "llama-server" for p in P.compose(sys.argv[1]).get("presets", {}).values()) else 1)' "$PROFILE"; then
+  echo "== the llama.cpp models' engine: llama.cpp's server (a few minutes)"
+  "$PROJECT/setup/build-llama-server.sh"
+fi
 
 echo "== 6/8 models for profile $PROFILE: packs $PACKS, the shared n-gram table and the picture encoder's weights"
 # shellcheck disable=SC2086

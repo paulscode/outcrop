@@ -19,6 +19,10 @@ def ctl(home, monkeypatch):  # noqa: F811
     monkeypatch.setattr(LC, "SWITCH_LOCK", home / "state" / "switch.lock")
     monkeypatch.setattr(LC, "DOWNLOAD_FILE", home / "state" / "download.json")
     monkeypatch.setattr(LC, "DEFAULT_FILE", home / "state" / "default_preset")
+    eng = home / "engines"                                            # llama.cpp's server is installed
+    eng.mkdir()
+    (eng / "llama-server").write_text("")
+    monkeypatch.setattr(SP, "ENGINE_DIR", eng)
     calls = {"systemctl": [], "audit": [], "stopped": [], "running": None, "units": {}, "switched": []}
 
     def systemctl(*args, check=True, timeout=180):
@@ -340,3 +344,55 @@ def test_progress_does_not_count_a_checked_file_twice(home, monkeypatch):  # noq
     lines = [(0.0, f"== fetching {f1.name}"), (0.0, "[#1 2.9GiB/3.0GiB(96%) CN:16]"), (0.0, f"== checking {f1.name}"),
              (0.0, f"OK {f1.name}")]
     assert LC._download_progress_gb("qwen4-iq4", lines) == 3
+
+
+def test_one_with_room_and_nothing_running_keeps_the_boot_model_until_the_switch(home, monkeypatch):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "n.gguf.ok").write_text("ok")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    plan = P.download_plan(P.current(), "balanced", running=None)
+    assert plan["fits"] and plan["delete_first"] == []
+
+
+def test_stopping_a_download_that_deleted_the_running_model_is_refused(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "n.gguf.ok").write_text("ok")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 60)
+    monkeypatch.setattr(LC, "set_default", lambda name, by="cli", source="", check=True: None)
+    ctl["running"] = "speed"
+    LC.request_download("balanced", by="paul")
+    with pytest.raises(LC.SwitchError, match="would leave no model"):
+        LC.cancel_download()
+    assert LC.cancel_download(force=True)["preset"] == "balanced"
+
+
+def test_a_switch_that_goes_ahead_while_the_download_ends_is_not_overridden(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("balanced", by="paul")
+    monkeypatch.setattr(LC, "audit", lambda *a, **k: LC._supersede_download("speed"))   # (another switch, right then)
+    monkeypatch.setattr(LC, "switch", lambda name, **kw: ctl["switched"].append(name))
+    assert LC.download_done("balanced") is None and ctl["switched"] == []
+
+
+def test_a_download_whose_engine_is_missing_is_refused_before_anything(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (SP.ENGINE_DIR / "llama-server").unlink()
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 10)
+    ctl["running"] = "speed"
+    with pytest.raises(LC.SwitchError, match="llama-server, which is not installed"):
+        LC.request_download("qwen4")
+    assert ctl["stopped"] == [] and P.pack_ready("q2_0")
+
+
+def test_setup_plans_the_boot_model_only_unless_all(home, monkeypatch):  # noqa: F811
+    plan = P.setup_plan("m6000-32g")                                  # no presets.json yet: lazy, the profile's boot
+    assert plan["packs"] == ["q2_0"] and plan["download_gb"] == P.PACK_GB_NO_Q8["q2_0"] + P.SHARED_GB
+    install(home, "m6000-32g", 31, boot="balanced", settings={"packs": "all"}, monkeypatch=monkeypatch)
+    assert P.setup_plan("m6000-32g")["packs"] == ["q2_0", "iq3_xxs", "qwen4-iq4"]

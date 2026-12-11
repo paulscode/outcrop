@@ -225,8 +225,9 @@ SETTINGS = {
                  "quick. When the disk is full the download is refused, naming the kept models you could remove. Only the "
                  "model that runs keeps a single model: a switch downloads the new one and deletes the old one (when the "
                  "disk cannot hold both, the server answers nothing until the download ends), and the preset switched to "
-                 "becomes the one started at boot. Every model downloads them all in the background after the boot "
-                 "preset starts, as far as the disk holds them, and again when an update or new hardware adds a preset.",
+                 "becomes the one started at boot. Every model downloads them all: on StartOS in the background after the "
+                 "boot preset starts, as far as the disk holds them, and again when an update or new hardware adds a "
+                 "preset; on Ubuntu when ./setup.sh runs.",
     },
     # not the engine's: who may switch the server's model besides the console (docs/CHAT-API.md, "An app switches the
     # model"); the gateway reads it at once, nothing restarts

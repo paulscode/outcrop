@@ -8,7 +8,7 @@
          (a preset whose model is not on the disk: its model is downloaded first, then the switch is made)
   outcrop default [PRESET]  show, or set, the preset started when the computer boots
   outcrop models            the models on the disk, their sizes, and a download under way
-  outcrop models cancel     stop the download (finished files are kept: switching again resumes it)
+  outcrop models cancel [--force]   stop the download (finished files are kept: switching again resumes it)
   outcrop models remove PACK   delete a kept model to make room (not the running or the boot preset's)
   outcrop start | stop      start the default preset (if nothing runs) | stop the server (it starts again at boot)
   outcrop restart           restart the running preset (e.g. after editing presets.json)
@@ -546,7 +546,10 @@ def cmd_models(args):
     """The models on the disk (Models to keep), a download under way; cancel it; remove a kept model."""
     sub = args[0] if args else "list"
     if sub == "cancel":
-        d = LC.cancel_download(by="cli")
+        try:
+            d = LC.cancel_download(by="cli", force="--force" in args)
+        except LC.SwitchError as e:
+            sys.exit(f"{R}{e}{X}")
         print(f"stopped downloading {d['preset']}'s model (switching to it again resumes it)" if d else "no download runs")
         return
     if sub == "remove":

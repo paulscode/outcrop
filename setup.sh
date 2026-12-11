@@ -136,7 +136,8 @@ fi
 
 need=0
 if [ -n "$PROFILE" ] && pf 'P.usable(sys.argv[1])' "$PROFILE" 2> /dev/null; then
-  need=$(pf 'print(P.disk_gb(P.compose(sys.argv[1])))' "$PROFILE")
+  # (Models to keep: the boot preset's model, unless the setting is all; the others when first switched to)
+  need=$(pf 'print(P.setup_plan(sys.argv[1])["need_gb"])' "$PROFILE")
   if [ -e "$OUTCROP_HOME" ]; then target=$(realpath "$OUTCROP_HOME"); else target=${DATA:-$HOME}; fi
   while [ ! -d "$target" ]; do target=$(dirname "$target"); done
   free=$(df -BG --output=avail "$target" | tail -1 | tr -dc 0-9)
@@ -181,7 +182,7 @@ if [ "$PROBLEMS" -gt 0 ]; then
 fi
 step "The plan"
 python3 "$PROJECT/bin/outcrop" profile show "$PROFILE" | sed 's/^/  /'
-dl=$(pf 'p = P.compose(sys.argv[1]); print(27 + 6 + sum({"q2_0": 36, "iq3_xxs": 44, "iq3_s": 52, "iq2_xs": 38}.get(q, 50) for q in p["profile"]["packs"]))' "$PROFILE")
+dl=$(pf 'print(P.setup_plan(sys.argv[1])["download_gb"])' "$PROFILE")
 cat <<EOF
 
   It will:
@@ -249,7 +250,8 @@ else
 fi
 
 step "Starting the server"
-DEFAULT=$(pf 'print(P.compose(sys.argv[1])["profile"]["default_preset"])' "$PROFILE")
+# the boot preset as it is (one chosen before; the profile's at a first install): its model is the one set up
+DEFAULT=$(pf 'print(P.boot_preset(P.current() or {}) or P.compose(sys.argv[1])["profile"]["default_preset"])' "$PROFILE")
 if [ -n "$ENGINE_BEFORE" ] && [ "$ENGINE_BEFORE" != "$(engine_sum)" ]; then
   ok "the engine was built again: stopping the old one, so the new one starts"
   outcrop stop > /dev/null 2>&1 || true

@@ -548,8 +548,9 @@ def download_plan(cfg: dict, preset: str, running: str | None = None) -> dict:
         others = [p for p in packs_on_disk(cfg) if p != pack]
         run_pack = ((cfg.get("presets") or {}).get(running) or {}).get("pack") if running else None
         if need <= free:
-            # downloaded beside the running one, which answers meanwhile; deleted after the switch
-            out["delete_first"] = [p for p in others if p != run_pack]
+            # downloaded beside the running one (and the boot preset's, when nothing runs), which stay until the switch
+            # has been made: deleted after it
+            out["delete_first"] = [p for p in others if p not in (run_pack, boot_pack(cfg))]
         else:
             out["delete_first"] = others
             freed = sum(pack_gb(cfg, p) for p in others)
@@ -578,6 +579,21 @@ def disk_need_gb(cfg: dict, packs: list[str] | None = None) -> int:
         q8 = True
     sizes = PACK_GB if q8 else PACK_GB_NO_Q8
     return BASE_GB + sum(sizes.get(p, 100) for p in (profile_packs(cfg) if packs is None else packs))
+
+
+def setup_plan(name: str) -> dict:
+    """What `./setup.sh` downloads and needs for profile `name` on this machine (Ubuntu): with Models to keep at lazy
+    or one (the default lazy before presets.json exists), the boot preset's model only; at all, every model of the
+    profile.  {"packs", "need_gb": the disk with what every install needs, "download_gb": about how much is fetched}."""
+    cur = current()
+    if cur and (cur.get("profile") or {}).get("name") == name:
+        cfg = cur
+    else:
+        cfg = {"profile": {"name": name}, "presets": compose(name).get("presets") or {}, "settings": (cur or {}).get("settings")}
+    packs = wanted_packs(cfg)
+    flash = [p for p in packs if p not in MODEL_PACKS]
+    download = sum(PACK_GB_NO_Q8.get(p, 100) for p in packs) + (SHARED_GB if flash else 0)
+    return {"packs": packs, "need_gb": disk_need_gb(cfg, packs), "download_gb": download}
 
 
 def disk_free_gb() -> int:

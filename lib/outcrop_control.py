@@ -802,12 +802,30 @@ def _write_download(d: dict | None) -> None:
     tmp.replace(DOWNLOAD_FILE)
 
 
+_KEEP = object()
+
+
+def _update_download(fn):
+    """state/download.json changed under a lock (the console, `outcrop`, the download unit and the boot read and
+    write it): fn(record or None) -> the new record, None to remove it, or _KEEP.  Returns what is there after."""
+    import fcntl
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / "download.lock", "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = _read_download()
+        new = fn(d)
+        if new is _KEEP:
+            return d
+        _write_download(new)
+        return new
+
+
 def _supersede_download(name: str) -> None:
-    d = _read_download()
-    if d and d.get("switch_after") and d["preset"] != name:
-        d["switch_after"] = False
-        d["superseded_by"] = name
-        _write_download(d)
+    def take_back(d):
+        if d and d.get("switch_after") and d["preset"] != name:
+            return {**d, "switch_after": False, "superseded_by": name}
+        return _KEEP
+    _update_download(take_back)
 
 
 def request_download(name: str, *, by: str = "cli", source: str = "", switch_after: bool = True, on=None,
@@ -821,11 +839,16 @@ def request_download(name: str, *, by: str = "cli", source: str = "", switch_aft
         raise SwitchError(f"unknown preset {name!r}; presets: {', '.join(cfg['presets'])}")
     d = _read_download()
     if d and d["preset"] == name and unit_state(DL_UNIT.format(name)) in ("active", "activating"):
-        if switch_after and not d.get("switch_after"):
-            d["switch_after"] = True
-            d.pop("superseded_by", None)
-            _write_download(d)
+        if switch_after:
+            d = _update_download(lambda x: ({**{k: v for k, v in x.items() if k != "superseded_by"}, "switch_after": True}
+                                            if x and x["preset"] == name else _KEEP)) or d
         return {**d, "message": f"{name}'s model is downloading already; Outcrop switches to it when it is ready"}
+    # its engine is there (Ubuntu builds llama.cpp's server with setup.sh): found out now, not after hours of download
+    # and, with one model kept, after the running one was deleted
+    pre = cfg["presets"][name]
+    exe = SP.ENGINE_DIR / str(pre.get("engine") or cfg.get("engine") or "strata")
+    if pre.get("engine") in (SP.LLAMA, SP.DSV41) and not exe.exists():
+        raise SwitchError(f"{name} runs on {exe.name}, which is not installed here: run ./setup.sh again, then switch")
     cur = current()
     plan = PF.download_plan(cfg, name, cur)
     if not plan["fits"]:
@@ -871,7 +894,7 @@ def request_download(name: str, *, by: str = "cli", source: str = "", switch_aft
                   actor=by, source=source, details={"packs": gone})
     rec = {"preset": name, "pack": plan["pack"], "need_gb": plan["need_gb"], "by": by, "source": source,
            "started_at": time.time(), "switch_after": switch_after, "stopped": stopped}
-    _write_download(rec)
+    _update_download(lambda x: rec)
     unit = DL_UNIT.format(name)
     systemctl("reset-failed", unit, check=False)
     systemctl("start", "--no-block", unit)
@@ -897,7 +920,8 @@ def download_status() -> dict | None:
     unit = DL_UNIT.format(d["preset"])
     st = unit_state(unit)
     if st not in ("active", "activating") and current() == d["preset"] and PF.pack_ready(d.get("pack") or ""):
-        _write_download(None)                      # its preset runs (it switched, or a start ran it): nothing to show
+        # its preset runs (it switched, or a start ran it): nothing to show (that record only: re-read under the lock)
+        _update_download(lambda x: None if x and x.get("started_at") == d.get("started_at") else _KEEP)
         return None
     state = "running" if st in ("active", "activating") else "failed" if st == "failed" else "stopped"
     cfg = SP.load()
@@ -968,7 +992,7 @@ def resume_download() -> dict | None:
     if not d:
         return None
     if current() == d["preset"] or d["preset"] not in SP.names():
-        _write_download(None)
+        _update_download(lambda x: None if x and x.get("started_at") == d.get("started_at") else _KEEP)
         return None
     unit = DL_UNIT.format(d["preset"])
     if unit_state(unit) in ("active", "activating", "failed"):
@@ -978,7 +1002,7 @@ def resume_download() -> dict | None:
     return d
 
 
-def cancel_download(by: str = "cli", source: str = "") -> dict | None:
+def cancel_download(by: str = "cli", source: str = "", force: bool = False) -> dict | None:
     """Stop the download (its finished files stay: asking again resumes it) and forget its switch."""
     d = _read_download()
     if not d:
@@ -986,8 +1010,13 @@ def cancel_download(by: str = "cli", source: str = "") -> dict | None:
     if d.get("switching") and unit_state(DL_UNIT.format(d["preset"])) in ("active", "activating"):
         # downloaded: its switch runs inside the unit, and stopping it part way could leave nothing running
         raise SwitchError(f"{d['preset']}'s model is downloaded and the switch to it is under way: wait for it")
+    if d.get("stopped") and not force and not PF.pack_ready(d.get("pack") or ""):
+        # Models to keep at one: the model that ran was stopped and deleted for this one; stopping it leaves no model
+        raise SwitchError(f"stopping it would leave no model to run: {', '.join(d['stopped'])}'s was deleted to make room "
+                          f"for {d['preset']}'s (it resumes after a restart; `outcrop models cancel --force` stops it "
+                          "anyway)")
     systemctl("stop", DL_UNIT.format(d["preset"]), check=False, timeout=60)
-    _write_download(None)
+    _update_download(lambda x: None if x and x.get("started_at") == d.get("started_at") else _KEEP)
     audit("pack.download", f"cancelled downloading {d['preset']}'s model", actor=by, source=source)
     return d
 
@@ -1000,35 +1029,43 @@ def download_done(name: str) -> dict | None:
         return None
     audit("pack.download", f"{name}'s model is downloaded", actor=d.get("by") or "cli", source=d.get("source") or "",
           details={"preset": name, "pack": d.get("pack")})
-    # its switch, as asked; or, taken back, the start of the boot preset when it is this one and nothing runs (Ubuntu's
-    # boot leaves a preset whose model is downloading to its download)
-    wanted = d.get("switch_after") or (current() is None and default_preset() == name)
-    if not wanted or current() == name:
-        _write_download(None)
+    running_now, boot = current(), default_preset()
+
+    def start_switch(x):
+        # read again under the lock (a switch that went ahead meanwhile took it back): its switch, as asked; or,
+        # taken back, the start of the boot preset when it is this one and nothing runs (Ubuntu's boot leaves a preset
+        # whose model is downloading to its download)
+        if not x or x["preset"] != name:
+            return _KEEP
+        if not (x.get("switch_after") or (running_now is None and boot == name)) or running_now == name:
+            return None
+        y = {k: v for k, v in x.items() if k != "switch_error"}      # (an earlier attempt's: this one is under way)
+        return {**y, "switch_after": True, "switching": True}
+    now = _update_download(start_switch)
+    if not now or now.get("preset") != name or not now.get("switching"):
         return None
-    d = {**d, "switch_after": True}
-    d.pop("switch_error", None)                    # (an earlier attempt's: this one is under way)
-    _write_download({**d, "switching": True})      # (the status says so; a switch elsewhere meanwhile takes it back)
+    d = {k: v for k, v in now.items() if k != "switching"}      # (the status says so; a switch elsewhere meanwhile takes it back)
     end = time.time() + DONE_WAIT_S
     while True:                                    # another switch may run at this moment (the console's, a schedule's)
         d2 = _read_download()
         if d2 is None or d2.get("preset") != name or not d2.get("switch_after") or current() == name:
             if d2 is not None and d2.get("preset") == name:
-                _write_download(None)
+                _update_download(lambda x: None if x and x.get("preset") == name else _KEEP)
             return None                            # taken back, or a new download asked meanwhile takes it from here
         try:
             rec = switch(name, by=d.get("by") or "cli", source=d.get("source") or "download", allow_download=True)
-            _write_download(None)
+            _update_download(lambda x: None if x and x.get("preset") == name else _KEEP)
             return rec
         except SwitchBusy:
             if time.time() > end:
-                _write_download({**d, "switching": False, "switch_error": "another switch held the server for "
-                                 f"{DONE_WAIT_S // 60} minutes"})
+                _update_download(lambda x: {**d, "switching": False, "switch_error": "another switch held the server for "
+                                            f"{DONE_WAIT_S // 60} minutes"})
                 raise
             time.sleep(5)
         except SwitchError as e:
             # the model is there; the switch did not happen (RAM, the engine): said where the download was shown
-            _write_download({**d, "switching": False, "switch_error": str(e).split("\n")[0]})
+            err = str(e).split("\n")[0]
+            _update_download(lambda x: {**d, "switching": False, "switch_error": err})
             raise
 
 
