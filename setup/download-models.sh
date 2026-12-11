@@ -3,7 +3,9 @@
 #
 #   Packs: q2_0 iq3_xxs iq3_s iq2_xs vision, dense-q8 (Qwen3.8-27B at Q8_0 and its MTP draft layer, for the two-card
 #   profiles' dense preset: from DENSE_HF_REPO, into models/dense) and qwen4-iq4 (Qwen4-35B-A3B at UD-IQ4_XS, its engram
-#   shard and picture encoder, for the M6000 profiles' qwen4 preset: from QWEN4_HF_REPO, into models/qwen4).
+#   shard and picture encoder, for the M6000 profiles' qwen4 preset: from QWEN4_HF_REPO, into models/qwen4) and dsv41-iq2
+#   (DeepSeek-V4.1-Flash at ISTA-DASLab's 2.00 bpw with its Engram table, DSpark drafter, picture tower and the Engram's
+#   metadata, for the GB10 profile's deepseek preset: from DSV41_HF_REPO and DSV41_UNSLOTH_REPO, into models/dsv41; 241 GB).
 #   Default: q2_0 iq3_xxs iq3_s vision.
 #   The 28.8 GB n-gram shard (file 2 of 2) is identical in every pack, so it is fetched once into models/ngram and linked.
 set -u
@@ -41,10 +43,12 @@ PACKS=${*:-q2_0 iq3_xxs iq3_s vision}
 FAILED=""
 # the n-gram shard only when a Flash-Next pack is wanted (the dense model and the picture encoder do without it)
 for p in $PACKS; do
-  case $p in vision|dense-*|qwen4-*) ;; *) fetch "$M/ngram" "$NGRAM" "$BASE/Q2_0/$NGRAM" "${SHA[ngram]}" || exit 1; break ;; esac
+  case $p in vision|dense-*|qwen4-*|dsv41-*) ;; *) fetch "$M/ngram" "$NGRAM" "$BASE/Q2_0/$NGRAM" "${SHA[ngram]}" || exit 1; break ;; esac
 done
 DENSE_BASE=https://huggingface.co/$DENSE_HF_REPO/resolve/$DENSE_HF_REV
 QWEN4_BASE=https://huggingface.co/$QWEN4_HF_REPO/resolve/$QWEN4_HF_REV
+DSV41_BASE=https://huggingface.co/$DSV41_HF_REPO/resolve/$DSV41_HF_REV
+DSV41_UBASE=https://huggingface.co/$DSV41_UNSLOTH_REPO/resolve/$DSV41_UNSLOTH_REV
 for p in $PACKS; do
   case $p in
     dense-q8) mkdir -p "$M/dense"
@@ -63,6 +67,23 @@ for p in $PACKS; do
          || { FAILED="$FAILED $p"; continue; }
        fetch "$M/qwen4" mmproj-Qwen4-35B-A3B-F16.gguf "$QWEN4_BASE/mmproj-F16.gguf" "$SHA256_QWEN4_MMPROJ_F16" \
          || FAILED="$FAILED $p" ;;
+    dsv41-iq2) mkdir -p "$M/dsv41"
+       D4S=DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS
+       D4OK=1
+       for i in 1 2 3 4 5; do
+         v=SHA256_DSV41_IQ2_XXS_$i
+         fetch "$M/dsv41" "$D4S-0000$i-of-00006.gguf" "$DSV41_BASE/$D4S-0000$i-of-00006.gguf" "${!v}" || { D4OK=; break; }
+       done
+       [ -n "$D4OK" ] || { FAILED="$FAILED $p"; continue; }
+       # the Engram table (the set's file 6, 110.6 GB): read from the disk as the model runs, never held in memory
+       fetch "$M/dsv41" DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf "$DSV41_BASE/DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf" \
+         "$SHA256_DSV41_ENGRAM" || { FAILED="$FAILED $p"; continue; }
+       fetch "$M/dsv41" DeepSeek-V4.1-Flash-1017-UD-Q8_K_XL-00001-of-00009.gguf \
+         "$DSV41_UBASE/UD-Q8_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q8_K_XL-00001-of-00009.gguf" "$SHA256_DSV41_ENGRAM_META" \
+         || { FAILED="$FAILED $p"; continue; }
+       fetch "$M/dsv41" dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf "$DSV41_UBASE/dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf" \
+         "$SHA256_DSV41_DSPARK" || { FAILED="$FAILED $p"; continue; }
+       fetch "$M/dsv41" mmproj-BF16.gguf "$DSV41_UBASE/mmproj-BF16.gguf" "$SHA256_DSV41_MMPROJ" || FAILED="$FAILED $p" ;;
     vision) fetch "$M/vision" mmproj-Qwen3.8-Flash-Next-BF16.gguf "$BASE/mmproj-Qwen3.8-Flash-Next-BF16.gguf" "${SHA[vision]}" || FAILED="$FAILED vision" ;;
     *) Q=$(echo "$p" | tr a-z A-Z); mkdir -p "$M/$Q"
        S1=Qwen3.8-Flash-Next-GSQ-RCO-$Q-00001-of-00002.gguf

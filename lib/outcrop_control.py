@@ -333,9 +333,12 @@ def rss_anon_gib(pid: int) -> float | None:
 
 def pack_files(name: str) -> list[Path]:
     p = SP.load()["presets"][name]
-    if p["pack"] in PF.DENSE_PACKS:                       # a dense model: its own files (lib/profiles.py)
-        d = PF.DENSE_PACKS[p["pack"]]
-        return [f for f in (SP.OUTCROP_HOME / "models" / d["dir"] / n for n in d["files"]) if f.exists()]
+    if p["pack"] in PF.MODEL_PACKS:                       # a model with its own files (lib/profiles.py)
+        d = PF.MODEL_PACKS[p["pack"]]
+        names = d["files"]
+        if p["pack"] in PF.DS_PACKS:      # DeepSeek: the weights and drafter it loads; the Engram stays on the disk
+            names = [n for n in names if "Engram" not in n]
+        return [f for f in (SP.OUTCROP_HOME / "models" / d["dir"] / n for n in names) if f.exists()]
     q = p["pack"].upper()
     mdir = SP.OUTCROP_HOME / "models" / (f"{q}-q8dense" if p.get("q8_dense", True) else q)
     files = [mdir / SP.SHARD.format(Q=q, n=1)]
@@ -526,7 +529,10 @@ def _switch(name: str, *, cancel_inflight: bool = False, by: str = "cli", source
         raise SwitchError(str(e.args[0] if e.args else e)) from None
     pack = cfg["presets"][name]["pack"]
     # a dense model lives on the cards: only its picture encoder and llama.cpp's buffers in RAM (a few GiB)
-    need = 12 if pack in PF.DENSE_PACKS else SP.FULL_ARENA_GIB.get(pack, 60)   # dense: + its 8 GiB prompt cache
+    # DeepSeek sizes itself from what is free once the old engine has stopped, and reads the rest from the files: its
+    # least (on the GB10 the old engine's GPU memory, which this count cannot see, is freed as well)
+    need = (12 if pack in PF.DENSE_PACKS else SP.DSV41_MIN_GIB if pack in PF.DS_PACKS
+            else SP.FULL_ARENA_GIB.get(pack, 60))   # dense: + its 8 GiB prompt cache
     freed = 0.0
     for n, _ in running():
         pid = engine_pid(UNIT.format(n))

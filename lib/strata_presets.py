@@ -23,6 +23,7 @@ CUDA_LIB = os.environ.get("OUTCROP_CUDA_LIB") or "/usr/local/cuda-12.9/lib64"
 # The GSQ-RCO pack files.  Shard 1 holds the model; shard 2 is the 28.8 GB n-gram table every pack shares.
 SHARD = "Qwen3.8-Flash-Next-GSQ-RCO-{Q}-{n:05d}-of-00002.gguf"
 LLAMA = "llama-server"          # a preset's "engine" for a dense model: llama.cpp's server, behind lib/llama_adapter.py
+DSV41 = "strata-dsv41"          # a preset's "engine" for DeepSeek-V4.1: Strata's DeepSeek engine, behind Strata's own server
 # llama-server's prompt cache in RAM (--cache-ram, MiB): prompts that leave a slot are kept there and restored in about a
 # second when their conversation comes back.  8192 is llama.cpp's own default, set here so the figure is known, not
 # assumed (the status's kept_ready counts on it; docs/FINDINGS.md); a preset's args may set another (0 turns it off).
@@ -35,6 +36,9 @@ FULL_ARENA_GIB = {"q2_0": 42, "iq2_xs": 44, "iq3_xxs": 50, "iq3_s": 57}
 KV_GIB_PER_MTOKEN = {"int8": 12.4}
 # The fewest GiB of experts in RAM a preset is started with (the low-RAM budget's own floor is 4)
 MIN_EXPERTS_GIB = 4
+# DeepSeek-V4.1 (strata-dsv41) on unified memory: its trunk (6.6 GB), caches, the picture tower and room for experts;
+# the rest it reads from the files in place (slower, not refused)
+DSV41_MIN_GIB = 24
 
 
 def load() -> dict:
@@ -212,7 +216,8 @@ SETTINGS = {
         "values": {"all": "Every pack the hardware profile offers (recommended)",
                    "boot": "Only the boot preset's: less disk, one preset at a time"},
         "default": "all",
-        "about": "Each preset runs a model pack: 80 to 110 GB for Flash-Next's, about 33 GB for Qwen4's. Keeping "
+        "about": "Each preset runs a model pack: 80 to 110 GB for Flash-Next's, about 33 GB for Qwen4's, about 242 GB "
+                 "for DeepSeek's. Keeping "
                  "every pack the hardware profile offers lets you "
                  "switch between its presets in a minute or two. Keeping only the boot preset's pack fits a smaller disk "
                  "(about 120 GB for the speed preset): only that preset runs, and choosing another boot preset downloads "
@@ -257,6 +262,10 @@ def with_settings(p: dict, s: dict[str, str]) -> dict:
             p["parallel"], p["drafts"] = 4, 0
             p["context"] = min(int(p["context"]), 32768)        # a slot's own context
         return p
+    if p.get("engine") == DSV41:          # DeepSeek: the context only (exact answers is the Flash-Next engine's)
+        if s.get("context", "profile") != "profile":
+            p["context"] = int(s["context"])
+        return p
     if s.get("exact_answers") == "on":
         p["env"]["STRATA_ROUTE_TAIL_SKIP"] = "0"     # upstream's route tail skip off (drops misses at rank 7 and beyond)
     if s.get("context", "profile") != "profile" and not p.get("rope"):   # not the 1M presets, which stretch the model's own
@@ -298,15 +307,15 @@ def server_model_id(cfg: dict) -> str:
 
 
 def model_id(cfg: dict, p: dict) -> str:
-    """The ID of the model preset `p` runs: a dense pack's own (profiles.DENSE_PACKS model_id), else the server's."""
+    """The ID of the model preset `p` runs: a model pack's own (profiles.MODEL_PACKS model_id), else the server's."""
     import profiles as PF
-    return str((PF.DENSE_PACKS.get(p.get("pack")) or {}).get("model_id") or server_model_id(cfg))
+    return str((PF.MODEL_PACKS.get(p.get("pack")) or {}).get("model_id") or server_model_id(cfg))
 
 
 def model_label(p: dict) -> str:
-    """The short name of the model preset `p` runs ("Dense", "Flash-Next")."""
+    """The short name of the model preset `p` runs ("Dense", "DeepSeek", "Flash-Next")."""
     import profiles as PF
-    return str((PF.DENSE_PACKS.get(p.get("pack")) or {}).get("label") or PF.FLASH_NEXT_LABEL)
+    return str((PF.MODEL_PACKS.get(p.get("pack")) or {}).get("label") or PF.FLASH_NEXT_LABEL)
 
 
 def conversation_cost(p: dict) -> dict | None:
@@ -382,6 +391,10 @@ def min_start_gib(p: dict) -> float:
     prompt cache (--cache-ram) and its picture encoder."""
     if p.get("engine") == LLAMA:
         return 8 + 4
+    if p.get("engine") == DSV41:
+        # the engine sizes itself from what is free at its start (all of it, less its own 6 GiB headroom): its trunk,
+        # caches and the experts' least share, measured on the GB10 (internal_docs/dsv41-plan.md)
+        return DSV41_MIN_GIB
     ctx = int(p.get("context") or 0)
     try:
         slots = int(p.get("parallel") or 1)
@@ -551,6 +564,13 @@ def unsafe(cfg: dict, name: str) -> list[str]:
             v = p.get(k)
             if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
                 why.append(f"{k} must be a whole number")
+    elif p.get("engine") == DSV41:
+        if p.get("pack") not in PF.DS_PACKS:
+            why.append(f"pack {p.get('pack')!r} is not a DeepSeek model: one of {', '.join(sorted(PF.DS_PACKS))}")
+        for k in ("parallel", "context"):
+            v = p.get(k)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
+                why.append(f"{k} must be a whole number")
     elif p.get("pack") not in FULL_ARENA_GIB:
         why.append(f"pack {p.get('pack')!r} is not one of {', '.join(sorted(FULL_ARENA_GIB))}")
     if not re.fullmatch(r"[a-z0-9_]{1,16}", str(p.get("kv", "int8"))):
@@ -599,6 +619,8 @@ def render(name: str, cfg: dict | None = None, strict: bool = True) -> tuple[Pat
     p = with_settings(cfg["presets"][name], settings(cfg))
     if p.get("engine") == LLAMA:
         return render_llama(name, p, cfg)
+    if p.get("engine") == DSV41:
+        return render_dsv41(name, p, cfg)
     server = cfg.get("server", {})
     args, env, notes = engine_args(p, cfg.get("common", {}), strict=strict)
     changed = [f"{SETTINGS[k]['title'].lower()}: {v}" for k, v in settings(cfg).items()
@@ -682,6 +704,58 @@ def render_llama(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
     if not exe.exists():
         raise ValueError(f"preset {name!r} needs {exe}, which is not installed (setup/build-llama-server.sh builds it)")
     run, notes = llama_run(name, p, cfg)
+    return write_run(name, run), notes
+
+
+def dsv41_run(name: str, p: dict, cfg: dict) -> tuple[dict, list[str]]:
+    """DeepSeek-V4.1's config for Strata's own server (serve/server.py), which starts strata-dsv41 when the arch is
+    deepseek41: its pack (setup/prep-packs.sh), the context, pictures with the engine's own tower, DSpark drafts.
+    Measured on the GB10 (internal_docs/dsv41-plan.md, 2026-12-10): Strata's setup's settings for a unified-memory
+    machine (the drafts' confidence floor 0.65, a 16K-token prompt chunk) less its DS4_ASYNC_T=4, which was measured on
+    the Strix Halo and is ~5% slower here; five experts a word (the engine's own choice, "faster": six is ~8% slower).
+    `p` is the preset as the settings change it (with_settings).  Writes nothing (the preset editor shows it)."""
+    import profiles as PF
+    pack_dir = OUTCROP_HOME / "data" / "packs" / p["pack"]
+    host, port = bind(cfg)
+    ctx = int(p.get("context") or 131072)
+    mid, sid = model_id(cfg, p), server_model_id(cfg)
+    vision = p.get("vision", "on")
+    args = ["--pack", str(pack_dir), "--max-context", str(ctx), "--eos", "1",
+            "--vision", "off" if vision == "off" else "on", "--dspark", "auto", "--dspark-conf", "0.65",
+            "--prefill-chunk", "16384"]
+    for a in p.get("args", []):
+        args += a.split() if isinstance(a, str) else [str(a)]
+    notes = [f"{PF.DS_PACKS[p['pack']]['title']} {PF.DS_PACKS[p['pack']]['quantization']}, {ctx:,} tokens, "
+             f"pictures {'off' if vision == 'off' else 'on'}"]
+    run = {
+        "exe": str(ENGINE_DIR / DSV41), "args": args, "cwd": str(STRATA),
+        "tokenizer": str(pack_dir / "tokenizer"),
+        "model_name": mid, "aliases": [f"{mid}:{name}"] + ([f"{sid}:{name}"] if sid != mid else []),
+        "arch": "deepseek41",
+        "log": str(OUTCROP_HOME / "logs" / f"engine-{name}.log"),
+        "lib_dirs": [CUDA_LIB, str(ENGINE_DIR)], "cuda": int(cfg.get("cuda", 12)),
+        "host": host, "port": port, "api_key": api_key(cfg),
+        # the first start reads the trunk and the most-used experts from ~240 GB of files
+        "engine_ready_s": 3600, "open_browser": False,
+    }
+    env = {k: str(v) for k, v in (p.get("env") or {}).items()}
+    if env:
+        run["env"] = env
+    server = cfg.get("server", {})
+    for k in ("parallel", "sampling", "reasoning_effort", "max_tokens", "allowed_hosts", "cors_origins", "trusted_origins",
+              "idle_unload_s"):
+        v = p.get(k, server.get(k))
+        if v is not None:
+            run[k] = v
+    return run, notes
+
+
+def render_dsv41(name: str, p: dict, cfg: dict) -> tuple[Path, list[str]]:
+    """DeepSeek-V4.1's run config, written for the engine's start."""
+    exe = ENGINE_DIR / DSV41
+    if not exe.exists():
+        raise ValueError(f"preset {name!r} needs {exe}, which is not installed (Strata's engine built with BUILD_DSV41=1)")
+    run, notes = dsv41_run(name, p, cfg)
     return write_run(name, run), notes
 
 

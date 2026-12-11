@@ -175,6 +175,57 @@ print(json.dumps(out))
         assert st["slots"] == 1 and st["drafts"] == 2 and "-np 1 -c 262144" in " ".join(st["args"])
 
 
+def test_the_deepseek_preset_renders_for_strata_dsv41(tmp_path):
+    """The GB10 profile's deepseek preset: Strata's own server with the arch deepseek41, which starts strata-dsv41 on the
+    pack prep-packs.sh made; its settings as measured on the GB10 (the drafts' floor 0.65, a 16K prompt chunk, no
+    DS4_ASYNC_T), pictures with the engine's tower, its own model ID; the context setting applies, exact answers not."""
+    eng = tmp_path / "engines"
+    eng.mkdir()
+    script = f"""
+import json, sys
+sys.path.insert(0, {str(ROOT / 'lib')!r})
+import profiles, strata_presets as SP
+cfg = profiles.compose("gb10-128g")
+cfg.pop("profile", None)
+out = {{}}
+try:
+    SP.render("deepseek", cfg)
+except ValueError as e:
+    out["missing"] = str(e)
+open({str(eng / 'strata-dsv41')!r}, "w").close()
+out["run"] = json.load(open(SP.render("deepseek", cfg)[0]))
+cfg["settings"] = {{"context": "262144", "exact_answers": "on"}}
+out["set"] = json.load(open(SP.render("deepseek", cfg)[0]))
+out["label"] = SP.model_label(cfg["presets"]["deepseek"])
+out["min"] = SP.min_start_gib(cfg["presets"]["deepseek"])
+cfg["presets"]["bad"] = {{**cfg["presets"]["deepseek"], "pack": "iq3_s"}}
+out["bad"] = SP.unsafe(cfg, "bad")
+print(json.dumps(out))
+"""
+    e = {k: v for k, v in os.environ.items() if k not in KEYS}
+    e.update(OUTCROP_HOME=str(tmp_path / "home"), OUTCROP_STRATA="/opt/strata", OUTCROP_ENGINE_DIR=str(eng),
+             OUTCROP_CUDA_LIB="/opt/cuda/lib")
+    r = subprocess.run([sys.executable, "-c", script], env=e, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert "strata-dsv41" in out["missing"] and "BUILD_DSV41" in out["missing"]
+    run = out["run"]
+    a = " ".join(run["args"])
+    assert run["exe"] == str(eng / "strata-dsv41") and run["arch"] == "deepseek41" and "kind" not in run
+    pack = str(tmp_path / "home" / "data" / "packs" / "dsv41-iq2")
+    assert run["args"][:2] == ["--pack", pack] and run["tokenizer"] == pack + "/tokenizer"
+    assert "--max-context 131072" in a and "--vision on" in a and "--dspark auto --dspark-conf 0.65" in a
+    assert "--prefill-chunk 16384" in a and "DS4_ASYNC_T" not in json.dumps(run)
+    assert run["model_name"] == "deepseek-v4.1-flash" and run["aliases"] == ["deepseek-v4.1-flash:deepseek",
+                                                                            "qwen3.8-flash-next:deepseek"]
+    assert run["host"] == "127.0.0.1" and run["cwd"] == "/opt/strata" and run["engine_ready_s"] == 3600
+    assert run["cuda"] == 13 and run["log"].endswith("logs/engine-deepseek.log")
+    st = out["set"]
+    assert "--max-context 262144" in " ".join(st["args"]) and "STRATA_ROUTE_TAIL_SKIP" not in json.dumps(st)
+    assert out["label"] == "DeepSeek" and out["min"] == 24
+    assert any("not a DeepSeek model" in w for w in out["bad"])
+
+
 def test_the_dense_preset_renders_for_llama_server(tmp_path):
     """The two-card profiles' dense preset: llama.cpp's server behind lib/llama_adapter.py, both cards (the tensor split,
     NCCL without peer-to-peer), MTP drafts of 3, one conversation; the setting for four at once turns drafts off."""

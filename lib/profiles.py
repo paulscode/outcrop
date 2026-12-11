@@ -28,10 +28,10 @@ PRESETS_FILE = Path(os.environ.get("OUTCROP_PRESETS") or OUTCROP_HOME / "presets
 # Disk space, in GB, measured on the reference system: each pack's download, its Q8-dense copy and its prepared pack
 # files, and what every install needs (the shared n-gram table, the MTP draft layer, the picture encoder, sources,
 # the engine and the CUDA installer).
-PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 31, "qwen4-iq4": 33}
+PACK_GB = {"q2_0": 76, "iq2_xs": 80, "iq3_xxs": 94, "iq3_s": 109, "dense-q8": 31, "qwen4-iq4": 33, "dsv41-iq2": 242}
 # without the Q8-dense copy, which only the Maxwell profiles make: the download and the pack files (measured on a StartOS
 # server, 2026-11-22: the copy is as big as shard 1 again; IQ3_S's shard 1 from its 84 GB download less the shared table)
-PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 31, "qwen4-iq4": 33}
+PACK_GB_NO_Q8 = {"q2_0": 40, "iq2_xs": 42, "iq3_xxs": 48, "iq3_s": 57, "dense-q8": 31, "qwen4-iq4": 33, "dsv41-iq2": 242}
 # The models llama.cpp's server runs (engine llama-server, behind lib/llama_adapter.py; "dense" packs, after the first of
 # them): plain files in models/<dir>, nothing to prepare, and none of Flash-Next's shared files
 # (setup/download-models.sh).  model_id: the model ID it answers to (the Flash-Next packs answer to presets.json's
@@ -60,6 +60,22 @@ DENSE_PACKS = {
                   "mmproj": "mmproj-Qwen4-35B-A3B-F16.gguf",
                   "args": ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0"]},
 }
+# The models Strata's DeepSeek engine runs (engine strata-dsv41, through Strata's own server with the run config's arch
+# deepseek41): its files in models/<dir> (setup/download-models.sh), and a pack Strata's pack tool makes of them in
+# data/packs/<pack> (setup/prep-packs.sh: the files are referenced in place, a few MB written, with Strata's expert profile).
+# The keys as DENSE_PACKS's.
+#   dsv41-iq2: DeepSeek-V4.1-Flash (763B, ~15B active a word) at ISTA-DASLab's GSQ-RCO IQ2_XXS (2.00 bpw, 132 GB of
+#         experts), its 110.6 GB Engram table read from the disk, the DSpark drafter and the picture tower; on the GB10
+#         (internal_docs/dsv41-plan.md)
+DS_PACKS = {
+    "dsv41-iq2": {"dir": "dsv41", "quantization": "IQ2_XXS", "model_id": "deepseek-v4.1-flash", "label": "DeepSeek",
+                  "title": "DeepSeek-V4.1-Flash",
+                  "files": [*(f"DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-{i:05d}-of-00006.gguf" for i in range(1, 6)),
+                            "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf", "DeepSeek-V4.1-Flash-1017-UD-Q8_K_XL-00001-of-00009.gguf",
+                            "dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf", "mmproj-BF16.gguf"]},
+}
+# every model with files of its own (not Flash-Next's packs): its ID, label, title and files
+MODEL_PACKS = {**DENSE_PACKS, **DS_PACKS}
 FLASH_NEXT_LABEL = "Flash-Next"
 # What one conversation kept ready takes of the engine's cache budget, a few turns in, by model pack: about base_mib +
 # kib_per_token x tokens / 1024 MiB (the status's conversations.cache.per_conversation, docs/CHAT-API.md; how they were
@@ -76,11 +92,15 @@ FLASH_NEXT_LABEL = "Flash-Next"
 #         of the slot by the next (98c7da3 no longer logs the cache's sizes): 466 MiB at 4.9K tokens, 744 at 9.7K, 1,417
 #         at 34K, 2,392 at 68K, counting what grew while each was built as well as when it left; 500 + 30 is over all four
 #         (its DeltaNet layers keep a fixed state, and only one layer in four an attention cache)
+#   dsv41-iq2: DeepSeek's compressed attention keeps little (the engine's caches 0.12 GB at 131,072 tokens on the GB10),
+#         and the engine keeps conversations as files of its own (about 19 MB each at 4,500 to 46,000 tokens, slots in its
+#         log folder), not in a budget the status reads (its /metrics has no conversation_cache); the figure for the record
 CONVERSATION_COST = {"q2_0": {"base_mib": 450, "kib_per_token": 20},
                      "iq3_xxs": {"base_mib": 450, "kib_per_token": 20},
                      "iq3_s": {"base_mib": 450, "kib_per_token": 20},
                      "dense-q8": {"base_mib": 600, "kib_per_token": 140},
-                     "qwen4-iq4": {"base_mib": 500, "kib_per_token": 30}}
+                     "qwen4-iq4": {"base_mib": 500, "kib_per_token": 30},
+                     "dsv41-iq2": {"base_mib": 20, "kib_per_token": 1}}
 BASE_GB = 42
 
 
@@ -347,9 +367,10 @@ PACKS_NOTICE = STATE / "packs-notice.txt"         # first_packs()'s message, unt
 
 
 def pack_paths(pack: str) -> list[Path]:
-    if pack in DENSE_PACKS:
-        d = OUTCROP_HOME / "models" / DENSE_PACKS[pack]["dir"]
-        return [d / f"{f}{x}" for f in DENSE_PACKS[pack]["files"] for x in ("", ".ok", ".aria2")]
+    if pack in MODEL_PACKS:
+        d = OUTCROP_HOME / "models" / MODEL_PACKS[pack]["dir"]
+        own = [OUTCROP_HOME / "data" / "packs" / pack, OUTCROP_HOME / "data" / "packs" / f"{pack}.tmp"] if pack in DS_PACKS else []
+        return [d / f"{f}{x}" for f in MODEL_PACKS[pack]["files"] for x in ("", ".ok", ".aria2")] + own
     q = pack.upper()
     return [OUTCROP_HOME / "models" / q, OUTCROP_HOME / "models" / f"{q}-q8dense",
             OUTCROP_HOME / "models" / f"{q}-q8dense.tmp", OUTCROP_HOME / "data" / "packs" / pack]
@@ -357,9 +378,10 @@ def pack_paths(pack: str) -> list[Path]:
 
 def pack_ready(pack: str) -> bool:
     """Downloaded, checked and prepared (setup/download-models.sh, then setup/prep-packs.sh)."""
-    if pack in DENSE_PACKS:
-        d = OUTCROP_HOME / "models" / DENSE_PACKS[pack]["dir"]
-        return all((d / f"{f}.ok").is_file() for f in DENSE_PACKS[pack]["files"])
+    if pack in MODEL_PACKS:
+        d = OUTCROP_HOME / "models" / MODEL_PACKS[pack]["dir"]
+        return (all((d / f"{f}.ok").is_file() for f in MODEL_PACKS[pack]["files"])
+                and (pack not in DS_PACKS or (OUTCROP_HOME / "data" / "packs" / pack / "expert-profile.bin").is_file()))
     q = pack.upper()
     return ((OUTCROP_HOME / "models" / q / f"Qwen3.8-Flash-Next-GSQ-RCO-{q}-00001-of-00002.gguf.ok").is_file()
             and (OUTCROP_HOME / "data" / "packs" / pack / "native_experts.txt").is_file())
@@ -562,8 +584,8 @@ def offered(cfg: dict | None = None) -> dict:
     packs = [p for p in dict.fromkeys(prof["presets"][n].get("pack") for n in new) if p and not pack_ready(p)]
     sizes = PACK_GB if prof.get("common", {}).get("q8_dense", True) else PACK_GB_NO_Q8
     gb = sum(sizes.get(p, 100) for p in packs)
-    names = ", ".join(f"{n} ({DENSE_PACKS[prof['presets'][n]['pack']].get('title')})"
-                      if prof["presets"][n].get("pack") in DENSE_PACKS else n for n in new)
+    names = ", ".join(f"{n} ({MODEL_PACKS[prof['presets'][n]['pack']].get('title')})"
+                      if prof["presets"][n].get("pack") in MODEL_PACKS else n for n in new)
     out.update(presets=new, packs=packs, download_gb=gb,
                message=(f"This version of Outcrop adds {'a preset' if len(new) == 1 else 'presets'} for this server: "
                         f"{names}. Run Update hardware settings to add {'it' if len(new) == 1 else 'them'}"

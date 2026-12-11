@@ -550,6 +550,7 @@ def validate_presets(text: str) -> dict:
     rendered = {}
     packs = set(SP.FULL_ARENA_GIB)
     dense_packs = set(PF.DENSE_PACKS)        # a dense model's (the two-card profiles' dense preset, engine llama-server)
+    ds_packs = set(PF.DS_PACKS)              # DeepSeek's (engine strata-dsv41)
     # an allowlist: the engine's own switches and a few thread and device settings.  Anything else could make the
     # engine load a library (LD_*, CUDA_INJECTION64_PATH, OMP_TOOL_LIBRARIES, OPENSSL_CONF, GLIBC_TUNABLES ...)
     ok_env = re.compile(r"^(STRATA_[A-Z0-9_]{1,60}|CUDA_VISIBLE_DEVICES|CUDA_DEVICE_ORDER|CUDA_MODULE_LOADING|"
@@ -617,9 +618,12 @@ def validate_presets(text: str) -> dict:
         check_env(name, p.get("env"))
         check_args(name, p.get("args"))
         dense = p.get("engine") == SP.LLAMA
+        deepseek = p.get("engine") == SP.DSV41
         if dense and p.get("pack") not in dense_packs:
             errors.append(f"{name}: a dense model's pack (engine {SP.LLAMA}) is one of {', '.join(sorted(dense_packs))}")
-        elif not dense and p.get("pack") not in packs:
+        elif deepseek and p.get("pack") not in ds_packs:
+            errors.append(f"{name}: a DeepSeek pack (engine {SP.DSV41}) is one of {', '.join(sorted(ds_packs))}")
+        elif not dense and not deepseek and p.get("pack") not in packs:
             errors.append(f"{name}: pack must be one of {', '.join(sorted(packs))}")
         try:
             ctx = int(p.get("context"))

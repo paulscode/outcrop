@@ -293,10 +293,10 @@ def reading_speed(con, name: str, p: dict, profile: dict, bench: dict) -> tuple[
 
 
 def model_title(p: dict) -> str | None:
-    """A llama.cpp preset's model by name and quantization (Qwen4-35B-A3B IQ4_XS); None for Flash-Next's (the console
-    names those by their pack)."""
+    """A model pack's model by name and quantization (Qwen4-35B-A3B IQ4_XS, DeepSeek-V4.1-Flash IQ2_XXS); None for
+    Flash-Next's (the console names those by their pack)."""
     import profiles as PF
-    d = PF.DENSE_PACKS.get(p.get("pack"))
+    d = PF.MODEL_PACKS.get(p.get("pack"))
     return f"{d.get('title', d['model_id'])} {d.get('quantization', '')}".strip() if d else None
 
 

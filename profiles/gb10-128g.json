@@ -17,7 +17,8 @@
       ]
     },
     "packs": [
-      "iq3_s"
+      "iq3_s",
+      "dsv41-iq2"
     ],
     "default_preset": "quality",
     "tested": "2026-11-22 on an ASUS Ascent GX10 under StartOS 0.4.2.1: quality 61.2 / 66.2 / 46.7 / 59.8 tok/s (chat / code / story / 4K doc), 4K prompt 1,497 tok/s; at 262K context the same, a 92K-token prompt at 2,040 tok/s and a 237K-token one at 1,888 (decode 48 and 55 tok/s after them); the service peaked at 64 GiB of StartOS's 108.6 GiB line, with no throttling; switches about 70 s",
@@ -78,6 +79,12 @@
         "--mtp-q4 all",
         "--mtp-hnorm stream"
       ]
+    },
+    "deepseek": {
+      "description": "DeepSeek-V4.1-Flash, a much larger mixture of experts (763B parameters, about 15B a word) at 2 bits/weight, through Strata's DeepSeek engine with DSpark drafts: 16 to 34 tok/s once warm, the first answers after a start slower (11 to 24); prompts read at about 390 tok/s; 131,072 tokens of context; it takes the whole memory (106 GB of its 132 GB of experts, the rest and its 110 GB Engram table read from the disk) and a 242 GB download",
+      "engine": "strata-dsv41",
+      "pack": "dsv41-iq2",
+      "context": 131072
     }
   }
 }
