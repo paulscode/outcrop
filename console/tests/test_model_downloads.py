@@ -396,3 +396,57 @@ def test_setup_plans_the_boot_model_only_unless_all(home, monkeypatch):  # noqa:
     assert plan["packs"] == ["q2_0"] and plan["download_gb"] == P.PACK_GB_NO_Q8["q2_0"] + P.SHARED_GB
     install(home, "m6000-32g", 31, boot="balanced", settings={"packs": "all"}, monkeypatch=monkeypatch)
     assert P.setup_plan("m6000-32g")["packs"] == ["q2_0", "iq3_xxs", "qwen4-iq4"]
+
+
+def test_setup_plans_the_profile_s_default_not_its_first_preset(home):  # noqa: F811
+    """m6000-128g lists speed first and boots quality: setup.sh must size and announce quality's model."""
+    assert P.setup_plan("m6000-128g")["packs"] == ["iq3_s"]
+
+
+def test_a_delete_that_fails_puts_back_what_ran(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "n.gguf.ok").write_text("ok")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 60)
+    defaults = []
+    monkeypatch.setattr(LC, "default_preset", lambda: defaults[-1] if defaults else "speed")
+    monkeypatch.setattr(LC, "set_default", lambda name, by="cli", source="", check=True: defaults.append(name))
+
+    def read_only(pack):
+        raise OSError(30, "Read-only file system")
+    monkeypatch.setattr(P, "remove_pack", read_only)
+    ctl["running"] = "speed"
+    with pytest.raises(LC.SwitchError, match="could not be deleted"):
+        LC.request_download("balanced", by="paul")
+    assert defaults[-1] == "speed" and ("start", "--no-block", "outcrop-engine@speed.service") in ctl["systemctl"]
+    assert LC.download_status() is None
+
+
+def test_stopping_a_download_with_no_model_left_is_refused_even_with_nothing_running(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "n.gguf.ok").write_text("ok")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 60)
+    monkeypatch.setattr(LC, "set_default", lambda name, by="cli", source="", check=True: None)
+    LC.request_download("balanced", by="paul")                        # nothing ran: speed's model deleted all the same
+    assert LC.download_status()["deleted"] == ["q2_0"]
+    with pytest.raises(LC.SwitchError, match="would leave no model"):
+        LC.cancel_download()
+
+
+def test_a_failed_switch_is_written_onto_the_record_as_it_is(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("balanced", by="paul")
+
+    def fails_after_a_switch_elsewhere(name, **kw):
+        LC._supersede_download("speed")                               # the console's switch went ahead meanwhile
+        raise LC.SwitchError("balanced stopped while starting")
+    monkeypatch.setattr(LC, "switch", fails_after_a_switch_elsewhere)
+    with pytest.raises(LC.SwitchError):
+        LC.download_done("balanced")
+    d = LC._read_download()
+    assert d["switch_after"] is False and d["superseded_by"] == "speed"

@@ -770,9 +770,9 @@ def create_app(opts: Options) -> FastAPI:
                               source=ip_of(request), restart=restart, allow_download=True)
 
     @app.post("/api/downloads/cancel")
-    def cancel_download(request: Request, s: auth.Session = Depends(session_dep)):
+    def cancel_download(request: Request, force: bool = False, s: auth.Session = Depends(session_dep)):
         try:
-            d = ctl.cancel_download(by=s.username, source=ip_of(request))
+            d = ctl.cancel_download(by=s.username, source=ip_of(request), force=force)
         except LC_mod().SwitchError as e:
             raise HTTPException(409, str(e)) from None
         if d is None:

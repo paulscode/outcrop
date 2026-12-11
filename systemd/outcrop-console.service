@@ -32,8 +32,10 @@ InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock
 # home-directory secrets (SSH keys, a GitHub login...): none of these services needs them
 InaccessiblePaths=-@HOME@/.ssh -@HOME@/.gnupg -@HOME@/.config/gh -@HOME@/.docker -@HOME@/.git-credentials -@HOME@/.bash_history -@HOME@/.netrc -@HOME@/.local/share/keyrings
 ProtectHome=read-only
-# its state, the rendered run configs, presets.json (the editor) and bench results (the lab)
+# its state, the rendered run configs, presets.json (the editor) and bench results (the lab); and the models (Models to
+# keep: a switch from the Presets page deletes the one that ran, with only one kept, and Remove model deletes one)
 ReadWritePaths=@OUTCROP_HOME@/state @OUTCROP_HOME@/cfg @OUTCROP_HOME@/presets.json @PROJECT@/bench/results
+ReadWritePaths=-@OUTCROP_HOME@/models -@OUTCROP_HOME@/data/packs
 PrivateTmp=yes
 DevicePolicy=closed
 # every NVIDIA card (major 195, "nvidia" in /proc/devices) and the control device: the console reads the engine's card

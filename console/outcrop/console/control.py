@@ -88,8 +88,8 @@ class Controller:
     def download_status(self) -> dict | None:
         return LC.download_status()
 
-    def cancel_download(self, by: str, source: str) -> dict | None:
-        return LC.cancel_download(by=by, source=source)
+    def cancel_download(self, by: str, source: str, force: bool = False) -> dict | None:
+        return LC.cancel_download(by=by, source=source, force=force)
 
     def remove_model(self, pack: str, by: str, source: str) -> None:
         LC.remove_model(pack, by=by, source=source)
@@ -142,7 +142,7 @@ class FakeController(Controller):
     def download_status(self):
         return None
 
-    def cancel_download(self, by, source):
+    def cancel_download(self, by, source, force=False):
         return None
 
     def remove_model(self, pack, by, source):

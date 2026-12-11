@@ -884,16 +884,31 @@ def request_download(name: str, *, by: str = "cli", source: str = "", switch_aft
                 if _HOLD["id"]:
                     gateway("POST", "/release", {"hold_id": _HOLD["id"]})
                 _HOLD["id"] = None
+        old_boot = default_preset()
         if boot_pack_of(cfg) in plan["delete_first"]:
             # (Models to keep: one) the boot preset's model goes: the preset downloading becomes the boot preset, so a
             # start before the download ends resumes it instead of fetching the deleted model again
             set_default(name, by=by, source=source, check=False)
-        gone = [p for p in plan["delete_first"] if PF.remove_pack(p)]
+        gone = []
+        try:
+            for p in plan["delete_first"]:
+                if PF.remove_pack(p):
+                    gone.append(p)
+        except OSError as e:
+            # (a folder this process may not write): put back what can be, and say so
+            if old_boot and old_boot != name and not gone:
+                set_default(old_boot, by=by, source=source, check=False)
+            for n in stopped if not gone else []:
+                systemctl("start", "--no-block", UNIT.format(n), check=False)
+            raise SwitchError(f"the models to make room could not be deleted ({e}); "
+                              + ("nothing was deleted, and what ran starts again" if not gone else
+                                 f"{', '.join(gone)} was deleted: switch to {name} with `outcrop switch {name}`")) from None
         if gone:
             audit("pack.remove", f"removed {', '.join(gone)} to make room for {name}'s model (Models to keep: one)",
                   actor=by, source=source, details={"packs": gone})
     rec = {"preset": name, "pack": plan["pack"], "need_gb": plan["need_gb"], "by": by, "source": source,
-           "started_at": time.time(), "switch_after": switch_after, "stopped": stopped}
+           "started_at": time.time(), "switch_after": switch_after, "stopped": stopped,
+           "deleted": gone if plan["delete_first"] else []}
     _update_download(lambda x: rec)
     unit = DL_UNIT.format(name)
     systemctl("reset-failed", unit, check=False)
@@ -1010,11 +1025,13 @@ def cancel_download(by: str = "cli", source: str = "", force: bool = False) -> d
     if d.get("switching") and unit_state(DL_UNIT.format(d["preset"])) in ("active", "activating"):
         # downloaded: its switch runs inside the unit, and stopping it part way could leave nothing running
         raise SwitchError(f"{d['preset']}'s model is downloaded and the switch to it is under way: wait for it")
-    if d.get("stopped") and not force and not PF.pack_ready(d.get("pack") or ""):
-        # Models to keep at one: the model that ran was stopped and deleted for this one; stopping it leaves no model
-        raise SwitchError(f"stopping it would leave no model to run: {', '.join(d['stopped'])}'s was deleted to make room "
-                          f"for {d['preset']}'s (it resumes after a restart; `outcrop models cancel --force` stops it "
-                          "anyway)")
+    cfg = SP.load()
+    left = [p for p in PF.packs_on_disk(cfg) if p != d.get("pack")]
+    if (d.get("deleted") or d.get("stopped")) and not left and not force and not PF.pack_ready(d.get("pack") or ""):
+        # Models to keep at one: the other models were deleted to make room for this one; stopping it leaves none
+        raise SwitchError(f"stopping it would leave no model to run: {', '.join(d.get('deleted') or d['stopped'])} was "
+                          f"deleted to make room for {d['preset']}'s (it resumes after a restart; Stop anyway, or "
+                          "`outcrop models cancel --force`, stops it)")
     systemctl("stop", DL_UNIT.format(d["preset"]), check=False, timeout=60)
     _update_download(lambda x: None if x and x.get("started_at") == d.get("started_at") else _KEEP)
     audit("pack.download", f"cancelled downloading {d['preset']}'s model", actor=by, source=source)
@@ -1058,14 +1075,16 @@ def download_done(name: str) -> dict | None:
             return rec
         except SwitchBusy:
             if time.time() > end:
-                _update_download(lambda x: {**d, "switching": False, "switch_error": "another switch held the server for "
-                                            f"{DONE_WAIT_S // 60} minutes"})
+                msg = f"another switch held the server for {DONE_WAIT_S // 60} minutes"
+                _update_download(lambda x: {**x, "switching": False, "switch_error": msg}
+                                 if x and x.get("preset") == name else _KEEP)
                 raise
             time.sleep(5)
         except SwitchError as e:
             # the model is there; the switch did not happen (RAM, the engine): said where the download was shown
             err = str(e).split("\n")[0]
-            _update_download(lambda x: {**d, "switching": False, "switch_error": err})
+            _update_download(lambda x: {**x, "switching": False, "switch_error": err}
+                             if x and x.get("preset") == name else _KEEP)
             raise
 
 

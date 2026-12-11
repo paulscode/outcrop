@@ -589,7 +589,9 @@ def setup_plan(name: str) -> dict:
     if cur and (cur.get("profile") or {}).get("name") == name:
         cfg = cur
     else:
-        cfg = {"profile": {"name": name}, "presets": compose(name).get("presets") or {}, "settings": (cur or {}).get("settings")}
+        c = compose(name)                          # (its default preset: profiles list speed first, not every default)
+        cfg = {"profile": {"name": name, "default_preset": c["profile"].get("default_preset")},
+               "presets": c.get("presets") or {}, "settings": (cur or {}).get("settings")}
     packs = wanted_packs(cfg)
     flash = [p for p in packs if p not in MODEL_PACKS]
     download = sum(PACK_GB_NO_Q8.get(p, 100) for p in packs) + (SHARED_GB if flash else 0)
