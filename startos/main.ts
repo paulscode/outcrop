@@ -69,8 +69,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   // a check's answer comes from docker/health.py, which reads the supervisor and the services themselves
   const check =
-    (which: 'console' | 'models' | 'engine' | 'web') => async () => {
-      const r = await sub.exec(['python3', H, which])
+    (which: 'console' | 'models' | 'engine' | 'web') =>
+    async (signal: AbortSignal) => {
+      const r = await sub.exec(['python3', H, which], { abort: signal })
       try {
         const a = JSON.parse(String(r.stdout)) as {
           result: 'success' | 'loading' | 'failure'

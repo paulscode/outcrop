@@ -1,7 +1,7 @@
 # Outcrop's StartOS package: build orchestration.
 #
 # One s9pk per architecture (their hardware requirements differ), from the startos/ TypeScript tree and the Dockerfile,
-# packed by start-cli for StartOS 0.4.2.1 and later.  They are signed with the packaging workspace's key
+# packed by start-cli for StartOS 0.4.3 and later (start-sdk 5).  They are signed with the packaging workspace's key
 # (start-cli's developer key there: the key StartOS users already trust for paulscode packages).
 #
 #   make test-builds      fast build of $(TEST_ARCH)       -> builds/<version>/outcrop_<arch>-040.s9pk + SHA256SUMS
@@ -13,7 +13,7 @@
 #
 # The Ubuntu install does not use any of this (./setup.sh).
 
-START_CLI ?= start-cli-2.8.0
+START_CLI ?= start-cli-3.0.0
 # the StartOS server install-test sideloads to: required, no default
 HOST ?=
 TEST_ARCH ?= x86_64
@@ -91,7 +91,7 @@ release-builds: javascript/index.js builder
 	@ls -lh $(BUILD_DIR); cat $(BUILD_DIR)/SHA256SUMS
 
 # what every s9pk's manifest must say ($$v: the version from startos/versions)
-MANIFEST_CHECK := .id == "$(PKG_ID)" and .osVersion == "0.4.2.1" and .hardwareAcceleration and .images.main.nvidiaContainer and ((.version | gsub(":"; ".")) == $$v)
+MANIFEST_CHECK := .id == "$(PKG_ID)" and .osVersion == "0.4.3" and .hardwareAcceleration and .images.main.nvidiaContainer and ((.version | gsub(":"; ".")) == $$v)
 
 verify-040:
 	@for f in $(BUILD_DIR)/*.s9pk; do \

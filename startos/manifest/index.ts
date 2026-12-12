@@ -62,7 +62,6 @@ export const manifest = setupManifest({
   marketingUrl: 'https://github.com/paulscode/outcrop',
   donationUrl: null,
   description: { short, long },
-  osVersion: '0.4.2.1',
   volumes: ['main', 'models', 'startos'],
   images: {
     main:

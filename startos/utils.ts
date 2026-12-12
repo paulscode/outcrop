@@ -15,7 +15,7 @@ export const NEW_PRESETS_TASK = 'new-presets'
 export const mounts = (sdk: typeof import('./sdk').sdk) =>
   sdk.Mounts.of()
     .mountVolume({
-      volumeId: 'main',
+      volume: sdk.volumes.main,
       subpath: null,
       mountpoint: '/data',
       readonly: false,
@@ -26,13 +26,13 @@ export const mounts = (sdk: typeof import('./sdk').sdk) =>
     // subcontainers, a start failed with "move_mount: No space left on device").  $OUTCROP_HOME/models and data are links
     // to these (docker/prepare.sh).
     .mountVolume({
-      volumeId: 'models',
+      volume: sdk.volumes.models,
       subpath: 'models',
       mountpoint: '/mnt/models',
       readonly: false,
     })
     .mountVolume({
-      volumeId: 'models',
+      volume: sdk.volumes.models,
       subpath: 'data',
       mountpoint: '/mnt/data',
       readonly: false,
@@ -88,17 +88,19 @@ export const STALE_REPEATS = 2
  * always takes a little longer than the bound still reports.
  */
 export function bounded(
-  fn: () => Result | Promise<Result>,
+  fn: (signal: AbortSignal) => Result | Promise<Result>,
   onTimeout: () => Result,
   ms: number = CHECK_TIMEOUT_MS,
-): () => Promise<Result> {
+): (signal: AbortSignal) => Promise<Result> {
   let inFlight: Promise<Result> | null = null
   let abandoned: Promise<Result> | null = null
   let late: Result | null = null
   let last: Result | null = null
   let misses = 0
 
-  return async () => {
+  // `signal` (start-sdk 5) aborts when the check stops. A run started by an earlier call keeps that call's signal; they
+  // all end with the same check.
+  return async (signal: AbortSignal) => {
     if (!inFlight && late) {
       const res = late
       late = null
@@ -108,7 +110,7 @@ export function bounded(
     }
     if (!inFlight) {
       const run = Promise.resolve()
-        .then(fn)
+        .then(() => fn(signal))
         .finally(() => {
           if (inFlight === run) inFlight = null
         })

@@ -1,6 +1,6 @@
 # Outcrop on StartOS
 
-Outcrop runs on [StartOS](https://start9.com) 0.4.2.1 and later as a service you install from the StartOS marketplace
+Outcrop runs on [StartOS](https://start9.com) 0.4.3 and later as a service you install from the StartOS marketplace
 (the paulscode registry) or by sideloading its `.s9pk`. This page says what you need, what the first start does, and
 what is different from an install on Ubuntu with `./setup.sh`.
 
