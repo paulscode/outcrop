@@ -159,3 +159,12 @@ def test_the_editor_refuses_a_profile_block_it_does_not_know():
     cfg["profile"] = {"name": "m6000-32g", "packs": ["/home"]}
     v = extras.validate_presets(_j.dumps(cfg))
     assert any("profile.packs" in e for e in v["errors"])
+
+
+def test_deepseek_s_dspark_drafts_are_not_shown_as_off():
+    """Strata's DeepSeek engine drafts with DSpark itself and reports its MTP drafting as off: the console says DSpark."""
+    from outcrop.console import live
+    m = {"engine": {"model": "deepseek-v4.1-flash", "drafting": "off"}}
+    assert live.summarize_metrics(m)["engine"]["drafting"] == "DSpark"
+    m = {"engine": {"model": "qwen3.8-flash-next", "drafting": "off"}}
+    assert live.summarize_metrics(m)["engine"]["drafting"] == "off"

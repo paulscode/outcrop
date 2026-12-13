@@ -534,9 +534,11 @@ def cmd_profile(args):
             print("presets.json already matches this profile")
             return
         print(d or "(only the profile name changes)")
-        missing = [q for q in pp.get("packs", []) if not (SP.OUTCROP_HOME / "data" / "packs" / q).is_dir()]
+        missing = [q for q in pp.get("packs", []) if not PF.pack_ready(q)]
         if missing:
-            print(f"{Y}not downloaded yet:{X} {', '.join(missing)}  (./setup.sh, or setup/download-models.sh and setup/prep-packs.sh)")
+            how = ("./setup.sh downloads them (Models to keep: all)" if PF.packs_mode(PF.current() or {}) == "all" else
+                   "switching to a preset downloads its model: the console's Presets page, or outcrop switch NAME")
+            print(f"{Y}not downloaded yet:{X} {', '.join(missing)}  ({how})")
         if "--yes" not in rest and (not TTY or input(f"Write {PF.PRESETS_FILE} from profile {rest[0]}? [y/N] ").strip().lower() != "y"):
             sys.exit("nothing changed")
         if PF.PRESETS_FILE.exists() and PF.current() is None:

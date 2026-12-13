@@ -685,7 +685,12 @@ def summarize_metrics(m: dict) -> dict:
             "prefill_cap",
             # a dense model (lib/llama_adapter.py): its shape, the drafts a step, its slots, its cards, the context in use
             "shape", "engine_kind", "draft_max", "slots", "gpus", "context_used", "model_file", "preset")
-    return {"engine": {k: e.get(k) for k in keep}, "live": m.get("live") or {},
+    eng = {k: e.get(k) for k in keep}
+    if eng.get("drafting") == "off" and "deepseek" in str(e.get("model") or "").lower():
+        # Strata's DeepSeek engine drafts with DSpark inside itself (the preset's --dspark auto) and reports its own
+        # MTP drafting as off
+        eng["drafting"] = "DSpark"
+    return {"engine": eng, "live": m.get("live") or {},
             "conversation_cache": m.get("conversation_cache") or {}, "totals": m.get("totals") or {},
             "requests": (m.get("requests") or [])[-12:], "hardware_static": m.get("hardware_static") or {},
             "at": m.get("time")}
