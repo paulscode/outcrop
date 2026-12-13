@@ -311,3 +311,15 @@ def test_admin_token_for_automation(console):
     assert console.get("/api/backup", headers={"Authorization": f"Bearer {adm}"}).status_code == 403
     ev = db.events(console.con, 5, kinds=["auth.open"])
     assert ev and ev[0]["actor"] == "token:home-assistant"
+
+
+def test_removing_a_model_and_a_forced_stop_ask_for_the_password_again(console):
+    """Removing a kept model deletes up to hundreds of GB of downloads, and a forced stop may leave no model to run:
+    both need the password again, as editing presets does; a plain stop does not."""
+    login(console)
+    console.con.execute("UPDATE sessions SET reauth_at=?", (time.time() - 3600,))
+    r = console.post("/api/models/q2_0/remove", headers=H)
+    assert r.status_code == 403 and r.json()["detail"]["reauth"] is True
+    r = console.post("/api/downloads/cancel?force=true", headers=H)
+    assert r.status_code == 403 and r.json()["detail"]["reauth"] is True
+    assert console.post("/api/downloads/cancel", headers=H).status_code != 403
