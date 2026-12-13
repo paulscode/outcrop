@@ -19,6 +19,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
@@ -884,7 +885,16 @@ def remove_unwanted(cfg: dict, running: str | None = None) -> list[str]:
     if run_pack:
         keep.add(run_pack)
     keep.add(downloading_pack())                   # a download under way
-    return [pack for pack in sorted(set(PACK_GB) | set(profile_packs(cfg))) if pack not in keep and remove_pack(pack)]
+    gone = []
+    for pack in sorted(set(PACK_GB) | set(profile_packs(cfg))):
+        if pack in keep:
+            continue
+        try:
+            if remove_pack(pack):
+                gone.append(pack)
+        except (OSError, ValueError) as e:         # (a folder linked to another disk): kept, and setup goes on
+            print(f"{pack}'s model was not deleted: {e}", file=sys.stderr)
+    return gone
 
 
 def not_downloaded(cfg: dict, preset: str) -> str | None:
