@@ -116,7 +116,7 @@ class Alerts:
     def __init__(self, ctx, live):
         self.ctx = ctx
         self.live = live
-        self.host = socket.gethostname()
+        self.host = self._local_name().removesuffix(".local")
         self.hot_since = None
         self.contention_since = None
         self.signin_fails = collections.deque(maxlen=200)
@@ -135,8 +135,25 @@ class Alerts:
         return {k: {**{"enabled": True, "telegram": v["telegram"]}, **(s.get(k) or {}), "label": v["label"],
                     "level": v["level"]} for k, v in RULES.items()}
 
+    @staticmethod
+    def _local_name() -> str:
+        """This server's .local name: on StartOS the one StartOS published (the container's own hostname is a GUID)."""
+        try:
+            local = config.server_names()[0]
+        except Exception:                          # noqa: BLE001  (an alert must still be sent)
+            local = ""
+        return local or f"{socket.gethostname()}.local"
+
     def console_url(self) -> str:
-        return f"https://{self.host}.local"
+        """The console's address in a message: behind StartOS's proxy, the port StartOS gave its interface for this name;
+        otherwise the console's own port (left out when it is 443)."""
+        local = self._local_name()
+        try:
+            n = config.net()
+            port = n.console_ports.get(local) if n.console_proxied_port else n.console_port
+        except Exception:                          # noqa: BLE001
+            port = None
+        return f"https://{local}" + (f":{port}" if port and int(port) != 443 else "")
 
     # ------------------------------------------------------------------------------------------------- lifecycle
     def open(self, rule: str, key: str, summary: str, details: dict | None = None, level: str | None = None,
