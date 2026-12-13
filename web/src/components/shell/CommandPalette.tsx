@@ -7,6 +7,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   CheckCheck,
+  Download,
   Clipboard,
   FlaskConical,
   KeyRound,
@@ -27,7 +28,7 @@ import { toast } from 'sonner'
 import { copyText } from '@/lib/api'
 import { APPS } from '@/lib/apps'
 import { ackAlerts, closeApi, openApi, setDefaultPreset, signOut, switchPreset } from '@/lib/actions'
-import { useRequestsSummary, useServerState, useSessions, useTokens } from '@/lib/queries'
+import { usePresets, useRequestsSummary, useServerState, useSessions, useTokens } from '@/lib/queries'
 import { useStore } from '@/lib/store'
 import { setTheme, useResolvedTheme } from '@/lib/theme'
 import { day, hoursSinceMidnight } from '@/lib/format'
@@ -78,6 +79,13 @@ export default function CommandPalette() {
 
   const presets = st?.server.presets ?? []
   const current = st?.server.preset ?? null
+  // a preset whose model is not on the disk: its switch downloads it (hours, and with Models to keep at one it can stop
+  // and delete the model that runs), so the Presets page asks first
+  const { data: pd } = usePresets()
+  const absent = (name: string) => {
+    const pack = pd?.presets.find((x) => x.name === name)?.pack
+    return !!pack && pd?.models?.packs[pack]?.on_disk === false
+  }
   const apps = useMemo(() => (summary?.by_app ?? []).map((a) => a.app).filter(Boolean), [summary])
 
   return (
@@ -185,9 +193,15 @@ export default function CommandPalette() {
                 {presets
                   .filter((p) => p !== current)
                   .map((p) => (
-                    <Command.Item key={p} className={item} onSelect={run(() => switchPreset(p))} keywords={['switch', 'preset', 'load', p]}>
-                      <Layers /> Switch to {p}
-                    </Command.Item>
+                    absent(p) ? (
+                      <Command.Item key={p} className={item} onSelect={run(() => navigate({ to: '/presets' }))} keywords={['switch', 'preset', 'download', p]}>
+                        <Download /> Download {p}… (on the Presets page)
+                      </Command.Item>
+                    ) : (
+                      <Command.Item key={p} className={item} onSelect={run(() => switchPreset(p))} keywords={['switch', 'preset', 'load', p]}>
+                        <Layers /> Switch to {p}
+                      </Command.Item>
+                    )
                   ))}
                 {current ? (
                   <Command.Item className={item} onSelect={run(() => switchPreset(current))} keywords={['restart', 'reload']}>

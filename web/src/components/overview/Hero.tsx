@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowUpRight, Layers, ShieldOff } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { switchPreset } from '@/lib/actions'
@@ -44,6 +44,7 @@ function StateGlyph({ tone, active, breathing }: { tone: Meaning; active: boolea
 /** The phone's quick actions: switching presets and opening/closing the API, each in two taps. */
 function QuickActions() {
   const { data } = usePresets()
+  const navigate = useNavigate()
   const [sheet, setSheet] = useState(false)
   const { open } = useAuthMode()
   const [o, setO] = useState(false)
@@ -76,14 +77,18 @@ function QuickActions() {
             New requests wait at the gateway while it switches, and the new preset answers them.
           </DialogDescription>
           <ul className="mt-3 grid gap-1.5">
-            {data?.presets.map((p) => (
+            {data?.presets.map((p) => {
+              // its model is not on the disk: the switch downloads it, which the Presets page explains and asks first
+              const absent = data.models?.packs[p.pack]?.on_disk === false
+              return (
               <li key={p.name}>
                 <button
                   type="button"
                   disabled={p.running}
                   onClick={async () => {
                     setSheet(false)
-                    await switchPreset(p.name)
+                    if (absent) await navigate({ to: '/presets' })
+                    else await switchPreset(p.name)
                   }}
                   className="flex w-full items-center gap-3 rounded-lg border border-line-strong bg-panel-2 px-3 py-3 text-left disabled:opacity-60"
                 >
@@ -91,10 +96,13 @@ function QuickActions() {
                   <span className="text-xs text-faint">
                     {packLabel(p)} · {ctx(p.context)}
                   </span>
-                  <span className="num ml-auto text-xs text-muted">{p.running ? 'running' : p.measured.chat ? tps(p.measured.chat.decode) : ''}</span>
+                  <span className="num ml-auto text-xs text-muted">
+                    {p.running ? 'running' : absent ? 'not downloaded' : p.measured.chat ? tps(p.measured.chat.decode) : ''}
+                  </span>
                 </button>
               </li>
-            ))}
+              )
+            })}
           </ul>
         </SheetContent>
       </Dialog>
