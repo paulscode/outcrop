@@ -288,6 +288,8 @@ def cmd_auth(a):
             print(f"token-less Ollama option {on}" + (f" for {', '.join(addrs)} (port 11434 only)" if on == "on" else ""))
             return
         die(f"unknown auth command {a.action!r}")
+    except TokenError as e:                       # a mistyped duration or listener: its message, not a traceback
+        die(str(e))
     finally:
         c.close()
 

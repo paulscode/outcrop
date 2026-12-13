@@ -68,3 +68,12 @@ def test_an_expiry_under_an_hour_is_refused(run, stack):
     code, out = run("approve", d["code"], "--expires", "30m")
     assert code == 1 and "an hour" in out
     assert run("approve", d["code"], "--expires", "1h")[0] == 0
+
+
+def test_auth_open_with_a_mistyped_duration_says_so(stack, monkeypatch, capsys):
+    """`outcrop auth open 2hours`: the duration's own message and exit 1, not a traceback."""
+    monkeypatch.setattr(cli.LC, "GATEWAY_SOCK", stack.sock_path)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["auth", "open", "2hours"])
+    err = capsys.readouterr().err
+    assert e.value.code == 1 and "Traceback" not in err and err.strip()
