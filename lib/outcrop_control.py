@@ -993,6 +993,8 @@ def download_status() -> dict | None:
     done = _download_progress_gb(d.get("pack"), lines) if d.get("pack") else None
     if d.get("switching") and state == "running":
         state = "switching"                        # downloaded: its switch runs
+    if state in ("switching", "done"):
+        done = total                               # (the size counts copies prepared after the download: all there now)
     out = {**d, "state": state, "step": step, "done_gb": done, "total_gb": total}
     if d.get("switch_error"):
         out["state"], out["error"] = "failed", f"downloaded, but the switch to {d['preset']} failed: {d['switch_error']}"
