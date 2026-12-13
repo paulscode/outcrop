@@ -137,8 +137,9 @@ def engine() -> dict:
             d = LC.download_status()
         except Exception:                 # noqa: BLE001
             d = None
-        if d and d.get("state") in ("running", "switching"):
-            # Models to keep at one, on a disk that held one model: the one that ran was stopped for this download
+        if d and (d.get("state") == "switching" or (d.get("state") == "running" and d.get("stopped"))):
+            # Models to keep at one, on a disk that held one model: the one that ran was stopped for this download (or
+            # its switch runs).  Otherwise the preset that ran should still be answering: its crash is a failure below
             return answer("loading", f"Nothing runs while {d['preset']}'s model downloads: it starts when the download "
                           "ends")
         m = units.show([MODELS], ["ActiveState"]).get(MODELS, {}).get("ActiveState")

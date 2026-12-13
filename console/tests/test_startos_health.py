@@ -82,3 +82,18 @@ def test_models_check_follows_the_other_presets_download(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         sup.shutdown()
+
+
+def test_engine_check_hides_a_crash_only_behind_a_download_that_stopped_it(monkeypatch):
+    """Nothing runs during a download: loading only when that download stopped the preset (or its switch runs); in lazy
+    or all the preset that ran should still answer, so its failed engine is a failure."""
+    monkeypatch.setattr(health.LC, "running", lambda: [])
+    monkeypatch.setattr(health.units, "show", lambda units, props: {u: {"ActiveState": "active"} for u in units})
+    monkeypatch.setattr(health.units, "list_engine", lambda: [("outcrop-engine@quality.service", "failed", "")])
+    rec = {"preset": "deepseek", "state": "running", "stopped": []}
+    monkeypatch.setattr(health.LC, "download_status", lambda: rec)
+    assert health.engine() == {"result": "failure", "message": "quality failed to start (the console's Logs page says why)"}
+    rec["stopped"] = ["quality"]
+    assert health.engine()["result"] == "loading"
+    rec.update(stopped=[], state="switching")
+    assert health.engine()["result"] == "loading"
