@@ -20,7 +20,9 @@ have = json.loads(open(sys.argv[2], "rb").read(8 << 20)).get("presets") or {}
 print(q if q in have and not d.get("cancelled") and not d.get("switch_error") else "")' "$d" "$OUTCROP_HOME/presets.json" 2>/dev/null || true)
   case "$q" in
     ""|*[!a-z0-9-]*) q="" ;;
-    *) systemctl start --no-block "outcrop-download@$q.service" && echo "resumed downloading $q's model" ;;
+    # a download that does not start leaves nothing to start the boot preset when it ends: started below instead
+    *) if systemctl start --no-block "outcrop-download@$q.service"; then echo "resumed downloading $q's model"
+       else echo "could not resume downloading $q's model"; q=""; fi ;;
   esac
 fi
 f="${OUTCROP_HOME:?}/state/default_preset"
