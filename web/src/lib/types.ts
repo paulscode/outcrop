@@ -844,7 +844,7 @@ export interface PresetsValidation {
   ok: boolean
   errors: string[]
   diff: string
-  rendered: Record<string, { args: string[]; env: Record<string, string> }>
+  rendered: Record<string, { exe?: string; args: string[]; env: Record<string, string> }>
 }
 
 // ---------------------------------------------------------------------------------------------- pairing (Connect)

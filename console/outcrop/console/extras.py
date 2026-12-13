@@ -665,14 +665,15 @@ def validate_presets(text: str) -> dict:
             # engine holds while the file is edited
             if dense:
                 run, notes = SP.llama_run(name, SP.with_settings(p, SP.settings(cfg)), cfg)
-                rendered[name] = {"args": run["args"], "env": run["env"], "notes": notes}
+                rendered[name] = {"exe": Path(run["exe"]).name, "args": run["args"], "env": run["env"], "notes": notes}
             elif deepseek:
                 run, notes = SP.dsv41_run(name, SP.with_settings(p, SP.settings(cfg)), cfg)
-                rendered[name] = {"args": run["args"], "env": run.get("env", {}), "notes": notes}
+                rendered[name] = {"exe": Path(run["exe"]).name, "args": run["args"], "env": run.get("env", {}),
+                                  "notes": notes}
             else:
                 args, env, notes = SP.engine_args(SP.with_settings(p, SP.settings(cfg)), cfg.get("common", {}),
                                                   strict=False)
-                rendered[name] = {"args": args, "env": env, "notes": notes}
+                rendered[name] = {"exe": "strata", "args": args, "env": env, "notes": notes}
         except Exception as e:
             errors.append(f"{name}: {type(e).__name__}: {e}")
     st = cfg.get("settings")

@@ -58,6 +58,15 @@ export function PresetEditor() {
   const lineCount = useMemo(() => (text ?? '').split('\n').length, [text])
 
   if (raw.isLoading) return <Panel className="h-96 animate-pulse" />
+  // (a 404 or 405 reads as no editor, below; anything else says why, such as "replaced on disk: restart the console")
+  if (raw.error)
+    return (
+      <Panel>
+        <Empty icon={<FileCode2 />} title="presets.json could not be read">
+          {(raw.error as Error).message}
+        </Empty>
+      </Panel>
+    )
   if (!raw.data)
     return (
       <Panel>
@@ -213,7 +222,8 @@ export function PresetEditor() {
                   {Object.entries(r.env)
                     .map(([k, val]) => `${k}=${val}`)
                     .join(' ')}
-                  {'\n'}strata {r.args.join(' ')}
+                  {'\n'}
+                  {r.exe ?? 'strata'} {r.args.join(' ')}
                 </pre>
               </details>
             ))}
