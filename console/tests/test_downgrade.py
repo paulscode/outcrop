@@ -42,6 +42,23 @@ def test_lazy_on_a_small_disk_becomes_boot(home, monkeypatch, capsys):  # noqa: 
     assert cfg["settings"]["packs"] == "boot" and "do not fit" in capsys.readouterr().out
 
 
+def test_all_on_a_small_disk_becomes_boot(home, monkeypatch, capsys):  # noqa: F811
+    """0.3.0's all keeps the packs that fit; 0.2.x's all would download every one before it starts: boot."""
+    import runpy
+    install(home, "m6000-128g", 127, boot="quality", monkeypatch=monkeypatch)
+    make_pack(home, "iq3_s")
+    pj = home / "presets.json"
+    cfg = json.loads(pj.read_text())
+    cfg.setdefault("settings", {})["packs"] = "all"
+    pj.write_text(json.dumps(cfg))
+    monkeypatch.setenv("OUTCROP_HOME", str(home))
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 50)
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    cfg = json.loads(pj.read_text())
+    out = capsys.readouterr().out
+    assert cfg["settings"]["packs"] == "boot" and "all -> boot" in out and "do not fit" in out
+
+
 def test_lazy_with_every_pack_on_the_disk_keeps_every_pack(home, monkeypatch):  # noqa: F811
     install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
     for p in ("q2_0", "iq3_xxs"):
