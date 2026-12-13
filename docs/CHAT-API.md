@@ -237,11 +237,12 @@ interface Status {
     preset: string | null // the preset that runs (that ran last, while it is not ready)
     model: string // the server's own model ID (qwen3.8-flash-next), whatever runs: the name to send
     // running_model, context and images: the engine's own, as last known while it is not ready.  running_model: the ID
-    // of the model that runs (qwen3.8-flash-next for the Flash-Next presets, qwen3.8-27b for the dense one)
+    // of the model that runs (qwen3.8-flash-next for the Flash-Next presets, qwen3.8-27b for the dense one, qwen4-35b-a3b
+    // for qwen4, deepseek-v4.1-flash for deepseek)
     running_model: string | null
     context: number | null // the tokens one conversation can hold
     images: boolean | null // it reads pictures
-    kind: 'strata' | 'llama.cpp' // llama.cpp for a dense preset
+    kind: 'strata' | 'llama.cpp' // llama.cpp for the dense and qwen4 presets
     switch: Switch | null // the switch in progress, as the console tells it; null when none
     // the last switch that ended (at: unix seconds); error: why it failed, in one line (null when ok).  A switch that
     // fails once the preset that ran was stopped starts that one again, and its error ends with "<preset> runs again"
@@ -296,8 +297,8 @@ interface Status {
 interface Preset {
   name: string
   model: string // the server's model ID and the preset's name (qwen3.8-flash-next:dense), as before model_id existed; it answers to it while it runs
-  model_id: string // the ID of the model it runs: qwen3.8-flash-next, or qwen3.8-27b for the dense preset
-  label: string // the model's short name: 'Flash-Next' or 'Dense'
+  model_id: string // the ID of the model it runs: qwen3.8-flash-next, qwen3.8-27b (dense), qwen4-35b-a3b (qwen4) or deepseek-v4.1-flash (deepseek)
+  label: string // the model's short name: 'Flash-Next', 'Dense', 'Qwen4' or 'DeepSeek'
   summary: string | null // the preset's description: what it trades, in one sentence
   context: number | null // the tokens one conversation can hold
   running: boolean // it runs now
@@ -549,7 +550,7 @@ switch now, and if not why, by the same rules as the call itself.
 
 **Who may.** A token with the `switch` scope (or `admin`), on a server whose owner allows apps to: **Apps may switch the
 model** (StartOS's Configure, the console's Settings under "Answers and memory", `outcrop setting app_switch idle`) is
-off by default, and while it is off every token is refused. A token gets the scope on the console's Tokens page ("Switch
+off by default, and while it is off every token is refused. A token gets the scope on the console's Access page ("Switch
 the model"), with `outcrop token create NAME --scope inference,switch`, or by pairing: an app asks for it with
 `"wants": ["inference", "switch"]`, and the approver sees it on its own line and can leave it out.
 

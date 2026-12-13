@@ -98,7 +98,7 @@ export const inputSpec = InputSpec.of({
     return {
       name: i18n('Model at start'),
       description: i18n(
-        'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality); qwen4, Qwen4-35B-A3B, which writes faster and reaches a correct answer sooner but reads long prompts more slowly; or on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.',
+        'The preset Outcrop runs when it starts, and so its model: a Flash-Next preset (speed, balanced, quality); on an M6000 server qwen4, Qwen4-35B-A3B, which writes faster and reaches a correct answer sooner but reads long prompts more slowly; on a two-card server the dense model, Qwen3.8-27B, which is steadier on open-ended work and slower at every step; or on a GB10 deepseek, DeepSeek-V4.1-Flash, a bigger model for careful work, slower than quality. The console switches presets at any time; an app allowed to switch (below) does too, but the next start runs this one again.',
       ),
       footnote: i18n(
         'It takes effect when Outcrop starts next; nothing restarts now. If its model is not on the disk, the next start downloads it first.',

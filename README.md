@@ -44,7 +44,7 @@ certificate it offers, so your browser trusts the console. Then sign in with the
 
 ### On StartOS
 
-Outcrop is also a [StartOS](https://start9.com) 0.4 service: install it from the paulscode registry
+Outcrop is also a [StartOS](https://start9.com) 0.4.3 (or later) service: install it from the paulscode registry
 (`https://start9.paulscode.com`) in the StartOS marketplace, or sideload its `.s9pk` from the
 [releases](https://github.com/paulscode/outcrop/releases). It runs on two kinds of server:
 
@@ -95,7 +95,7 @@ A preset is a model pack and its settings. Which ones you get depends on your ha
 
 - **Quality** is ISTA-DASLab's task average (AIME25, GPQA-Diamond, LiveCodeBench v6) for each pack; the original
   model scores 93.1.
-- **Speed**, decoding chat and code, in tokens a second: with 32 GB of RAM, 40 to 44 on `speed` and 32 to 34 on
+- **Speed**, decoding chat and code, in tokens a second: with 32 GB of RAM, 40 to 47 on `speed` and 36 to 38 on
   `balanced`; with 64 GB, 43 to 49 on `speed` and 39 to 44 on `balanced` and `quality`. Prompts read at about 200 tokens
   a second. Each profile's measurements are in its file ([docs/PROFILES.md](docs/PROFILES.md)), and the reference
   system's in [docs/FINDINGS.md](docs/FINDINGS.md).
@@ -112,7 +112,7 @@ A preset is a model pack and its settings. Which ones you get depends on your ha
 - **Two cards** run every preset on both, and add `dense`: Qwen3.8-27B through llama.cpp, 22 to 35 tok/s with drafts and
   its full 262K context, using almost no RAM ([docs/PROFILES.md](docs/PROFILES.md)).
 
-A switch takes about 70 seconds with 64 GB of RAM or more, and about 10 minutes with 32 GB, where the pack is read from
+A switch takes about 70 seconds with 64 GB of RAM or more, and about 2 minutes with 32 GB, where the pack is read from
 disk each time. Requests that arrive meanwhile wait at the gateway and are answered by the new preset.
 
 ## Connecting apps

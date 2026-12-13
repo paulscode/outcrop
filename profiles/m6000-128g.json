@@ -23,11 +23,10 @@
       "qwen4-iq4"
     ],
     "default_preset": "quality",
-    "tested": null,
+    "tested": "2026-11-24 under StartOS 0.4.2.1 (Dell T5810, E5-2699 v3, SATA SSD): speed 41.8, balanced 37.9, quality 37.6 tok/s (the average of chat / code / story / 4K doc), quality-1m the same at short prompts, nothing read from the disk (docs/FINDINGS.md)",
     "reading_tok_s": 195,
     "notes": [
-      "Every pack keeps all its experts in RAM, with room for the 1M-token presets (about 12 GiB of pinned RAM at full length).",
-      "Not measured yet: its settings sit between the tested 64g and 256g profiles. Measurements are welcome (CONTRIBUTING.md)."
+      "Every pack keeps all its experts in RAM, with room for the 1M-token presets (about 12 GiB of pinned RAM at full length)."
     ]
   },
   "common": {

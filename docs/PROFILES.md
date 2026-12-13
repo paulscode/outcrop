@@ -19,14 +19,14 @@ outcrop profile apply m6000-64g # do it (the old presets.json is kept as a .bak 
 
 | Profile | RAM | Packs | Boot default | Tested |
 | --- | --- | --- | --- | --- |
-| `m6000-32g` | 24 to 47 GB | Q2_0, IQ3_XXS | `speed` | yes, on a 32 GB machine (2026-11-18) |
-| `m6000-64g` | 48 to 95 GB | Q2_0, IQ3_XXS, IQ3_S | `balanced` | yes, with RAM held to 64 GB (2026-11-18) |
-| `m6000-128g` | 96 to 191 GB | Q2_0, IQ3_XXS, IQ3_S, and the 1M-token presets | `quality` | yes, under StartOS (2026-11-24) |
+| `m6000-32g` | 24 to 47 GB | Q2_0, IQ3_XXS, Qwen4-35B-A3B | `speed` | yes, on a 32 GB machine (2026-11-23) |
+| `m6000-64g` | 48 to 95 GB | Q2_0, IQ3_XXS, IQ3_S, Qwen4-35B-A3B | `balanced` | yes, with RAM held to 64 GB (2026-11-18) |
+| `m6000-128g` | 96 to 191 GB | Q2_0, IQ3_XXS, IQ3_S, Qwen4-35B-A3B, and the 1M-token presets | `quality` | yes, under StartOS (2026-11-24) |
 | `m6000-256g` | 192 GB and more | as 128g, with a bigger conversation cache | `quality` | the reference system ([FINDINGS.md](FINDINGS.md)) |
 | `gb10-128g` | 110 to 139 GB, unified | IQ3_S, and DeepSeek-V4.1-Flash | `quality` (262K context) | yes, on an ASUS Ascent GX10 under StartOS (2026-11-22; `deepseek` 2026-12-10) |
-| `m6000x2-32g` | two cards, 24 to 47 GB | as `m6000-32g` | `speed` | yes, under StartOS (2026-11-25) |
-| `m6000x2-64g` | two cards, 48 to 95 GB | as `m6000-64g` | `balanced` | yes, under StartOS (2026-11-25) |
-| `m6000x2-128g` | two cards, 96 to 191 GB | as `m6000-128g` | `quality` | yes, under StartOS (2026-11-25) |
+| `m6000x2-32g` | two cards, 24 to 47 GB | as `m6000-32g`, and the dense Qwen3.8-27B | `speed` | yes, under StartOS (2026-11-25) |
+| `m6000x2-64g` | two cards, 48 to 95 GB | as `m6000-64g`, and the dense Qwen3.8-27B | `balanced` | yes, under StartOS (2026-11-25) |
+| `m6000x2-128g` | two cards, 96 to 191 GB | as `m6000-128g`, and the dense Qwen3.8-27B | `quality` | yes, under StartOS (2026-11-25) |
 
 Each profile's `"tested"` field says on what machine and when it was checked; `null` means not yet. The Tesla M40 24 GB
 is the same chip as the M6000 and is listed as similar: setup suggests the matching profile with a note that it has not
@@ -116,7 +116,7 @@ answered every one of the checked tasks, in about two thirds of high's time.
 presets.json keeps the profile it was made from until one is applied again, so adding RAM changes nothing by itself.
 `outcrop profile` shows the profile that fits now beside the one presets.json came from, and the console raises an
 alert (the **hardware** rule, on Telegram too) when they differ: with more RAM, a second card or another GPU it names
-the profile to apply (`outcrop profile apply NAME`, then `./setup.sh` downloads any pack it adds); with less RAM it says so as an
+the profile to apply (`outcrop profile apply NAME`; a pack it adds downloads when its preset is first switched to, or with `./setup.sh` when Models to keep is `all`); with less RAM it says so as an
 error, since a profile made for more RAM, or for two cards, can promise more than fits. On StartOS, the move to a smaller profile is made
 by itself before every start, and the **Update hardware settings** action takes a bigger one ([STARTOS.md](STARTOS.md)).
 [FINDINGS.md](FINDINGS.md) has what each RAM size gave on one server.
@@ -180,7 +180,7 @@ profile itself.
 | `match.arch` | CPU architectures, as `uname -m` prints them (`aarch64`); any when absent |
 | `match.memory` | `discrete` (the default: the GPU has its own VRAM) or `unified` (one memory for both, as on a GB10) |
 | `match.gpu_count` | How many of those cards the profile runs on (default 1). With two, the profile is preferred over the one-card profile of the same RAM, and its presets run on the first two matching cards: `common.gpu` (their numbers) and `common.gpu_uuids` (their UUIDs, which choose the cards at every start, since numbers shift when a card is added), both set when the profile is applied. To run one preset on one card, give it its own `"gpu"` |
-| `packs` | The model packs setup downloads and prepares: `q2_0`, `iq3_xxs`, `iq3_s`, `iq2_xs` |
+| `packs` | The model packs setup downloads and prepares: `q2_0`, `iq3_xxs`, `iq3_s`, `iq2_xs` (Flash-Next), `dense-q8`, `qwen4-iq4`, `dsv41-iq2` |
 | `default_preset` | The preset started at boot |
 | `tested` | When and on what machine it was checked, or `null` |
 | `reading_tok_s` | How fast it reads prompts (tokens a second, measured at 4K): the Overview estimates a prompt's progress from it until the server has learned its own speed from its requests. A preset may give its own |

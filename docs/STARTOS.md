@@ -141,7 +141,7 @@ hardware settings**.
 - **Model at start**: the preset Outcrop runs when it starts, and so its model (on a two-card server, a Flash-Next preset
   or the dense one). It is the boot preset the console's Presets page and `outcrop default` set, and Configure shows
   what any of them chose last. It takes effect at the next start; nothing restarts when you change it. With **Models to
-  keep** set to the boot preset's only, that start downloads its pack and removes the old one.
+  keep** set to Only the model that runs, that start downloads its pack and removes the old one.
 - **Apps may switch the model**: off by default ("No: only the console switches it"). When on ("When nobody else is
   using it"), an app whose token has the `switch` scope (a pairing can ask for it; you see it and can leave it out when
   you approve) may switch the model, and only when no answer is running and nobody else has used the server in the last
@@ -184,8 +184,9 @@ profile is applied again. Before every start, Outcrop compares it with the profi
   notification and an alert in the console say what changed.
 - **A card taken out of a two-card server** is handled the same way: Outcrop moves to the one-card profile.
 - **More RAM, a second card, or another GPU**: a task on Outcrop's page offers the profile that fits, and the console shows an alert
-  (on Telegram too, if you use it). **Update hardware settings** takes it: what it downloads, if anything (the 64 GB
-  profile adds the `quality` pack, about 110 GB), comes at the next start, which the action does for you.
+  (on Telegram too, if you use it). **Update hardware settings** takes it, and restarts Outcrop for you. A model the new profile adds (the 64 GB
+  profile adds `quality`'s, about 110 GB) downloads when you first switch to it, or at that start with Models to keep set
+  to Every model.
 
 Measured on one server with 32 to 128 GB ([FINDINGS.md](FINDINGS.md)): going from 32 to 48 GB made `balanced` about
 25% faster, since its experts then stay in RAM; 64 GB adds `quality`; more than that makes no preset faster, but
