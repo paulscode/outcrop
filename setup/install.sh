@@ -101,13 +101,17 @@ sys.exit(0 if any(p.get("engine") == "llama-server" for p in P.compose(sys.argv[
   "$PROJECT/setup/build-llama-server.sh"
 fi
 
-echo "== 6/8 models for profile $PROFILE: packs $PACKS, the shared n-gram table and the picture encoder's weights"
+# the files every Flash-Next pack shares (the n-gram table, the picture encoder, the MTP layer): only with one of them,
+# as docker/models.sh and setup/download-model.sh decide (a llama.cpp or DeepSeek model alone needs none)
+SHARED=""
+for p in $PACKS; do case $p in dense-*|qwen4-*|dsv41-*) ;; *) SHARED=1 ;; esac; done
+echo "== 6/8 models for profile $PROFILE: packs $PACKS${SHARED:+, the shared n-gram table and the picture encoder weights}"
 # shellcheck disable=SC2086
-"$PROJECT/setup/download-models.sh" $PACKS vision
+"$PROJECT/setup/download-models.sh" $PACKS ${SHARED:+vision}
 
-echo "== 7/8 packs: MTP draft layer, native expert index and Q8_0 dense copies (written at disk speed)"
+echo "== 7/8 packs: ${SHARED:+MTP draft layer, native expert index and }Q8_0 dense copies (written at disk speed)"
 # shellcheck disable=SC2086
-"$PROJECT/setup/prep-packs.sh" mtp $PACKS
+"$PROJECT/setup/prep-packs.sh" ${SHARED:+mtp} $PACKS
 
 echo "== 8/8 services: outcrop-engine@<preset> and the Ollama API bridge, outcrop on the PATH"
 # the boot preset as it is (state/default_preset: one chosen before, or the one the last switch made it with Models to
