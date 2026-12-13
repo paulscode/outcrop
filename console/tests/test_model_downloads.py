@@ -373,6 +373,20 @@ def test_stopping_a_download_that_deleted_the_running_model_is_refused(home, mon
     assert LC.cancel_download(force=True)["preset"] == "balanced"
 
 
+def test_dismissing_a_failed_download_needs_no_stop_anyway(home, monkeypatch, ctl):  # noqa: F811
+    """The download stopped by itself (a network error): Dismiss stops nothing, so it is not refused."""
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "n.gguf.ok").write_text("ok")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 60)
+    monkeypatch.setattr(LC, "set_default", lambda name, by="cli", source="", check=True: None)
+    ctl["running"] = "speed"
+    LC.request_download("balanced", by="paul")
+    ctl["units"][LC.DL_UNIT.format("balanced")] = "failed"
+    assert LC.cancel_download()["preset"] == "balanced" and LC.download_status() is None
+
+
 def test_a_switch_that_goes_ahead_while_the_download_ends_is_not_overridden(home, monkeypatch, ctl):  # noqa: F811
     install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
     make_pack(home, "q2_0")

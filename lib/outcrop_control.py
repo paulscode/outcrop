@@ -1083,9 +1083,10 @@ def cancel_download(by: str = "cli", source: str = "", force: bool = False) -> d
             raise SwitchError(f"{x['preset']}'s model is downloaded and the switch to it is under way (or waits for "
                               "another switch to end): wait for it")
         left = [p for p in PF.packs_on_disk(cfg) if p != x.get("pack")]
-        if not left and not force and not PF.pack_ready(x.get("pack") or ""):
+        active = unit_state(DL_UNIT.format(x["preset"])) in ("active", "activating")
+        if active and not left and not force and not PF.pack_ready(x.get("pack") or ""):
             # no other model on the disk (Models to keep at one deleted it to make room, or none was ever downloaded):
-            # stopping this one leaves nothing to run
+            # stopping this one leaves nothing to run (one that failed or ended is only dismissed: nothing stops)
             why = (f"{', '.join(x.get('deleted') or x.get('stopped'))} was deleted to make room for {x['preset']}'s"
                    if x.get("deleted") or x.get("stopped") else "no other model is on the disk")
             raise SwitchError(f"stopping it would leave no model to run: {why} (it resumes after a restart; Stop "
@@ -1138,14 +1139,14 @@ def download_done(name: str) -> dict | None:
         except SwitchBusy:
             if time.time() > end:
                 msg = f"another switch held the server for {DONE_WAIT_S // 60} minutes"
-                _update_download(lambda x: {**x, "switching": False, "switch_error": msg}
+                _update_download(lambda x, msg=msg: {**x, "switching": False, "switch_error": msg}
                                  if x and x.get("preset") == name else _KEEP)
                 raise
             time.sleep(5)
         except SwitchError as e:
             # the model is there; the switch did not happen (RAM, the engine): said where the download was shown
             err = str(e).split("\n")[0]
-            _update_download(lambda x: {**x, "switching": False, "switch_error": err}
+            _update_download(lambda x, err=err: {**x, "switching": False, "switch_error": err}
                              if x and x.get("preset") == name else _KEEP)
             raise
 
