@@ -223,6 +223,8 @@ def create(con: sqlite3.Connection, pepper: bytes, name: str, *, scopes=None, li
                 raise TokenError(f"an imported token must be at least {IMPORT_MIN} characters")
             if any(c.isspace() for c in plain) or not plain.isprintable():
                 raise TokenError("an imported token cannot contain spaces or control characters")
+            if not plain.isascii():                # an HTTP header carries it as latin-1: it would never match
+                raise TokenError("an imported token can only contain plain ASCII characters")
             imported = 1
         h = digest(pepper, plain)
         if con.execute("SELECT 1 FROM token_secrets WHERE hmac=?", (h,)).fetchone():

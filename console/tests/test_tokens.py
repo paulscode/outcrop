@@ -41,6 +41,8 @@ def test_import_rules(con):
         tokens.create(con, PEPPER, "short", value="too-short")
     with pytest.raises(TokenError):
         tokens.create(con, PEPPER, "spaces", value="has a space in it 0123456789")
+    with pytest.raises(TokenError, match="ASCII"):
+        tokens.create(con, PEPPER, "accents", value="sk-légacy-0123456789-abcdefgh")
     tok, plain = tokens.create(con, PEPPER, "old-app", value="sk-legacy-0123456789-abcdefgh")
     assert tok["imported"] and plain == "sk-legacy-0123456789-abcdefgh" and tok["hint"] == "sk-l…"
     with pytest.raises(TokenError):
