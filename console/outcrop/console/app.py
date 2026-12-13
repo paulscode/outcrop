@@ -593,9 +593,9 @@ def create_app(opts: Options) -> FastAPI:
         if body.live_words and not cur.get("live_words"):
             need_reauth(s)
         fields: dict[str, Any] = {k: v for k, v in body.model_dump(exclude_unset=True).items() if k != "expires"}
-        if "expires" in body.model_fields_set:
-            fields["expires_at"] = tokens.parse_expiry(body.expires or "never")
         try:
+            if "expires" in body.model_fields_set:   # (a date in the past, or one it cannot read: a 400 that says so)
+                fields["expires_at"] = tokens.parse_expiry(body.expires or "never")
             t = tokens.update(ctx.con(), tid, by=actor(s), source=ip_of(request), **fields)
         except TokenError as e:
             raise HTTPException(400, str(e)) from None

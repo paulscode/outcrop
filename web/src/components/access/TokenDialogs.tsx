@@ -120,7 +120,7 @@ export function TokenForm({
           <div className="flex gap-2">
             <Select
               id="tok-exp"
-              value={EXPIRY_CHOICES.some((c) => c.value === v.expires) ? v.expires : 'date'}
+              value={v.expires === 'keep' || EXPIRY_CHOICES.some((c) => c.value === v.expires) ? v.expires : 'date'}
               onChange={(e) => set({ ...v, expires: e.target.value === 'date' ? date || 'date' : e.target.value })}
             >
               {mode === 'edit' ? <option value="keep">Keep as it is</option> : null}
@@ -130,10 +130,12 @@ export function TokenForm({
                 </option>
               ))}
             </Select>
-            {!EXPIRY_CHOICES.some((c) => c.value === v.expires) && v.expires !== 'keep' ? (
+            {/* 'date' (chosen, no day yet) or a day: the picker */}
+            {(v.expires === 'date' || !EXPIRY_CHOICES.some((c) => c.value === v.expires)) && v.expires !== 'keep' ? (
               <Input
                 type="date"
                 aria-label="Expiry date"
+                min={new Date().toISOString().slice(0, 10)}
                 value={date}
                 onChange={(e) => {
                   setDate(e.target.value)
@@ -347,7 +349,7 @@ export function EditTokenDialog({ token, onOpenChange }: { token: Token | null; 
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" loading={busy}>
+            <Button type="submit" variant="primary" loading={busy} disabled={v.expires === 'date'}>
               Save
             </Button>
           </DialogFooter>

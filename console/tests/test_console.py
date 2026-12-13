@@ -98,6 +98,8 @@ def test_tokens_api(console):
     assert plain not in str(lst) and lst[0]["hint"].endswith("…")
     tid = r.json()["token"]["id"]
     assert console.patch(f"/api/tokens/{tid}", json={"rpm": 30}, headers=H).json()["rpm"] == 30
+    bad = console.patch(f"/api/tokens/{tid}", json={"expires": "2020-01-01"}, headers=H)      # a day in the past
+    assert bad.status_code == 400 and "past" in bad.json()["detail"]
     rot = console.post(f"/api/tokens/{tid}/rotate", json={"grace": "1h"}, headers=H).json()
     assert rot["plaintext"] != plain
     rev = console.post(f"/api/tokens/{tid}/revoke", json={"reason": "test"}, headers=H).json()
