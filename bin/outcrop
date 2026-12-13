@@ -375,8 +375,16 @@ def cmd_boot_start(_):
         return
     if not LC.NAME_RE.match(name) or name not in SP.names():
         sys.exit(f"the boot default {name!r} is not a preset")
-    LC.systemctl("start", "--no-block", LC.UNIT.format(name))
-    print(f"started {name}")
+    now = [n for n, _ in LC.running()]
+    if not now and LC.switch_running():
+        now = ["a switch"]                         # (between its stop and its start nothing runs)
+    if now:
+        # (StartOS: the boot preset's model may have taken hours to download, and the console switched to another
+        # meanwhile) one engine at a time: what runs stays
+        print(f"{', '.join(now)} runs already: {name} not started")
+    else:
+        LC.systemctl("start", "--no-block", LC.UNIT.format(name))
+        print(f"started {name}")
     d = LC.resume_download()
     if d:
         print(f"resumed downloading {d['preset']}'s model")

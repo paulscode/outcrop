@@ -100,7 +100,7 @@ class Controller:
         cfg = SP.load()
         removable = {r["pack"]: r for r in PF.removable_packs(cfg, self.current())}
         packs = {}
-        for p in dict.fromkeys([*PF.profile_packs(cfg), *PF.packs_on_disk(cfg)]):
+        for p in dict.fromkeys([*PF.profile_packs(cfg), *PF.packs_on_disk(cfg), *removable]):
             r = removable.get(p)
             packs[p] = {"gb": PF.pack_gb(cfg, p), "on_disk": PF.pack_ready(p), "removable": r is not None,
                         "partial": bool(r and r.get("partial"))}

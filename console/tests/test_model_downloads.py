@@ -275,9 +275,12 @@ def test_partial_downloads_can_be_removed_but_not_the_one_downloading(home, monk
     settings("all")
     assert "qwen4-iq4" not in P.packs_in_order(P.current())[1]
     LC.cancel_download()
-    monkeypatch.setattr(LC, "switch_running", lambda: True)
-    with pytest.raises(LC.SwitchError, match="a switch is under way"):
-        LC.remove_model("qwen4-iq4")
+    import fcntl
+    LC.STATE.mkdir(parents=True, exist_ok=True)
+    with open(LC.SWITCH_LOCK, "a+") as lk:      # a switch holds the lock (flock is per open file: the next open waits)
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        with pytest.raises(LC.SwitchError, match="a switch is under way"):
+            LC.remove_model("qwen4-iq4")
 
 
 def test_schedules_and_telegram_are_refused_not_failed(home, monkeypatch, ctl):  # noqa: F811
@@ -450,3 +453,120 @@ def test_a_failed_switch_is_written_onto_the_record_as_it_is(home, monkeypatch, 
         LC.download_done("balanced")
     d = LC._read_download()
     assert d["switch_after"] is False and d["superseded_by"] == "speed"
+
+
+def test_a_retry_or_another_download_keeps_the_no_model_guard(home, monkeypatch, ctl):  # noqa: F811
+    """One without room: speed's model was deleted for balanced's; a retry of balanced, or a switch to another missing
+    model meanwhile, has nothing left to delete, yet stopping it still leaves no model (and the record says what went)."""
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "n.gguf.ok").write_text("ok")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 60)
+    monkeypatch.setattr(LC, "set_default", lambda name, by="cli", source="", check=True: None)
+    ctl["running"] = "speed"
+    LC.request_download("balanced", by="paul")
+    ctl["units"]["outcrop-download@balanced.service"] = "failed"     # it failed; the person switches to it again
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 200)               # (speed's model is gone: room for one now)
+    LC.request_download("balanced", by="paul")
+    assert LC.download_status()["deleted"] == ["q2_0"]
+    with pytest.raises(LC.SwitchError, match="speed was deleted|q2_0 was deleted"):
+        LC.cancel_download()
+    LC.request_download("qwen4", by="paul")                           # another model instead
+    with pytest.raises(LC.SwitchError, match="would leave no model"):
+        LC.cancel_download()
+
+
+def test_stopping_the_only_download_on_an_empty_disk_needs_force(home, monkeypatch, ctl):  # noqa: F811
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    LC.request_download("speed", by="paul")
+    with pytest.raises(LC.SwitchError, match="no other model is on the disk"):
+        LC.cancel_download()
+    assert LC.cancel_download(force=True)["preset"] == "speed"
+
+
+def test_a_cancel_marks_the_record_so_the_download_s_switch_does_not_begin(home, monkeypatch, ctl):  # noqa: F811
+    """The cancel and the download's last step race: once cancel has marked the record, download-done switches
+    nothing, whatever order the unit stop and the record's removal come in."""
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 500)
+    ctl["running"] = "speed"
+    LC.request_download("balanced", by="paul")
+    switched = []
+    monkeypatch.setattr(LC, "switch", lambda name, **k: switched.append(name) or {"ok": True})
+    LC._update_download(lambda x: {**x, "switch_after": False, "cancelled": True})    # cancel's first step, then:
+    assert LC.download_done("balanced") is None and switched == []
+
+
+def test_one_counts_another_download_s_unfinished_files_as_room(home, monkeypatch):  # noqa: F811
+    """aria2 allocates a file whole at its start: a download stopped part way may hold most of a disk sized for one
+    model.  With one model kept, those files go before the next download, and their size counts as room."""
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    q = home / "models" / "qwen4"                                     # qwen4's download, stopped part way
+    q.mkdir(parents=True)
+    f = P.DENSE_PACKS["qwen4-iq4"]["files"][0]
+    with open(q / f, "wb") as fh:
+        fh.truncate(30 * 2**30)                                       # (sparse: 30 GiB allocated, as aria2 does)
+    (home / "models" / "ngram").mkdir()
+    (home / "models" / "ngram" / "n.gguf.ok").write_text("ok")
+    monkeypatch.setattr(P, "disk_free_gb", lambda: P.DISK_SPARE_GB + 10)
+    plan = P.download_plan(P.current(), "balanced", running="speed")
+    assert "qwen4-iq4" in plan["delete_first"] and "q2_0" in plan["delete_first"] and plan["fits"]
+
+
+def test_a_pack_deleted_part_way_is_never_ready(home, monkeypatch):  # noqa: F811
+    """remove_pack deletes what makes a pack ready first: a delete that stops part way leaves a pack that is not ready
+    (so it is never started half deleted)."""
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    make_pack(home, "q2_0")
+    import shutil
+    real = shutil.rmtree
+    calls = []
+
+    def fail_on_the_model(p, *a, **k):
+        calls.append(p)
+        if p.name == "Q2_0":
+            raise OSError(13, "Permission denied")
+        return real(p, *a, **k)
+    monkeypatch.setattr(shutil, "rmtree", fail_on_the_model)
+    with pytest.raises(OSError):
+        P.remove_pack("q2_0")
+    assert calls[0] == home / "data" / "packs" / "q2_0" and not P.pack_ready("q2_0")
+
+
+def test_a_profile_name_or_pack_from_presets_json_never_reaches_outside_the_model_folders(home, monkeypatch):  # noqa: F811
+    """presets.json may be edited by hand: its profile name is only ever a profile's plain name, its packs only ones
+    Outcrop knows, and a pack's delete never leaves the models and packs folders."""
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "one"}, monkeypatch=monkeypatch)
+    victim = home / "victim"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("x")
+    c = P.current()
+    for bad in (str(home / "presets"), "../../x", "m6000-32g/../m6000-32g"):
+        c["profile"]["name"] = bad
+        with pytest.raises(KeyError):
+            P.raw(bad)
+        assert P.profile_packs(c) and all(p in P.PACK_GB for p in P.profile_packs(c))
+    c["profile"]["name"] = "m6000-32g"
+    c["presets"]["evil"] = {**c["presets"]["speed"], "pack": str(victim)}
+    P.PRESETS_FILE.write_text(json.dumps(c))
+    assert str(victim) not in P.profile_packs(P.current())
+    P.remove_unwanted(P.current(), running="speed")
+    assert (victim / "keep.txt").is_file()
+    with pytest.raises(ValueError):
+        P.remove_pack(str(victim))
+    (home / "models").mkdir(exist_ok=True)
+    (home / "models" / "Q2_0").symlink_to(victim)                     # a link where a model folder goes: the link goes
+    P.remove_pack("q2_0")
+    assert (victim / "keep.txt").is_file() and not (home / "models" / "Q2_0").exists()
+
+
+def test_every_model_downloads_only_the_presets_this_machine_has(home, monkeypatch):  # noqa: F811
+    """all: a preset the profile gained in an update (qwen4 here) downloads once Update hardware settings added it."""
+    install(home, "m6000-32g", 31, boot="speed", settings={"packs": "all"}, monkeypatch=monkeypatch)
+    c = P.current()
+    del c["presets"]["qwen4"]
+    assert "qwen4-iq4" not in P.wanted_packs(c) and P.wanted_packs(c) == ["q2_0", "iq3_xxs"]

@@ -9,8 +9,15 @@ plain() { [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]; }
 # it starts again, as the service user, and makes its switch when it ends (lib/outcrop_control.py request_download)
 d="${OUTCROP_HOME:?}/state/download.json"
 q=""
-if plain "$d"; then
-  q=$(python3 -c 'import json, sys; print(str(json.loads(open(sys.argv[1], "rb").read(65536)).get("preset", ""))[:64])' "$d" 2>/dev/null || true)
+# (as resume_download: not one that was cancelled, nor one whose switch failed after it finished (the Presets page shows
+# it), nor one for a preset presets.json no longer has, which would fail at every boot)
+if plain "$d" && plain "$OUTCROP_HOME/presets.json"; then
+  q=$(python3 -c '
+import json, sys
+d = json.loads(open(sys.argv[1], "rb").read(65536))
+q = str(d.get("preset", ""))[:64]
+have = json.loads(open(sys.argv[2], "rb").read(8 << 20)).get("presets") or {}
+print(q if q in have and not d.get("cancelled") and not d.get("switch_error") else "")' "$d" "$OUTCROP_HOME/presets.json" 2>/dev/null || true)
   case "$q" in
     ""|*[!a-z0-9-]*) q="" ;;
     *) systemctl start --no-block "outcrop-download@$q.service" && echo "resumed downloading $q's model" ;;

@@ -401,6 +401,7 @@ def test_presets_an_update_added_are_offered_until_taken(home, monkeypatch):
     c = P.current()
     assert P.offered(c)["presets"] == []
     del c["presets"]["qwen4"]                                         # as presets.json was before this version
+    del c["profile"]["presets_offered"]
     P.PRESETS_FILE.write_text(json.dumps(c))
     o = P.offered(P.current())
     assert o["presets"] == ["qwen4"] and o["packs"] == ["qwen4-iq4"] and o["download_gb"] == 33
@@ -415,3 +416,17 @@ def test_presets_an_update_added_are_offered_until_taken(home, monkeypatch):
     P.apply("m6000-32g")
     assert P.offered(P.current())["message"] is None
     assert P.offered({})["presets"] == [] and P.offered({"profile": {"name": "no-such"}})["message"] is None
+
+
+def test_a_preset_the_user_removed_is_not_offered_again(home, monkeypatch):
+    """presets.json made by this version lists the profile's presets: one deleted later (the raw editor) is the user's
+    choice, so no task asks to add it back; a preset the profile gains after that is still offered."""
+    install(home, "m6000-32g", 31, monkeypatch=monkeypatch)
+    c = P.current()
+    assert "qwen4" in c["profile"]["presets_offered"]
+    del c["presets"]["qwen4"]
+    P.PRESETS_FILE.write_text(json.dumps(c))
+    assert P.offered(P.current())["presets"] == [] and P.offered(P.current())["message"] is None
+    c["profile"]["presets_offered"].remove("qwen4")                   # as if the profile gained it after this file
+    P.PRESETS_FILE.write_text(json.dumps(c))
+    assert P.offered(P.current())["presets"] == ["qwen4"]

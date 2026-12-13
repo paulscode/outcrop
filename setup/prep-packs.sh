@@ -17,7 +17,7 @@ cd "$S"
 # one preparation at a time (the start's, a switch's download): another waits, then finds the outputs and skips them
 mkdir -p "$OUTCROP_HOME/data"
 exec 9>"$OUTCROP_HOME/data/.prep.lock"
-flock 9
+flock -n 9 || { echo "waiting: another model is being prepared (outcrop models shows it); this goes on when it ends" >&2; flock 9; }
 for p in "$@"; do
   case $p in
     mtp)
