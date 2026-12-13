@@ -384,6 +384,11 @@ def test_dismissing_a_failed_download_needs_no_stop_anyway(home, monkeypatch, ct
     ctl["running"] = "speed"
     LC.request_download("balanced", by="paul")
     ctl["units"][LC.DL_UNIT.format("balanced")] = "failed"
+    import fcntl
+    with open(LC.SWITCH_LOCK, "a") as fh:          # a switch holds the lock (it may be starting this download)
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        with pytest.raises(LC.SwitchError, match="switch is under way"):
+            LC.cancel_download()
     assert LC.cancel_download()["preset"] == "balanced" and LC.download_status() is None
 
 

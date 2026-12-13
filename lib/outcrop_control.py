@@ -1084,6 +1084,10 @@ def cancel_download(by: str = "cli", source: str = "", force: bool = False) -> d
                               "another switch to end): wait for it")
         left = [p for p in PF.packs_on_disk(cfg) if p != x.get("pack")]
         active = unit_state(DL_UNIT.format(x["preset"])) in ("active", "activating")
+        if not active and not x.get("cancelled") and switch_running() and not PF.pack_ready(x.get("pack") or ""):
+            # a switch is setting this download up (making room, then starting its unit): a cancel now would lose the
+            # record while the download still starts, with nothing to switch to it afterwards
+            raise SwitchError("a switch is under way (it may be starting this download): wait for it to end, then try again")
         if active and not left and not force and not PF.pack_ready(x.get("pack") or ""):
             # no other model on the disk (Models to keep at one deleted it to make room, or none was ever downloaded):
             # stopping this one leaves nothing to run (one that failed or ended is only dismissed: nothing stops)
