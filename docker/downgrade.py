@@ -34,7 +34,7 @@ import profiles as PF  # noqa: E402
 mode = PF.packs_mode(cfg)
 old_packs = [p for p in PF.profile_packs(cfg) if p not in NEW_PACKS]          # what 0.2.x's profile keeps
 missing = [p for p in old_packs if not PF.pack_ready(p)]
-fits = sum(PF.pack_need_gb(cfg, p) for p in missing) <= PF.disk_free_gb() - PF.DISK_SPARE_GB
+fits = not missing or sum(PF.pack_need_gb(cfg, p) for p in missing) <= PF.disk_free_gb() - PF.DISK_SPARE_GB
 if mode == "one" or (mode in ("lazy", "all") and not fits):
     # 0.2.x reads a missing setting as "every pack" and downloads them all before anything starts (its own check for a
     # small disk runs only at the first start); with boot it keeps the boot preset's pack and deletes the others

@@ -67,6 +67,18 @@ def test_lazy_with_every_pack_on_the_disk_keeps_every_pack(home, monkeypatch):  
     assert "packs" not in (cfg.get("settings") or {})
 
 
+def test_lazy_on_a_full_disk_with_nothing_missing_keeps_every_pack(home, monkeypatch, capsys):  # noqa: F811
+    """Nothing to download: a disk with less than the spare free does not make 0.2.x delete packs it can run."""
+    import runpy
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    for p in ("q2_0", "iq3_xxs"):
+        make_pack(home, p)
+    monkeypatch.setenv("OUTCROP_HOME", str(home))
+    monkeypatch.setattr(P, "disk_free_gb", lambda: 3)
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert "packs" not in (json.loads((home / "presets.json").read_text()).get("settings") or {})
+
+
 def test_one_becomes_boot_and_deletes_what_0_2_cannot_run(home, monkeypatch):  # noqa: F811
     install(home, "m6000-32g", 31, boot="qwen4", settings={"packs": "one"}, monkeypatch=monkeypatch)
     q = home / "models" / "qwen4"
