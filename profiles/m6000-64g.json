@@ -57,7 +57,7 @@
       "context": 262144
     },
     "qwen4": {
-      "description": "Qwen4-35B-A3B, a mixture of experts (35B parameters, about 3.8B a token) at IQ4_XS, about 4.7 bits/weight, on the first card with drafts from its own MTP head: 36 to 52 tok/s, faster than the Flash-Next presets, and the quickest to a correct answer in the tests; 131,072 tokens of context, read more slowly than Flash-Next's at length (109 tok/s at 120K); little RAM besides up to 8 GiB that keeps recent conversations ready, its 11.5 GB n-gram table read from the disk as it goes",
+      "description": "Qwen4-35B-A3B, a mixture of experts (35B parameters, about 3.8B a token) at IQ4_XS, about 4.7 bits/weight, on the first card with drafts from its own MTP head: 35 to 52 tok/s, faster than the Flash-Next presets, and the quickest to a correct answer in the tests; 131,072 tokens of context, read more slowly than Flash-Next's at length (109 tok/s at 120K); little RAM besides up to 8 GiB that keeps recent conversations ready, its 11.5 GB n-gram table read from the disk as it goes",
       "engine": "llama-server",
       "pack": "qwen4-iq4",
       "context": 131072,

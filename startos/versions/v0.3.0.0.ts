@@ -17,9 +17,11 @@ export const v_0_3_0_0 = VersionInfo.of({
       'Models to keep has three choices, and a new default. As they are chosen (the default): the first start ' +
       'downloads the boot preset’s model, and switching to another preset in the console downloads its model first ' +
       'while the one that runs keeps answering, then switches; every model downloaded stays. Only the model that runs: ' +
-      'the least disk. Every model: all of them, in the background, as before. A server that kept every pack keeps ' +
-      'the ones it has (nothing is deleted), and new ones download when first chosen; choose Every model in ' +
-      'Configure to download them all again. Only the boot preset’s is now called Only the model that runs. The ' +
+      'the least disk. Every model: all of them, now in the background once the boot preset’s is ready (before, ' +
+      'all of them before the first start), and only as many as the disk holds. A server that kept every pack ' +
+      'without choosing it keeps the ones it has (nothing is deleted), and new ones download when first chosen; ' +
+      'one where Every model was chosen in Configure stays on it. Only the boot preset’s is now called Only the ' +
+      'model that runs. The ' +
       'console’s Presets page shows a model that is not downloaded, the download with its progress and Stop, and ' +
       'Remove model when a download does not fit. Schedules, Telegram and apps never start a download: their switch ' +
       'to such a preset is refused.\n\n' +
@@ -28,7 +30,7 @@ export const v_0_3_0_0 = VersionInfo.of({
       'If you go back to 0.2.2:0: the qwen4 and deepseek presets are removed from the presets, and a boot preset that ' +
       'was one of them becomes the profile’s default. Only the model that runs becomes Only the boot preset’s, and ' +
       'the Qwen4 and DeepSeek models are deleted (0.2.2:0 cannot run them); otherwise they stay on the disk. As they ' +
-      'are chosen becomes Every pack when the disk holds the packs still missing (0.2.2:0 downloads them before it ' +
+      'are chosen, and Every model, become Every pack when the disk holds the packs still missing (0.2.2:0 downloads them before it ' +
       'starts), else Only the boot preset’s, and then 0.2.2:0 deletes the other Flash-Next packs.',
   },
   migrations: {

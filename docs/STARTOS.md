@@ -16,7 +16,7 @@ Either of two kinds of machine:
 | CPU | x86-64 with AVX2 (Intel Haswell, AMD Zen and newer) | the GB10's own |
 | RAM | 32 GB or more (see "Memory" below) | the 128 GB it has |
 | Disk | about 120 to 150 GB for the boot preset's model, more for each model you switch to ("Models to keep" below): 245 GB (32 GB of RAM, one card) to 385 GB (64 GB and more, two cards) for every one | about 100 GB for the boot preset's model; 340 GB with DeepSeek's |
-| Presets | speed, balanced and quality, by RAM | quality (IQ3_S) with a 262K context, and deepseek (DeepSeek-V4.1-Flash) |
+| Presets | speed, balanced and quality, by RAM, and qwen4 (Qwen4-35B-A3B); dense on two cards | quality (IQ3_S) with a 262K context, and deepseek (DeepSeek-V4.1-Flash) |
 
 StartOS offers Outcrop only to servers with such a GPU, CPU and RAM, and each architecture gets its own package. A
 sideloaded package installs anywhere, but its engine starts only on hardware a [profile](PROFILES.md) fits; the
@@ -27,7 +27,8 @@ sideloaded package installs anywhere, but its engine starts only on hardware a [
 1. Install Outcrop. It chooses a random console password; the **Console password** action shows it (masked, with a
    copy button), and **Configure** changes it.
 2. Start the service. The first start downloads the model files for your hardware profile, checks them, and prepares
-   them: about 110 GB with 32 GB of RAM or 85 GB on a GB10 for the boot preset, from about 20 minutes to several hours
+   them: for the boot preset, about 75 GB to download with 32 GB of RAM (110 GB on the disk once prepared) or about
+   92 GB on a GB10, from about 20 minutes to several hours
    depending on your internet. The other presets' models download when you first switch to them ("Models to keep"
    below). The
    **Models** health check shows the file it is on. An interrupted download resumes where it stopped. When the disk is
