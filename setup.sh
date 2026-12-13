@@ -5,7 +5,8 @@
 #   ./setup.sh --check         only check this computer and suggest a profile; changes nothing
 #   ./setup.sh update          after `git pull`: apply what changed (setup/deploy.sh)
 #   options:  --profile NAME   use this profile instead of the suggested one (./bin/outcrop profile list)
-#             --data DIR       keep the models and everything else in DIR (default ~/.outcrop; needs about 210 to 320 GB)
+#             --data DIR       keep the models and everything else in DIR (default ~/.outcrop; about 120 to 150 GB for the
+#                              first model, 245 to 385 GB for every model of the profile)
 #             --no-web         skip the chat's web search and page reading (needs Docker otherwise)
 #             --yes            do not ask; take the suggested profile
 #

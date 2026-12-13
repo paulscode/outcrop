@@ -36,7 +36,11 @@ if [ "$(cat "$SRC/build-outcrop/.outcrop-patches" 2>/dev/null || true)" != "$PAT
   rm -rf "$SRC/build-outcrop"
 fi
 if [ ! -x "$SRC/build-outcrop/bin/llama-server" ]; then
-  cmake -S "$SRC" -B "$SRC/build-outcrop" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON \
+  # the CUDA compiler by its path, as build-engine.sh gives it: Ubuntu's toolkit is not on a non-login shell's PATH
+  # (OUTCROP_CUDA: the image's /usr/local/cuda)
+  NVCC=${OUTCROP_CUDA:-/usr/local/cuda-12.9}/bin/nvcc
+  [ -x "$NVCC" ] || NVCC=$(command -v nvcc || echo /usr/local/cuda/bin/nvcc)
+  cmake -S "$SRC" -B "$SRC/build-outcrop" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_COMPILER="$NVCC" \
     -DCMAKE_CUDA_ARCHITECTURES="${LLAMA_SERVER_CUDA_ARCH:-52}" -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON \
     -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF \
     -DLLAMA_BUILD_TESTS=OFF >> "$LOG" 2>&1 || fail
