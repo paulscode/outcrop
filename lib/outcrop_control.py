@@ -1022,7 +1022,15 @@ def _download_progress_gb(pack: str, lines: list) -> int:
     # aria2's count, only for a file still being fetched: its last progress line after the last "== fetching", with
     # no check or result after it (a file checked is counted above)
     for _, msg in reversed(lines[-200:]):
-        if msg.startswith(("== checking", "OK ", "SHA MISMATCH", "FAILED", "== ", "PREP_")) and not msg.startswith("== fetching"):
+        if msg.startswith("== checking "):
+            # fetched, its SHA-256 being checked (a minute for a big file): all of it is there
+            name = msg[len("== checking "):].strip()
+            for f in [q if q.name == name else q / name for q in PF.pack_paths(pack)]:
+                if f.is_file() and not f.is_symlink() and not f.with_name(f.name + ".ok").is_file():
+                    total += f.stat().st_size / 2**30
+                    break
+            break
+        if msg.startswith(("OK ", "SHA MISMATCH", "FAILED", "== ", "PREP_")) and not msg.startswith("== fetching"):
             break
         m = _ARIA.search(msg)
         if m:

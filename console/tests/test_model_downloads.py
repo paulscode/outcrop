@@ -570,3 +570,15 @@ def test_every_model_downloads_only_the_presets_this_machine_has(home, monkeypat
     c = P.current()
     del c["presets"]["qwen4"]
     assert "qwen4-iq4" not in P.wanted_packs(c) and P.wanted_packs(c) == ["q2_0", "iq3_xxs"]
+
+
+def test_progress_counts_a_file_being_checked(home, monkeypatch):  # noqa: F811
+    """A file fetched and being checked (its SHA-256 takes a minute) counts whole, not as nothing."""
+    install(home, "m6000-32g", 31, boot="speed", monkeypatch=monkeypatch)
+    d = home / "models" / "IQ3_XXS"
+    d.mkdir(parents=True)
+    f = d / "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+    with open(f, "wb") as fh:
+        fh.truncate(3 * 2**30)
+    lines = [(0.0, f"== fetching {f.name}"), (1.0, "[#ab 3.0GiB/3.0GiB(100%) CN:1 DL:0B]"), (2.0, f"== checking {f.name}")]
+    assert LC._download_progress_gb("iq3_xxs", lines) == 3
