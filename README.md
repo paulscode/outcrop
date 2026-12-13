@@ -18,10 +18,10 @@ web console shows what it is doing, lets you chat with it, and manages it all.
 | GPU | Quadro M6000 24 GB. The Tesla M40 24 GB is the same chip, but not tested yet |
 | RAM | 32 GB or more. 64 GB adds the best-quality preset; 128 GB adds million-token contexts |
 | CPU | Any x86-64 with AVX2 (Intel Haswell or AMD Zen and newer) |
-| Disk | about 245 to 355 GB free, on an SSD (it depends on the profile) |
+| Disk | about 120 to 150 GB free for the first preset's model, more for each other model you switch to (245 to 385 GB for every model of the profile), on an SSD |
 | System | Ubuntu 24.04, or a system built on it (Zorin OS 18, Linux Mint 22) |
 | Driver | NVIDIA driver 580 (575 works too; drivers after 580 dropped Maxwell cards) |
-| Network | Internet for the setup (about 85 to 110 GB for the first preset's model, more for each other preset when first chosen), and a home network for your apps |
+| Network | Internet for the setup (about 75 to 92 GB for the first preset's model, more for each other preset when first chosen), and a home network for your apps |
 
 ## Install
 

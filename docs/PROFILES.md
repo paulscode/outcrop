@@ -132,7 +132,7 @@ model packs stay on the disk:
   naming the kept packs that could be removed (`outcrop models remove PACK`, the Presets page).
 - `one`: only the running preset's pack. A switch downloads the new pack beside it when the disk holds both (then
   deletes the old one), else stops the running preset and deletes its pack first; the preset switched to becomes the
-  boot preset. About 120 GB for `speed`'s instead of 230 GB for the 32 GB profile's.
+  boot preset. About 120 GB for `speed`'s instead of 245 GB for the 32 GB profile's.
 - `all`: every pack of the profile. On StartOS they download in the background after the boot preset starts, as far as
   the disk holds them; on Ubuntu `./setup.sh` downloads them. A disk too small for all of them at the install moves the
   setting to `lazy`, with a notice.

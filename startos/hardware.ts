@@ -66,6 +66,18 @@ export async function followHardware(
     })
   }
   const h = r.hardware
+  // the presets an update added: whatever the hardware check said (the hardware task's own run takes them too, so one
+  // task at a time)
+  const o = r.offered
+  const hwTask = h?.change === 'more' || h?.change === 'other'
+  if (o?.message && !hwTask) {
+    await sdk.action.createOwnTask(effects, profile, 'important', {
+      replayId: NEW_PRESETS_TASK,
+      reason: o.message,
+    })
+  } else if (o) {
+    await sdk.action.clearTask(effects, NEW_PRESETS_TASK)
+  }
   if (!h) return
   if (h.moved) {
     await sdk.notification.create(effects, {
@@ -81,15 +93,5 @@ export async function followHardware(
     })
   } else {
     await sdk.action.clearTask(effects, HARDWARE_TASK)
-  }
-  // the hardware task's own run takes them too, so one task at a time
-  const o = r.offered
-  if (o?.message && h.change !== 'more' && h.change !== 'other') {
-    await sdk.action.createOwnTask(effects, profile, 'important', {
-      replayId: NEW_PRESETS_TASK,
-      reason: o.message,
-    })
-  } else {
-    await sdk.action.clearTask(effects, NEW_PRESETS_TASK)
   }
 }

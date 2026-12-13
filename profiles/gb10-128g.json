@@ -86,6 +86,7 @@
       "engine": "strata-dsv41",
       "pack": "dsv41-iq2",
       "context": 131072,
+      "max_context": 131072,
       "reading_tok_s": 390
     }
   }

@@ -54,7 +54,7 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
             </div>
           ) : null}
         </div>
-        <Button variant="ghost" size="sm" onClick={() => cancelDownload()} disabled={switching || !!d.switching} data-testid="cancel-download">
+        <Button variant="ghost" size="sm" onClick={() => cancelDownload(false, failed || finished)} disabled={switching || !!d.switching} data-testid="cancel-download">
           <X /> {failed || finished ? 'Dismiss' : 'Stop'}
         </Button>
       </div>
@@ -63,7 +63,9 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
 }
 
 /** A switch refused because the disk has no room for the model: what could be removed to make room. */
-export function NoRoomPanel({ sw, onDismiss }: { sw: SwitchState; onDismiss: () => void }) {
+export function NoRoomPanel({ sw, models, onDismiss }: { sw: SwitchState; models?: ModelsState; onDismiss: () => void }) {
+  // what the refusal named, less what has been removed since (the presets data says what is still on the disk)
+  const removable = (sw.removable ?? []).filter((r) => !models || models.packs[r.pack]?.removable)
   return (
     <Panel className="p-4" data-testid="no-room">
       <div className="flex items-start gap-3">
@@ -71,9 +73,9 @@ export function NoRoomPanel({ sw, onDismiss }: { sw: SwitchState; onDismiss: () 
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-semibold">No room for {sw.to}'s model</p>
           <p className="mt-1 text-xs leading-relaxed text-muted">{sw.error}</p>
-          {sw.removable?.length ? (
+          {removable.length ? (
             <div className="mt-3 flex flex-wrap gap-2">
-              {sw.removable.map((r) => (
+              {removable.map((r) => (
                 <Button key={r.pack} variant="secondary" size="sm" onClick={() => removeModel(r.pack)}>
                   <Trash2 /> Remove {r.partial ? 'the partial download of ' : ''}
                   {r.pack} ({r.gb} GB{r.presets.length ? `: ${r.presets.join(', ')}` : ''})

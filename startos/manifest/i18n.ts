@@ -11,6 +11,6 @@ export const long = {
     'an M6000 or M40 also Qwen4-35B-A3B, through llama.cpp. It ' +
     'serves it to your apps on your home network with the OpenAI, Anthropic and Ollama APIs, each app with its own ' +
     'access token. A web console shows what it is doing, lets you chat with it, and manages it all. The first start ' +
-    'downloads the first preset’s model, about 85 to 110 GB, and each other preset’s when it is first chosen. An M6000 or M40 needs the NVIDIA driver ' +
+    'downloads the first preset’s model, about 75 to 92 GB, and each other preset’s when it is first chosen. An M6000 or M40 needs the NVIDIA driver ' +
     'from startos-nvidia-legacy; a GB10 uses the driver StartOS includes.',
 }

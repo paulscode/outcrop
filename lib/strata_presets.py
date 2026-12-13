@@ -273,7 +273,8 @@ def with_settings(p: dict, s: dict[str, str]) -> dict:
         return p
     if p.get("engine") == DSV41:          # DeepSeek: the context only (exact answers is the Flash-Next engine's)
         if s.get("context", "profile") != "profile":
-            p["context"] = int(s["context"])
+            # never past what was measured (max_context: 131,072 on the GB10)
+            p["context"] = min(int(s["context"]), int(p.get("max_context") or s["context"]))
         return p
     if s.get("exact_answers") == "on":
         p["env"]["STRATA_ROUTE_TAIL_SKIP"] = "0"     # upstream's route tail skip off (drops misses at rank 7 and beyond)

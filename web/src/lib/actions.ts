@@ -81,18 +81,20 @@ export async function cancelWaitingSwitch() {
   }
 }
 
-export async function cancelDownload(force = false) {
+/** Stop the download, or (dismiss) put away one that ended: finished or failed. */
+export async function cancelDownload(force = false, dismiss = false) {
   try {
     const r = await api.post<{ preset: string }>(`/api/downloads/cancel${force ? '?force=true' : ''}`)
     void queryClient.invalidateQueries({ queryKey: qk.presets })
-    toast(`Stopped downloading ${r.preset}'s model`, { description: 'Its finished files are kept: switching to it again resumes the download.' })
+    if (!dismiss)
+      toast(`Stopped downloading ${r.preset}'s model`, { description: 'Its finished files are kept: switching to it again resumes the download.' })
   } catch (e) {
     // Models to keep at one: the other models were deleted for this one, so stopping it leaves none: a second, explicit
     // choice
     if (!force && e instanceof ApiError && e.status === 409 && /would leave no model/.test(e.message)) {
       toast.warning('Stopping it would leave no model to run', {
         description: e.message,
-        action: { label: 'Stop anyway', onClick: () => void cancelDownload(true) },
+        action: { label: 'Stop anyway', onClick: () => void cancelDownload(true, dismiss) },
         duration: 20_000,
       })
       return

@@ -15,7 +15,7 @@ Either of two kinds of machine:
 | Driver | [startos-nvidia-legacy](https://github.com/paulscode/startos-nvidia-legacy): StartOS's own NVIDIA edition supports only newer cards | comes with StartOS |
 | CPU | x86-64 with AVX2 (Intel Haswell, AMD Zen and newer) | the GB10's own |
 | RAM | 32 GB or more (see "Memory" below) | the 128 GB it has |
-| Disk | about 120 GB for the boot preset's model, more for each model you switch to ("Models to keep" below): 230 GB (32 GB of RAM) to 340 GB (64 GB and more) for every one | about 100 GB for the boot preset's model; 350 GB with DeepSeek's |
+| Disk | about 120 to 150 GB for the boot preset's model, more for each model you switch to ("Models to keep" below): 245 GB (32 GB of RAM, one card) to 385 GB (64 GB and more, two cards) for every one | about 100 GB for the boot preset's model; 340 GB with DeepSeek's |
 | Presets | speed, balanced and quality, by RAM | quality (IQ3_S) with a 262K context, and deepseek (DeepSeek-V4.1-Flash) |
 
 StartOS offers Outcrop only to servers with such a GPU, CPU and RAM, and each architecture gets its own package. A
@@ -31,7 +31,8 @@ sideloaded package installs anywhere, but its engine starts only on hardware a [
    depending on your internet. The other presets' models download when you first switch to them ("Models to keep"
    below). The
    **Models** health check shows the file it is on. An interrupted download resumes where it stopped. When the disk is
-   too small for every model pack of the profile, Outcrop keeps only the boot preset's, and a notification says so.
+   too small for every model pack of the profile and Models to keep is set to all, Outcrop goes back to lazy (each
+   model downloads when first chosen, and nothing is deleted), and a notification says so.
 3. While it downloads, open the **Web console**, sign in with that password, and make a token for each app
    on the **Connect** page. When the models are ready the engine starts by itself; the **Engine** health check says
    when it answers.

@@ -101,7 +101,7 @@ export default function Presets() {
     <div className="grid gap-4">
       {sw && (active || recent) ? <LaunchSequence sw={sw} onDismiss={() => setDismissed(sw.id)} /> : null}
       {data?.download ? <DownloadPanel d={data.download} /> : null}
-      {sw && noRoom ? <NoRoomPanel sw={sw} onDismiss={() => setDismissed(sw.id)} /> : null}
+      {sw && noRoom ? <NoRoomPanel sw={sw} models={data?.models} onDismiss={() => setDismissed(sw.id)} /> : null}
       <Tabs value={tab} onValueChange={(v) => navigate({ to: '/presets', search: v === 'presets' ? {} : { tab: v }, replace: true })}>
         <TabsList>
           <TabsTrigger value="presets">

@@ -246,7 +246,8 @@ print(json.dumps(out))
     assert run["host"] == "127.0.0.1" and run["cwd"] == "/opt/strata" and run["engine_ready_s"] == 3600
     assert run["cuda"] == 13 and run["log"].endswith("logs/engine-deepseek.log")
     st = out["set"]
-    assert "--max-context 262144" in " ".join(st["args"]) and "STRATA_ROUTE_TAIL_SKIP" not in json.dumps(st)
+    # Longest conversation at 262,144: never past its measured 131,072 (max_context); exact answers is not its setting
+    assert "--max-context 131072" in " ".join(st["args"]) and "STRATA_ROUTE_TAIL_SKIP" not in json.dumps(st)
     assert out["label"] == "DeepSeek" and out["min"] == 24
     assert any("not a DeepSeek model" in w for w in out["bad"])
 
@@ -298,3 +299,13 @@ print(json.dumps({{"one": one, "four": four, "bad": SP.unsafe(cfg, "bad"), "mine
     # llama-server's prompt cache in RAM: its default budget set, so the status knows it; a preset's own wins
     assert "--cache-ram 8192" in a and one["cache_ram_mib"] == 8192 and four["cache_ram_mib"] == 8192
     assert out["mine"]["cache_ram_mib"] == 4096 and out["off"]["cache_ram_mib"] == 0
+
+
+def test_deepseek_s_context_never_passes_what_was_measured():
+    """Longest conversation at 262,144: DeepSeek keeps its measured 131,072 (max_context), as Qwen4 on one card does."""
+    sys.path.insert(0, str(ROOT / "lib"))
+    import profiles as PF
+    import strata_presets as SP
+    p = PF.compose("gb10-128g")["presets"]["deepseek"]
+    assert SP.with_settings(p, {"context": "262144"})["context"] == 131072
+    assert SP.with_settings(p, {"context": "profile"})["context"] == 131072
