@@ -2,7 +2,9 @@ import { AlertTriangle, Download, HardDrive, Trash2, X } from 'lucide-react'
 import { cancelDownload, removeModel } from '@/lib/actions'
 import { ago } from '@/lib/format'
 import type { ModelDownload, ModelsState, SwitchState } from '@/lib/types'
+import { useState } from 'react'
 import { Button } from '../ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/menu'
 import { Panel } from '../ui/misc'
 
 const MODE_WORDS: Record<ModelsState['mode'], string> = {
@@ -31,7 +33,9 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
           </p>
           <p className="mt-1 text-xs leading-relaxed text-muted">
             {failed
-              ? `${d.error ?? 'It ended with an error.'} Switching to ${d.preset} again resumes it; the finished files are kept.`
+              ? `${d.error ?? 'It ended with an error.'} ${
+                  d.error?.startsWith('downloaded, but') ? `The model is on the disk: switch to ${d.preset} again to try the switch.` : `Switching to ${d.preset} again resumes it; the finished files are kept.`
+                }`
               : stopped
                 ? `It was interrupted (Outcrop restarted): the next start resumes it, or switch to ${d.preset} again now.`
                 : switching
@@ -41,7 +45,9 @@ export function DownloadPanel({ d }: { d: ModelDownload }) {
                 : d.switch_after
                 ? `Outcrop switches to ${d.preset} when it is ready${d.stopped?.length ? '' : '; the model that runs keeps answering meanwhile'}.`
                 : `Another preset was chosen since: it finishes the download, and does not switch.`}
-            {d.stopped?.length ? ` ${d.stopped.join(', ')} was stopped and its model deleted to make room: nothing answers until then.` : ''}
+            {d.stopped?.length
+              ? ` ${d.stopped.join(', ')} was stopped and its model deleted to make room: nothing answers until ${failed || stopped ? 'the download is resumed and ends' : 'then'}.`
+              : ''}
           </p>
           {!failed && !finished && !switching ? (
             <div className="mt-3 grid gap-1">
@@ -76,10 +82,14 @@ export function NoRoomPanel({ sw, models, onDismiss }: { sw: SwitchState; models
           {removable.length ? (
             <div className="mt-3 flex flex-wrap gap-2">
               {removable.map((r) => (
-                <Button key={r.pack} variant="secondary" size="sm" onClick={() => removeModel(r.pack)}>
-                  <Trash2 /> Remove {r.partial ? 'the partial download of ' : ''}
-                  {r.pack} ({r.gb} GB{r.presets.length ? `: ${r.presets.join(', ')}` : ''})
-                </Button>
+                <RemoveButton
+                  key={r.pack}
+                  pack={r.pack}
+                  gb={r.gb}
+                  partial={r.partial}
+                  variant="secondary"
+                  label={`Remove ${r.partial ? 'the partial download of ' : ''}${r.pack} (${r.gb} GB${r.presets.length ? `: ${r.presets.join(', ')}` : ''})`}
+                />
               ))}
             </div>
           ) : null}
@@ -98,5 +108,36 @@ export function ModelsLine({ m }: { m: ModelsState }) {
     <p className="text-xs text-faint">
       Models kept: {MODE_WORDS[m.mode]} (Settings, Models to keep) · {m.free_gb} GB free
     </p>
+  )
+}
+
+/** Remove a model's files, after a confirm (up to 242 GB, downloaded again when a preset that runs it is chosen). */
+export function RemoveButton({ pack, gb, partial, label, variant = 'ghost' }: { pack: string; gb: number; partial?: boolean; label?: string; variant?: 'ghost' | 'secondary' }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant={variant} size="sm">
+          <Trash2 /> {label ?? (partial ? 'Remove partial download' : 'Remove model')}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72">
+        <p className="text-[13px] font-semibold">{partial ? `Remove what the stopped download of ${pack} left?` : `Remove the ${pack} model?`}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted">
+          It frees about {gb} GB. Every preset that runs it downloads it {partial ? 'from the start' : 'again'} when switched to.
+        </p>
+        <Button
+          className="mt-3"
+          variant="primary"
+          size="sm"
+          onClick={() => {
+            setOpen(false)
+            void removeModel(pack)
+          }}
+        >
+          Remove
+        </Button>
+      </PopoverContent>
+    </Popover>
   )
 }

@@ -1,12 +1,13 @@
-import { Clock, Download, Loader2, Play, RotateCcw, Star, Trash2, Zap } from 'lucide-react'
+import { Clock, Download, Loader2, Play, RotateCcw, Star, Zap } from 'lucide-react'
 import { useState } from 'react'
-import { removeModel, setDefaultPreset, switchPreset } from '@/lib/actions'
+import { setDefaultPreset, switchPreset } from '@/lib/actions'
 import { ago, ctx, dur, fixed, int, isNum, pct, tps, packLabel } from '@/lib/format'
 import type { PresetCard as Card, ModelDownload, ModelsState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/controls'
 import { Badge } from '../ui/misc'
+import { RemoveButton } from './Downloads'
 import { Popover, PopoverContent, PopoverTrigger, Tip } from '../ui/menu'
 
 const ORIGINAL = 93.1
@@ -82,36 +83,6 @@ function SwitchButton({ p, busy, disabled, model, mode }: { p: Card; busy: boole
 }
 
 /** Delete a kept model (or what a stopped download left) to make room: the second tap removes it. */
-function RemoveButton({ pack, gb, partial }: { pack: string; gb: number; partial?: boolean }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm">
-          <Trash2 /> {partial ? 'Remove partial download' : 'Remove model'}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
-        <p className="text-[13px] font-semibold">{partial ? `Remove what the stopped download of ${pack} left?` : `Remove the ${pack} model?`}</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted">
-          It frees about {gb} GB. Every preset that runs it downloads it {partial ? 'from the start' : 'again'} when switched to.
-        </p>
-        <Button
-          className="mt-3"
-          variant="primary"
-          size="sm"
-          onClick={() => {
-            setOpen(false)
-            void removeModel(pack)
-          }}
-        >
-          Remove
-        </Button>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
 export function PresetCard({
   p,
   switching,
@@ -227,7 +198,7 @@ export function PresetCard({
         </div>
       </div>
       <div className="mt-auto flex items-center gap-2 border-t border-line px-4 py-3">
-        <SwitchButton p={p} busy={isTarget} disabled={!!switching || isDownloading} model={model} mode={mode} />
+        <SwitchButton p={p} busy={isTarget} disabled={!!switching || isDownloading || downloading?.state === 'switching'} model={model} mode={mode} />
         {model?.removable && !p.running ? <RemoveButton pack={p.pack} gb={model.partial ? (model.partial_gb ?? model.gb) : model.gb} partial={model.partial} /> : null}
         {!p.default ? (
           <Button variant="ghost" size="sm" onClick={() => setDefaultPreset(p.name)}>
