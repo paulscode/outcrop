@@ -190,7 +190,9 @@ schedule runs at most once a day and only within 10 minutes of its time (a serve
 
 Scripts and home automation can use the console's API with an `admin` token (`outcrop token create home-assistant --scope admin
 --cidr 192.168.1.40`) sent as `Authorization: Bearer` to `https://YOUR-SERVER.local/api/...` (with the CA trusted). For example,
-switch presets with `POST /api/presets/speed/switch` and `{"when": "idle"}`, or read `GET /api/state`. A token never counts as
+switch presets with `POST /api/presets/speed/switch` and `{"when": "idle"}`, or read `GET /api/state` (a switch to a preset
+whose model is not downloaded is refused, as for apps: only a person in the console or `outcrop switch` starts a download). A
+token never counts as
 the password entered again, so it cannot create admin tokens, open the API for more than an hour, turn on the token-less
 option, change CORS or Telegram, edit presets.json or download backups. Every action is in the audit log under
 `token:NAME`.

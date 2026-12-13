@@ -766,8 +766,10 @@ def create_app(opts: Options) -> FastAPI:
         if body.when not in ("now", "idle"):
             raise HTTPException(400, "when is now or idle")
         restart = name == ctl.current()
+        # a person in the console downloads a missing model first; an admin token's script does not (hours, the disk,
+        # and with one model kept the running one deleted), as for apps, schedules and Telegram
         return switches.start(name, when=body.when, cancel_inflight=body.cancel_inflight, by=s.username,
-                              source=ip_of(request), restart=restart, allow_download=True)
+                              source=ip_of(request), restart=restart, allow_download=not s.id_hash.startswith("token:"))
 
     @app.post("/api/downloads/cancel")
     def cancel_download(request: Request, force: bool = False, s: auth.Session = Depends(session_dep)):

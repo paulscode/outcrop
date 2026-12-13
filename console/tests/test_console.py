@@ -323,3 +323,31 @@ def test_removing_a_model_and_a_forced_stop_ask_for_the_password_again(console):
     r = console.post("/api/downloads/cancel?force=true", headers=H)
     assert r.status_code == 403 and r.json()["detail"]["reauth"] is True
     assert console.post("/api/downloads/cancel", headers=H).status_code != 403
+
+
+def test_an_admin_tokens_switch_never_downloads_a_model(console, monkeypatch):
+    """A script's switch to a preset whose model is missing is refused, as an app's is; a person's may download it."""
+    from outcrop.common import tokens
+    from outcrop.console import control
+    seen = []
+    real = control.FakeController.switch
+
+    def spy(self, name, **kw):
+        seen.append(kw.get("allow_download"))
+        return real(self, name, **kw)
+    monkeypatch.setattr(control.FakeController, "switch", spy)
+    _, adm = tokens.create(console.con, tokens.load_pepper(), "home-assistant", scopes=["admin"])
+    console.cookies.clear()
+    assert console.post("/api/presets/speed/switch", json={"when": "now"},
+                        headers={"Authorization": f"Bearer {adm}"}).status_code == 200
+    for _ in range(400):
+        if seen and console.get("/api/switches/current", headers={"Authorization": f"Bearer {adm}"}).json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.02)
+    login(console)
+    assert console.post("/api/presets/quality/switch", json={"when": "now"}, headers=H).status_code == 200
+    for _ in range(400):
+        if len(seen) > 1:
+            break
+        time.sleep(0.02)
+    assert seen[:2] == [False, True]
