@@ -83,6 +83,7 @@ export default function CommandPalette() {
   // and delete the model that runs), so the Presets page asks first
   const { data: pd } = usePresets()
   const absent = (name: string) => {
+    if (!pd) return true                         // not known yet (loading, or the request failed): the Presets page asks
     const pack = pd?.presets.find((x) => x.name === name)?.pack
     return !!pack && pd?.models?.packs[pack]?.on_disk === false
   }

@@ -53,7 +53,8 @@ export async function closeApi() {
   }
 }
 
-export async function switchPreset(name: string, when: 'now' | 'idle' = 'now', cancelInflight = false) {
+/** download: its model is not on the disk, so the switch downloads it first (hours) and then switches. */
+export async function switchPreset(name: string, when: 'now' | 'idle' = 'now', cancelInflight = false, download = false) {
   try {
     const s = await api.post<SwitchState>(`/api/presets/${encodeURIComponent(name)}/switch`, {
       when,
@@ -62,9 +63,12 @@ export async function switchPreset(name: string, when: 'now' | 'idle' = 'now', c
     switchStore.set(s)
     void queryClient.invalidateQueries({ queryKey: qk.presets })
     void queryClient.invalidateQueries({ queryKey: qk.state })
-    toast(s.restart ? `Restarting ${name}` : `Switching to ${name}`, {
-      description: when === 'idle' ? 'It starts when no request is running.' : 'New requests wait at the gateway and go to the new preset.',
-    })
+    if (download)
+      toast(`Downloading ${name}'s model`, { description: 'Outcrop switches to it when the download ends; the Presets page shows the progress.' })
+    else
+      toast(s.restart ? `Restarting ${name}` : `Switching to ${name}`, {
+        description: when === 'idle' ? 'It starts when no request is running.' : 'New requests wait at the gateway and go to the new preset.',
+      })
     return true
   } catch (e) {
     fail(`Switching to ${name}`, e)

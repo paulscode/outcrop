@@ -40,7 +40,7 @@ function SwitchButton({ p, busy, disabled, model, mode }: { p: Card; busy: boole
   const [cancel, setCancel] = useState(false)
   const go = async (when: 'now' | 'idle') => {
     setOpen(false)
-    await switchPreset(p.name, when, cancel)
+    await switchPreset(p.name, when, cancel, absent)
   }
   return (
     <Popover open={open} onOpenChange={setOpen}>
