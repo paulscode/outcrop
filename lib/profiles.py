@@ -16,6 +16,7 @@ import difflib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -117,7 +118,14 @@ def merge(a, b):
     return out
 
 
+PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+
+
 def raw(name: str) -> dict:
+    # only a profile file of PROFILE_DIR by its plain name: presets.json names it, and that file may be edited by hand
+    # (a path there would make any JSON file a "profile", and its packs a list of folders to delete)
+    if not isinstance(name, str) or not PROFILE_NAME.match(name):
+        raise KeyError(f"{name!r} is not a profile name (outcrop profile list shows them)")
     p = PROFILE_DIR / f"{name}.json"
     if not p.is_file():
         raise KeyError(f"no profile {name!r} in {PROFILE_DIR} (outcrop profile list shows them)")
@@ -202,7 +210,7 @@ def facts() -> dict:
                 f["os"][k] = v.strip('"')
     except OSError:
         pass
-    d = OUTCROP_HOME
+    d = OUTCROP_HOME / "models"                    # (on Ubuntu it may be a link to another disk)
     while not d.exists() and d != d.parent:
         d = d.parent
     f["disk"] = {"path": str(OUTCROP_HOME), "free_gb": shutil.disk_usage(d).free // 10**9}
@@ -319,8 +327,11 @@ def render(name: str, current: dict | None = None, f: dict | None = None) -> dic
             if k in current:
                 out[k] = current[k]
     p = prof["profile"]
+    # presets_offered: every preset the profile had when this was made, so a preset the user later deletes (the raw
+    # editor) is not offered again as new (offered())
     out = {"profile": {"name": p["name"], "title": p.get("title", ""), "default_preset": p.get("default_preset"),
-                       "applied": dt.date.today().isoformat()}, **out}
+                       "applied": dt.date.today().isoformat(), "presets_offered": sorted(prof.get("presets") or {})},
+           **out}
     return out
 
 
@@ -404,9 +415,10 @@ def profile_packs(cfg: dict) -> list[str]:
     """The packs of the profile presets.json was made from (as setup/install.sh and docker/models.sh read them), else
     the packs its presets use."""
     try:
-        return list(compose(cfg["profile"]["name"])["profile"]["packs"])
+        packs = list(compose(cfg["profile"]["name"])["profile"]["packs"])
     except (KeyError, ValueError, TypeError):
-        return sorted({p["pack"] for p in (cfg.get("presets") or {}).values() if p.get("pack")})
+        packs = sorted({p["pack"] for p in (cfg.get("presets") or {}).values() if p.get("pack")})
+    return [p for p in packs if p in PACK_GB]              # only packs Outcrop knows (their files are deleted by name)
 
 
 # "Models to keep" (the setting packs): which models stay on the disk, and when they are downloaded.
@@ -434,7 +446,10 @@ def wanted_packs(cfg: dict) -> list[str]:
     """The packs this machine downloads by itself: the boot preset's (one, lazy), or every pack of its profile (all)."""
     packs = profile_packs(cfg)
     if packs_mode(cfg) == "all":
-        return packs
+        # the models of the presets this machine has: a preset the profile gained in an update (deepseek's 242 GB)
+        # downloads once Update hardware settings has added it, not before; nor again after the user removed it
+        used = {p.get("pack") for p in (cfg.get("presets") or {}).values()}
+        return [p for p in packs if p in used] or packs[:1]
     pack = boot_pack(cfg)
     return [pack] if pack else packs[:1]
 
@@ -528,7 +543,23 @@ def removable_packs(cfg: dict, running: str | None = None) -> list[dict]:
 
 def remove_pack(pack: str) -> bool:
     """Delete a pack's files (never the shared ones).  True when there was something to delete."""
+    if pack not in PACK_GB:
+        raise ValueError(f"{pack!r} is not a model pack Outcrop knows")
+    roots = [(OUTCROP_HOME / "models").resolve(), (OUTCROP_HOME / "data" / "packs").resolve()]
     paths = [p for p in pack_paths(pack) if p.exists() or p.is_symlink()]
+    for p in paths:
+        # never outside the models and packs folders (a link is deleted itself, not followed)
+        where = p.parent.resolve() / p.name
+        if not any(where.is_relative_to(r) and where != r for r in roots):
+            raise ValueError(f"{p} is outside Outcrop's model folders: not deleted")
+    # what makes it ready first (the .ok marks, the prepared pack): a delete that fails part way leaves a pack that is
+    # not ready (resumed or removed later), never a half-deleted one that looks whole
+    packs_dir = OUTCROP_HOME / "data" / "packs"
+    for m in (packs_dir / pack / "native_experts.txt", packs_dir / pack / "expert-profile.bin",
+              OUTCROP_HOME / "models" / pack.upper() / f"Qwen3.8-Flash-Next-GSQ-RCO-{pack.upper()}-00001-of-00002.gguf.ok"):
+        if m.is_file() and not m.is_symlink():
+            m.unlink()                             # the marks pack_ready reads, before anything else
+    paths.sort(key=lambda p: 0 if p.name.endswith(".ok") or packs_dir in p.parents else 1)
     for p in paths:
         shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
     return bool(paths)
@@ -546,14 +577,20 @@ def download_plan(cfg: dict, preset: str, running: str | None = None) -> dict:
            "delete_first": [], "removable": [], "message": ""}
     if mode == "one":
         others = [p for p in packs_on_disk(cfg) if p != pack]
+        # and what other downloads left part way (aria2 allocates a file whole at its start, so they may hold most of a
+        # disk sized for one model): one model is kept, so they go too
+        # (never the boot preset's: at a first start it may be the one outcrop-models is downloading)
+        partial = [p for p in dict.fromkeys([*profile_packs(cfg), *PACK_GB])
+                   if p not in (pack, boot_pack(cfg)) and p not in others and not pack_ready(p)
+                   and any(x.exists() for x in pack_paths(p))]
         run_pack = ((cfg.get("presets") or {}).get(running) or {}).get("pack") if running else None
         if need <= free:
             # downloaded beside the running one (and the boot preset's, when nothing runs), which stay until the switch
             # has been made: deleted after it
-            out["delete_first"] = [p for p in others if p not in (run_pack, boot_pack(cfg))]
+            out["delete_first"] = [p for p in others if p not in (run_pack, boot_pack(cfg))] + partial
         else:
-            out["delete_first"] = others
-            freed = sum(pack_gb(cfg, p) for p in others)
+            out["delete_first"] = others + partial
+            freed = sum(pack_gb(cfg, p) for p in others) + _on_disk_gb(partial)
             out["fits"] = need <= free + freed
         if not out["fits"]:
             out["message"] = (f"{preset}'s model needs about {need} GB and the disk has {max(0, free)} GB free even without "
@@ -601,7 +638,7 @@ def setup_plan(name: str) -> dict:
 def disk_free_gb() -> int:
     """Free space where the models go, in GiB: the unit PACK_GB's sizes come out in (du on a StartOS server, 2026-11-24:
     Q2_0 77, IQ3_XXS 94, IQ3_S 109 with their Q8 copies; the shared files 35)."""
-    d = OUTCROP_HOME
+    d = OUTCROP_HOME / "models"                    # (on Ubuntu it may be a link to another disk)
     while not d.exists() and d != d.parent:
         d = d.parent
     return shutil.disk_usage(d).free // 2**30
@@ -738,7 +775,10 @@ def offered(cfg: dict | None = None) -> dict:
     except (KeyError, ValueError):
         return out
     have = cfg.get("presets") or {}
-    new = [n for n in prof.get("presets") or {} if n not in have]
+    # a preset the profile already had when presets.json was made and that is gone now was removed by the user: not new
+    # (a presets.json from before 0.3.0 has no list, and offers whatever it lacks)
+    seen = (cfg.get("profile") or {}).get("presets_offered") or []
+    new = [n for n in prof.get("presets") or {} if n not in have and n not in seen]
     if not new:
         return out
     packs = [p for p in dict.fromkeys(prof["presets"][n].get("pack") for n in new) if p and not pack_ready(p)]

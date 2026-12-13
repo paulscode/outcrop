@@ -608,6 +608,18 @@ def validate_presets(text: str) -> dict:
     if (cfg.get("gateway") or {}).get("enabled") is False:
         errors.append("gateway.enabled false would put Strata itself on the LAN: change it with the command line, "
                       "not the editor")
+    # the profile block says which hardware profile the file was made from (Update hardware settings and the model
+    # downloads read that profile's packs): only a profile Outcrop has, by name, and nothing a profile itself defines
+    prof = cfg.get("profile")
+    if prof is not None:
+        if not isinstance(prof, dict):
+            errors.append("profile must be an object")
+        else:
+            if "name" in prof and prof["name"] not in PF.names(include_abstract=True):
+                errors.append(f"profile.name {prof['name']!r} is not one of Outcrop's profiles (outcrop profile list)")
+            for k in ("packs", "extends", "match"):
+                if k in prof:
+                    errors.append(f"profile.{k} belongs in a profile file (profiles/), not in presets.json")
     for name, p in cfg["presets"].items():
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
             errors.append(f"{name!r}: a preset name is lowercase letters, digits and dashes")
@@ -715,9 +727,13 @@ def register(app, h) -> None:
                 run = json.loads((SP.OUTCROP_HOME / "cfg" / f"{running}.json").read_text(encoding="utf-8"))
                 want = SP.with_settings(cfg["presets"][running], cur)
                 args = run.get("args") or []
-                ctx_now = int(args[args.index("--max-context") + 1]) if "--max-context" in args else None
-                skip_now = (run.get("env") or {}).get("STRATA_ROUTE_TAIL_SKIP")
-                pending = ctx_now != int(want["context"]) or skip_now != want["env"].get("STRATA_ROUTE_TAIL_SKIP")
+                if run.get("kind") == "llama":        # llama.cpp's config says its context and conversations itself
+                    pending = (int(run.get("context") or 0) != int(want["context"])
+                               or int(run.get("slots") or 1) != int(want.get("parallel") or 1))
+                else:
+                    ctx_now = int(args[args.index("--max-context") + 1]) if "--max-context" in args else None
+                    skip_now = (run.get("env") or {}).get("STRATA_ROUTE_TAIL_SKIP")
+                    pending = ctx_now != int(want["context"]) or skip_now != want["env"].get("STRATA_ROUTE_TAIL_SKIP")
             except (OSError, ValueError, KeyError, IndexError):
                 pending = None
         # restart: whether the running preset takes it only when restarted (app_switch applies at once)

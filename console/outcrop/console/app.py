@@ -771,6 +771,8 @@ def create_app(opts: Options) -> FastAPI:
 
     @app.post("/api/downloads/cancel")
     def cancel_download(request: Request, force: bool = False, s: auth.Session = Depends(session_dep)):
+        if force:
+            need_reauth(s)                   # stopping it leaves no model to run: the password again
         try:
             d = ctl.cancel_download(by=s.username, source=ip_of(request), force=force)
         except LC_mod().SwitchError as e:
@@ -781,6 +783,7 @@ def create_app(opts: Options) -> FastAPI:
 
     @app.post("/api/models/{pack}/remove")
     def remove_model(pack: str, request: Request, s: auth.Session = Depends(session_dep)):
+        need_reauth(s)                       # deletes up to hundreds of GB of downloads: the password again
         try:
             ctl.remove_model(pack, by=s.username, source=ip_of(request))
         except LC_mod().SwitchError as e:

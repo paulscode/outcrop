@@ -146,3 +146,16 @@ def test_the_editor_shows_deepseek_s_own_command_line_and_checks_a_split():
     two["presets"]["qwen4"]["split"] = "row"
     r = validate_presets(_json.dumps(two))
     assert not r["ok"] and any("split is" in e for e in r["errors"])
+
+
+def test_the_editor_refuses_a_profile_block_it_does_not_know():
+    """presets.json's profile names one of Outcrop's profiles, and never carries a profile's own packs."""
+    import json as _j
+    from outcrop.console import extras
+    import profiles as PF
+    cfg = {"profile": {"name": "/tmp/x"}, "presets": {"speed": PF.compose("m6000-32g")["presets"]["speed"]}}
+    v = extras.validate_presets(_j.dumps(cfg))
+    assert not v["ok"] and any("profile.name" in e for e in v["errors"])
+    cfg["profile"] = {"name": "m6000-32g", "packs": ["/home"]}
+    v = extras.validate_presets(_j.dumps(cfg))
+    assert any("profile.packs" in e for e in v["errors"])
